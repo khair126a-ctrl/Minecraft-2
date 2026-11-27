@@ -1,0 +1,102 @@
+name: Build Android Debug APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-debug-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Prepare fallback google-services.json
+        run: |
+          mkdir -p app
+          if [ ! -f app/google-services.json ]; then
+            cat << 'EOF' > app/google-services.json
+          {
+            "project_info": {
+              "project_number": "000000000000",
+              "project_id": "dummy-project-id",
+              "storage_bucket": "dummy-project-id.appspot.com"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
+                  "android_client_info": {
+                    "package_name": "com.verdantvalley.game"
+                  }
+                },
+                "api_key": [
+                  {
+                    "current_key": "AIzaSyDummyFallbackKeyForCiBuildOnly000000"
+                  }
+                ]
+              }
+            ],
+            "configuration_version": "1"
+          }
+          EOF
+          fi
+
+      - name: Prepare debug.keystore
+        run: |
+          mkdir -p app
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > app/debug.keystore
+            cp app/debug.keystore debug.keystore
+          elif [ -f app/debug.keystore.base64 ]; then
+            base64 -d app/debug.keystore.base64 > app/debug.keystore
+            cp app/debug.keystore debug.keystore
+          elif [ ! -f app/debug.keystore ] && [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore app/debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            cp app/debug.keystore debug.keystore
+          elif [ -f debug.keystore ] && [ ! -f app/debug.keystore ]; then
+            cp debug.keystore app/debug.keystore
+          elif [ -f app/debug.keystore ] && [ ! -f debug.keystore ]; then
+            cp app/debug.keystore debug.keystore
+          fi
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - name: Upload Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

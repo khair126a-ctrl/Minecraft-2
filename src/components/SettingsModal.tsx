@@ -1,0 +1,191 @@
+import React from 'react';
+import { Maximize2, SlidersHorizontal, X } from 'lucide-react';
+import { PerformanceSettings, ResolutionScale } from '../game/storage';
+
+interface SettingsModalProps {
+  settings: PerformanceSettings;
+  onChange: (next: PerformanceSettings) => void;
+  onEnterLandscape: () => void;
+  onClose: () => void;
+}
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  settings,
+  onChange,
+  onEnterLandscape,
+  onClose,
+}) => {
+  const distances = [2, 3, 4, 6, 8];
+  const scales: Array<{ id: ResolutionScale; label: string }> = [
+    { id: 'fast', label: 'Fast (0.75x)' },
+    { id: 'balanced', label: 'Balanced (1x)' },
+    { id: 'high', label: 'Native' },
+  ];
+
+  return (
+    <div
+      style={{
+        paddingTop: 'max(10px, env(safe-area-inset-top))',
+        paddingBottom: 'max(10px, env(safe-area-inset-bottom))',
+      }}
+      className="fixed inset-0 z-40 bg-[#0B0D10]/78 flex items-center justify-center p-3 sm:p-4"
+    >
+      <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto bg-[#161920] border-2 border-[#39404E] rounded-xl p-4 sm:p-6 shadow-2xl">
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-2">
+            <SlidersHorizontal className="w-4 h-4 text-[#F2B138]" />
+            <h2 className="text-sm sm:text-base font-bold text-[#F4F1EA] uppercase tracking-wide">
+              Performance &amp; Display
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg bg-[#222630] hover:bg-[#2E3442] text-[#C7CED8] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="space-y-4">
+          {/* Render Distance */}
+          <div>
+            <div className="flex items-center justify-between text-xs mb-2">
+              <span className="font-semibold text-[#E4E8EE]">Render Distance</span>
+              <span className="font-mono text-[#F2B138] tabular-nums">
+                {settings.renderDistance} chunks ({settings.renderDistance * 16}m)
+              </span>
+            </div>
+            <div className="grid grid-cols-5 gap-1.5">
+              {distances.map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => onChange({ ...settings, renderDistance: d })}
+                  className={`py-2 rounded-lg border text-xs font-mono cursor-pointer transition-colors tabular-nums ${
+                    settings.renderDistance === d
+                      ? 'bg-[#362E1D] border-[#F2B138] text-[#F2B138] font-bold'
+                      : 'bg-[#1D212A] border-[#303642] text-[#C7CED8] hover:border-[#535D70]'
+                  }`}
+                >
+                  {d}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-[#8B95A6] mt-1">
+              Lower values (2–3) give smooth 60fps with zero lag on mobile.
+            </p>
+          </div>
+
+          {/* Resolution Scale */}
+          <div>
+            <div className="text-xs font-semibold text-[#E4E8EE] mb-2">
+              Resolution Scale (Anti-Lag)
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {scales.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => onChange({ ...settings, resolutionScale: s.id })}
+                  className={`py-2 px-2 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                    settings.resolutionScale === s.id
+                      ? 'bg-[#2B4E24] border-[#5B9A47] text-[#E6F8E1] font-semibold'
+                      : 'bg-[#1D212A] border-[#303642] text-[#C7CED8] hover:border-[#535D70]'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Dynamic Shadows */}
+          <div className="flex items-center justify-between p-3 rounded-lg bg-[#101318] border border-[#2B313D]">
+            <div>
+              <div className="text-xs font-semibold text-[#E4E8EE]">Sun Shadows</div>
+              <div className="text-[11px] text-[#8B95A6]">
+                Turn off for maximum FPS on phones
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onChange({ ...settings, shadows: !settings.shadows })}
+              className={`px-3.5 py-1.5 rounded-lg border text-xs font-mono font-bold cursor-pointer ${
+                settings.shadows
+                  ? 'bg-[#2B4E24] border-[#5B9A47] text-[#8DE276]'
+                  : 'bg-[#222630] border-[#3A4150] text-[#9BA5B4]'
+              }`}
+            >
+              {settings.shadows ? 'ON' : 'OFF'}
+            </button>
+          </div>
+
+          {/* Look Sensitivity */}
+          <div>
+            <div className="flex items-center justify-between text-xs mb-1.5">
+              <span className="font-semibold text-[#E4E8EE]">Camera Sensitivity</span>
+              <span className="font-mono text-[#F2B138] tabular-nums">
+                {settings.lookSensitivity.toFixed(1)}x
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0.5}
+              max={2.0}
+              step={0.1}
+              value={settings.lookSensitivity}
+              onChange={(e) =>
+                onChange({ ...settings, lookSensitivity: parseFloat(e.target.value) })
+              }
+              className="w-full accent-[#F2B138] cursor-pointer"
+            />
+          </div>
+
+          {/* Auto Full-Screen Landscape */}
+          <div className="flex items-center justify-between p-3 rounded-lg bg-[#101318] border border-[#2B313D]">
+            <div>
+              <div className="text-xs font-semibold text-[#E4E8EE]">
+                Auto Full-Screen Landscape
+              </div>
+              <div className="text-[11px] text-[#8B95A6]">
+                Always present widescreen landscape on mobile
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onChange({ ...settings, forceLandscape: !settings.forceLandscape })
+              }
+              className={`px-3.5 py-1.5 rounded-lg border text-xs font-mono font-bold cursor-pointer ${
+                settings.forceLandscape
+                  ? 'bg-[#2B4E24] border-[#5B9A47] text-[#8DE276]'
+                  : 'bg-[#222630] border-[#3A4150] text-[#9BA5B4]'
+              }`}
+            >
+              {settings.forceLandscape ? 'ON' : 'OFF'}
+            </button>
+          </div>
+
+          {/* Landscape Fullscreen */}
+          <button
+            type="button"
+            onClick={onEnterLandscape}
+            className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#222630] hover:bg-[#2C3240] border border-[#3B4252] text-xs font-semibold text-[#F4F1EA] cursor-pointer"
+          >
+            <Maximize2 className="w-4 h-4 text-[#F2B138]" />
+            <span>Lock Native Fullscreen Landscape</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="mt-5 w-full py-2.5 rounded-lg bg-[#F2B138] hover:bg-[#F7C25B] text-[#121418] font-bold text-sm cursor-pointer"
+        >
+          Apply &amp; Done
+        </button>
+      </div>
+    </div>
+  );
+};

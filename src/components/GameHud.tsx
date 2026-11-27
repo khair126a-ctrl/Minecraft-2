@@ -1,0 +1,281 @@
+import React, { useState } from 'react';
+import {
+  Backpack,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Gamepad2,
+  Pause,
+  SlidersHorizontal,
+  Sun,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { HudSnapshot, ITEM_DEFS } from '../game/types';
+import { SlotCell } from './SlotCell';
+
+interface GameHudProps {
+  hud: HudSnapshot;
+  touchControlsEnabled: boolean;
+  onToggleTouchControls: () => void;
+  onOpenSettings: () => void;
+  onSelectHotbar: (idx: number) => void;
+  onOpenInventory: () => void;
+  onPause: () => void;
+  onToggleMute: () => void;
+}
+
+function formatTime(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+export const GameHud: React.FC<GameHudProps> = ({
+  hud,
+  touchControlsEnabled,
+  onToggleTouchControls,
+  onOpenSettings,
+  onSelectHotbar,
+  onOpenInventory,
+  onPause,
+  onToggleMute,
+}) => {
+  const [goalsExpanded, setGoalsExpanded] = useState(true);
+  const heldSlot = hud.hotbar[hud.selectedHotbarIndex];
+  const heldDef = heldSlot ? ITEM_DEFS[heldSlot.itemId] : null;
+  const g = hud.goals;
+
+  const phaseLabel = hud.endlessMode
+    ? 'Endless'
+    : hud.dayProgress < 0.45
+      ? 'Morning'
+      : hud.dayProgress < 0.78
+        ? 'Afternoon'
+        : 'Sunset';
+
+  const goalItems = [
+    {
+      label: 'Logs',
+      cur: Math.min(g.logsGathered, g.logsTarget),
+      target: g.logsTarget,
+    },
+    {
+      label: 'Stone',
+      cur: Math.min(g.stoneMined, g.stoneTarget),
+      target: g.stoneTarget,
+    },
+    {
+      label: 'Craft',
+      cur: Math.min(g.itemsCrafted, g.craftTarget),
+      target: g.craftTarget,
+    },
+    {
+      label: 'Build',
+      cur: Math.min(g.shelterPlaced, g.shelterTarget),
+      target: g.shelterTarget,
+    },
+  ];
+
+  const completedCount = goalItems.filter((item) => item.cur >= item.target).length;
+
+  return (
+    <div
+      style={{
+        paddingTop: 'max(10px, env(safe-area-inset-top))',
+        paddingBottom: 'max(10px, env(safe-area-inset-bottom))',
+        paddingLeft: 'max(10px, env(safe-area-inset-left))',
+        paddingRight: 'max(10px, env(safe-area-inset-right))',
+      }}
+      className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between"
+    >
+      {/* Top row: Compact Challenge Status & Coords (Top-Left) & Minimal Action Buttons (Top-Right) */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="pointer-events-auto bg-[#121418]/86 border border-[#303642] rounded-lg px-2.5 py-2 sm:px-3.5 sm:py-2.5 min-w-[168px] sm:min-w-[218px]">
+          <button
+            type="button"
+            onClick={() => setGoalsExpanded((v) => !v)}
+            className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold text-[#F4F1EA]">
+              <Sun className="w-3.5 h-3.5 text-[#F2B138]" />
+              <span>{phaseLabel}</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {!hud.endlessMode && (
+                <span
+                  className={`text-[11px] sm:text-xs font-mono font-bold tabular-nums ${
+                    hud.secondsRemaining <= 45 ? 'text-[#FF8552]' : 'text-[#F2B138]'
+                  }`}
+                >
+                  {formatTime(hud.secondsRemaining)}
+                </span>
+              )}
+              {!hud.endlessMode && (
+                <span className="text-[#9BA5B4]">
+                  {goalsExpanded ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </span>
+              )}
+            </div>
+          </button>
+
+          <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-mono text-[#9BA5B4] mt-1 tabular-nums">
+            <span>{hud.biomeName}</span>
+            <span className="text-[#7E8899]">
+              {hud.playerCoords[0]},{hud.playerCoords[1]},{hud.playerCoords[2]}
+            </span>
+          </div>
+
+          {!hud.endlessMode && !goalsExpanded && (
+            <div className="text-[10px] font-mono text-[#7CD168] mt-0.5 tabular-nums">
+              Goals: {completedCount}/4
+            </div>
+          )}
+
+          {!hud.endlessMode && goalsExpanded && (
+            <div className="grid grid-cols-2 sm:grid-cols-1 gap-x-3 gap-y-1 mt-1.5 pt-1.5 border-t border-[#282D37]">
+              {goalItems.map((item) => {
+                const done = item.cur >= item.target;
+                return (
+                  <div
+                    key={item.label}
+                    className="flex items-center justify-between gap-1.5 text-[10px] sm:text-[11px]"
+                  >
+                    <span
+                      className={`flex items-center gap-1 ${
+                        done ? 'text-[#7CD168]' : 'text-[#D2D7E0]'
+                      }`}
+                    >
+                      <span
+                        className={`w-3 h-3 rounded-sm flex items-center justify-center border ${
+                          done
+                            ? 'bg-[#2B4E24] border-[#5B9A47]'
+                            : 'bg-[#1A1D24] border-[#3B4250]'
+                        }`}
+                      >
+                        {done && <Check className="w-2 h-2 text-[#7CD168]" />}
+                      </span>
+                      {item.label}
+                    </span>
+                    <span className="font-mono tabular-nums text-[#9BA5B4]">
+                      {item.cur}/{item.target}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Top-Right Compact Utility Cluster */}
+        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            onClick={onOpenInventory}
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 sm:px-3 rounded-lg bg-[#121418]/86 hover:bg-[#1E222A] border border-[#343A46] text-xs font-semibold text-[#F4F1EA] cursor-pointer transition-colors"
+            title="Open Bag & Crafting (E)"
+          >
+            <Backpack className="w-4 h-4 text-[#F2B138]" />
+            <span className="hidden sm:inline">Bag [E]</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="p-2 rounded-lg bg-[#121418]/86 hover:bg-[#1E222A] border border-[#343A46] text-[#E4E8EE] cursor-pointer transition-colors"
+            title="Render Distance & Performance Settings"
+          >
+            <SlidersHorizontal className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleTouchControls}
+            className={`p-2 rounded-lg border cursor-pointer transition-colors ${
+              touchControlsEnabled
+                ? 'bg-[#2A3328] border-[#5B9A47] text-[#8DE276]'
+                : 'bg-[#121418]/86 hover:bg-[#1E222A] border-[#343A46] text-[#9BA5B4]'
+            }`}
+            title="Toggle On-Screen Touch Controls"
+          >
+            <Gamepad2 className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleMute}
+            className="p-2 rounded-lg bg-[#121418]/86 hover:bg-[#1E222A] border border-[#343A46] text-[#E4E8EE] cursor-pointer transition-colors"
+            title={hud.muted ? 'Unmute Audio (M)' : 'Mute Audio (M)'}
+          >
+            {hud.muted ? (
+              <VolumeX className="w-4 h-4 text-[#9BA5B4]" />
+            ) : (
+              <Volume2 className="w-4 h-4 text-[#F4F1EA]" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onPause}
+            className="p-2 rounded-lg bg-[#121418]/86 hover:bg-[#1E222A] border border-[#343A46] text-[#E4E8EE] cursor-pointer transition-colors"
+            title="Pause (Esc)"
+          >
+            <Pause className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Center Crosshair + Target Block Tooltip */}
+      <div className="fixed inset-0 pointer-events-none flex flex-col items-center justify-center">
+        <div className="relative w-5 h-5 flex items-center justify-center">
+          <div className="w-3.5 h-0.5 bg-white/90 shadow-[0_0_2px_rgba(0,0,0,0.9)]" />
+          <div className="absolute w-0.5 h-3.5 bg-white/90 shadow-[0_0_2px_rgba(0,0,0,0.9)]" />
+        </div>
+
+        {hud.targetBlockName && (
+          <div className="mt-4 flex flex-col items-center gap-1">
+            <span className="px-2 py-0.5 rounded bg-[#121418]/80 text-[10px] sm:text-[11px] font-mono text-[#E8ECF2]">
+              {hud.targetBlockName}
+            </span>
+            {hud.targetBreakProgress > 0.02 && (
+              <div className="w-20 h-1 rounded-full bg-[#1B1E24] overflow-hidden border border-[#343A46]">
+                <div
+                  className="h-full bg-[#F2B138]"
+                  style={{ width: `${Math.round(hud.targetBreakProgress * 100)}%` }}
+                />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Bottom-Center 9-Slot Hotbar */}
+      <div className="flex flex-col items-center gap-1">
+        <div className="h-4 sm:h-5 flex items-center">
+          {heldDef && (
+            <span className="px-2 py-0.5 rounded bg-[#121418]/85 border border-[#2C313B] text-[10px] sm:text-xs font-medium text-[#F4F1EA]">
+              {heldDef.name}
+            </span>
+          )}
+        </div>
+
+        <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 p-1.5 sm:p-2 rounded-xl bg-[#121418]/90 border border-[#363C48] shadow-2xl">
+          {hud.hotbar.map((slot, idx) => (
+            <SlotCell
+              key={idx}
+              slot={slot}
+              selected={idx === hud.selectedHotbarIndex}
+              hotkeyLabel={touchControlsEnabled ? undefined : `${idx + 1}`}
+              size={touchControlsEnabled ? 'xs' : 'md'}
+              onClick={() => onSelectHotbar(idx)}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};

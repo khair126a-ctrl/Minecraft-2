@@ -1,0 +1,249 @@
+import React, { useEffect, useState } from 'react';
+import { ArrowRight, Hammer, SplitSquareHorizontal, X } from 'lucide-react';
+import { getItemIconDataUrl } from '../game/textures';
+import {
+  CRAFTING_RECIPES,
+  CraftingRecipe,
+  HudSnapshot,
+  ITEM_DEFS,
+} from '../game/types';
+import { SlotCell } from './SlotCell';
+
+interface InventoryModalProps {
+  hud: HudSnapshot;
+  touchMode: boolean;
+  canQuickCraft: (recipe: CraftingRecipe) => boolean;
+  onSlotClick: (zone: 'hotbar' | 'bag' | 'craft', index: number, rightClick: boolean) => void;
+  onTakeCraftOutput: () => void;
+  onQuickCraft: (recipeIndex: number) => void;
+  onClose: () => void;
+}
+
+export const InventoryModal: React.FC<InventoryModalProps> = ({
+  hud,
+  touchMode,
+  canQuickCraft,
+  onSlotClick,
+  onTakeCraftOutput,
+  onQuickCraft,
+  onClose,
+}) => {
+  const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
+  const [splitTapMode, setSplitTapMode] = useState(false);
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      setMousePos({ x: e.clientX, y: e.clientY });
+    };
+    window.addEventListener('mousemove', onMove);
+    return () => window.removeEventListener('mousemove', onMove);
+  }, []);
+
+  const cursorDef = hud.cursorSlot ? ITEM_DEFS[hud.cursorSlot.itemId] : null;
+  const cursorIcon = hud.cursorSlot ? getItemIconDataUrl(hud.cursorSlot.itemId) : null;
+
+  return (
+    <div
+      style={{
+        paddingTop: 'max(8px, env(safe-area-inset-top))',
+        paddingBottom: 'max(8px, env(safe-area-inset-bottom))',
+        paddingLeft: 'max(8px, env(safe-area-inset-left))',
+        paddingRight: 'max(8px, env(safe-area-inset-right))',
+      }}
+      className="fixed inset-0 z-30 bg-[#0B0D10]/76 flex items-center justify-center p-2 sm:p-4"
+    >
+      <div className="w-full max-w-[790px] max-h-[94dvh] overflow-y-auto bg-[#161920] border-2 border-[#39404E] rounded-xl shadow-2xl p-3.5 sm:p-5 flex flex-col md:flex-row gap-4 sm:gap-5">
+        {/* Left column: 2x2 Crafting + 27-slot Bag + 9-slot Hotbar */}
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2">
+              <Hammer className="w-4 h-4 text-[#F2B138]" />
+              <h2 className="text-xs sm:text-sm font-bold tracking-wide uppercase text-[#F4F1EA]">
+                Explorer Pack &amp; Crafting
+              </h2>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSplitTapMode((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-mono cursor-pointer transition-colors ${
+                  splitTapMode
+                    ? 'bg-[#362E1D] border-[#F2B138] text-[#F2B138]'
+                    : 'bg-[#222630] border-[#383F4D] text-[#C7CED8]'
+                }`}
+                title="Toggle single-item / split-stack tap mode"
+              >
+                <SplitSquareHorizontal className="w-3.5 h-3.5" />
+                <span>{splitTapMode ? 'Tap: Split / 1' : 'Tap: Move Stack'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-1.5 rounded-lg bg-[#222630] hover:bg-[#2E3442] text-[#C7CED8] cursor-pointer"
+                title="Close (E / Esc)"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* 2x2 Crafting Area */}
+          <div className="mb-3 p-2.5 sm:p-3.5 rounded-lg bg-[#101318] border border-[#2C323E] flex items-center justify-between gap-3">
+            <div>
+              <div className="text-[10px] sm:text-[11px] font-mono uppercase tracking-wider text-[#9BA5B4] mb-1.5">
+                2x2 Crafting Grid
+              </div>
+              <div className="flex items-center gap-2.5 sm:gap-3">
+                <div className="grid grid-cols-2 gap-1.5">
+                  {hud.craftGrid.map((slot, idx) => (
+                    <SlotCell
+                      key={idx}
+                      slot={slot}
+                      size="sm"
+                      onClick={() => onSlotClick('craft', idx, splitTapMode)}
+                      onContextMenu={() => onSlotClick('craft', idx, true)}
+                    />
+                  ))}
+                </div>
+
+                <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5 text-[#7A8496]" />
+
+                <SlotCell
+                  slot={hud.craftOutput}
+                  size="md"
+                  selected={Boolean(hud.craftOutput)}
+                  onClick={onTakeCraftOutput}
+                  titleOverride={
+                    hud.craftOutput
+                      ? `Click to craft ${ITEM_DEFS[hud.craftOutput.itemId].name}`
+                      : 'Crafting Output'
+                  }
+                />
+              </div>
+            </div>
+
+            {/* Held Cursor preview badge for touch users */}
+            {hud.cursorSlot && cursorIcon ? (
+              <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#1B2029] border border-[#F2B138]/60">
+                <img src={cursorIcon} alt="" className="w-6 h-6 pixelated" />
+                <div className="text-[11px] font-mono text-[#F4F1EA] tabular-nums">
+                  Holding x{hud.cursorSlot.count}
+                </div>
+              </div>
+            ) : (
+              <div className="hidden sm:block text-right text-[11px] text-[#8B95A6] max-w-[165px] leading-relaxed">
+                {touchMode
+                  ? 'Tap a slot to pick up, or switch to Split / 1 mode.'
+                  : 'Left-click to move stack. Right-click to split or place one item.'}
+              </div>
+            )}
+          </div>
+
+          {/* 27-Slot Bag (3x9) */}
+          <div className="mb-2.5">
+            <div className="text-[10px] sm:text-[11px] font-mono uppercase tracking-wider text-[#9BA5B4] mb-1">
+              Bag Storage (27 Slots)
+            </div>
+            <div className="grid grid-cols-9 gap-1 sm:gap-1.5">
+              {hud.bag.map((slot, idx) => (
+                <SlotCell
+                  key={idx}
+                  slot={slot}
+                  size="xs"
+                  onClick={() => onSlotClick('bag', idx, splitTapMode)}
+                  onContextMenu={() => onSlotClick('bag', idx, true)}
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* 9-Slot Hotbar */}
+          <div>
+            <div className="text-[10px] sm:text-[11px] font-mono uppercase tracking-wider text-[#9BA5B4] mb-1">
+              Active Hotbar
+            </div>
+            <div className="grid grid-cols-9 gap-1 sm:gap-1.5">
+              {hud.hotbar.map((slot, idx) => (
+                <SlotCell
+                  key={idx}
+                  slot={slot}
+                  selected={idx === hud.selectedHotbarIndex}
+                  hotkeyLabel={touchMode ? undefined : `${idx + 1}`}
+                  size="xs"
+                  onClick={() => onSlotClick('hotbar', idx, splitTapMode)}
+                  onContextMenu={() => onSlotClick('hotbar', idx, true)}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Right column: Quick-Craft Recipe Guide */}
+        <div className="w-full md:w-[235px] bg-[#101318] border border-[#2C323E] rounded-lg p-3 flex flex-col max-h-[220px] md:max-h-[385px]">
+          <div className="text-[10px] sm:text-[11px] font-mono uppercase tracking-wider text-[#F2B138] mb-2">
+            Quick-Craft Recipes
+          </div>
+          <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
+            {CRAFTING_RECIPES.map((recipe, idx) => {
+              const ready = canQuickCraft(recipe);
+              const icon = getItemIconDataUrl(recipe.output.itemId);
+              return (
+                <button
+                  key={recipe.id}
+                  type="button"
+                  disabled={!ready}
+                  onClick={() => onQuickCraft(idx)}
+                  className={`w-full flex items-center gap-2.5 p-2 rounded-lg border text-left transition-colors ${
+                    ready
+                      ? 'bg-[#1D242C] hover:bg-[#27313D] border-[#4A6B42] cursor-pointer'
+                      : 'bg-[#14171D] border-[#252A34] opacity-55 cursor-not-allowed'
+                  }`}
+                >
+                  <img
+                    src={icon}
+                    alt={recipe.name}
+                    className="w-7 h-7 pixelated shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold text-[#F4F1EA] truncate">
+                      {recipe.name}
+                    </div>
+                    <div className="text-[10px] text-[#9BA5B4] truncate">
+                      {recipe.hint}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Floating Held Cursor Stack (Desktop pointer) */}
+      {!touchMode && hud.cursorSlot && cursorIcon && (
+        <div
+          className="fixed pointer-events-none z-50"
+          style={{
+            left: mousePos.x + 8,
+            top: mousePos.y + 8,
+          }}
+        >
+          <div className="relative w-10 h-10 flex items-center justify-center">
+            <img
+              src={cursorIcon}
+              alt={cursorDef?.name ?? ''}
+              className="w-9 h-9 pixelated"
+            />
+            {hud.cursorSlot.count > 1 && (
+              <span className="absolute bottom-0 right-0 text-xs font-bold font-mono text-[#F4F1EA] drop-shadow-[0_1px_2px_rgba(0,0,0,1)] tabular-nums">
+                {hud.cursorSlot.count}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

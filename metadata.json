@@ -1,0 +1,6 @@
+{
+  "name": "Verdant Valley",
+  "description": "A 3D voxel resource-gathering and building game where you mine stone, chop trees, craft tools, and raise a shelter before dusk.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
