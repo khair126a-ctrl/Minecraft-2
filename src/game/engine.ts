@@ -3,7 +3,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { soundEngine } from './audio';
 import { InventoryManager } from './inventory';
 import { buildHeldItemMesh, createOverlookCampfireGroup } from './models';
-import { MobManager } from './mobs';
+import { EntityManager } from './entities';
 import {
   loadPerformanceSettings,
   PerformanceSettings,
@@ -91,7 +91,7 @@ export class VoxelGameEngine {
   private sunDisc!: THREE.Mesh;
   private campfireRig!: ReturnType<typeof createOverlookCampfireGroup>;
   private torchLights: THREE.PointLight[] = [];
-  private mobManager!: MobManager;
+  private entityManager!: EntityManager;
 
   private world!: VoxelWorld;
   private chunks = new Map<string, ChunkRenderEntry>();
@@ -416,8 +416,8 @@ export class VoxelGameEngine {
     this.campfireRig = createOverlookCampfireGroup();
     this.scene.add(this.campfireRig.group);
 
-    // Passive mobs (pigs & cows)
-    this.mobManager = new MobManager(this.scene);
+    // Chunk-managed animal entity system (pigs & cows)
+    this.entityManager = new EntityManager(this.scene);
 
     // Particle chip pool
     const chipGeo = new THREE.BoxGeometry(0.11, 0.11, 0.11);
@@ -463,6 +463,7 @@ export class VoxelGameEngine {
     this.renderer.shadowMap.enabled = shadowsOn;
     this.renderer.shadowMap.needsUpdate = true;
     this.sunLight.castShadow = shadowsOn;
+    this.entityManager.setShadowsEnabled(shadowsOn);
 
     for (const entry of this.chunks.values()) {
       if (entry.opaque) {
@@ -501,6 +502,7 @@ export class VoxelGameEngine {
       }
     }
     this.chunks.clear();
+    this.entityManager?.clearAll();
     this.pendingStreamQueue = [];
     this.allTorchPositions = [];
     this.lastStreamChunkX = Number.NaN;
@@ -548,7 +550,6 @@ export class VoxelGameEngine {
     const pcx = Math.floor(this.playerPos.x / CHUNK_SIZE);
     const pcz = Math.floor(this.playerPos.z / CHUNK_SIZE);
     this.updateChunkStreaming(pcx, pcz, true);
-    this.mobManager.populateAround(this.world, this.playerPos.x, this.playerPos.z);
 
     if (autoSave) {
       void this.saveCurrentWorld();
@@ -608,7 +609,6 @@ export class VoxelGameEngine {
     const pcx = Math.floor(this.playerPos.x / CHUNK_SIZE);
     const pcz = Math.floor(this.playerPos.z / CHUNK_SIZE);
     this.updateChunkStreaming(pcx, pcz, true);
-    this.mobManager.populateAround(this.world, this.playerPos.x, this.playerPos.z);
     this.emitHud();
   }
 
@@ -690,6 +690,10 @@ export class VoxelGameEngine {
       transparent: trMesh,
       torches: built.torches,
     });
+
+    if (!existing) {
+      this.entityManager.onChunkLoaded(this.world, cx, cz);
+    }
   }
 
   private updateChunkStreaming(centerCx: number, centerCz: number, immediate = false): void {
@@ -715,6 +719,7 @@ export class VoxelGameEngine {
             entry.transparent.geometry.dispose();
           }
           this.chunks.delete(key);
+          this.entityManager.onChunkUnloaded(entry.cx, entry.cz);
           this.world.unloadUnmodifiedChunk(entry.cx, entry.cz);
         }
       }
@@ -930,15 +935,13 @@ export class VoxelGameEngine {
     this.playerPos.set(dest.x, dest.y, dest.z);
     this.playerVel.set(0, 0, 0);
     this.onGround = false;
-    this.lastStreamChunkX = Number.NaN;
-    this.lastStreamChunkZ = Number.NaN;
+    this.clearAllChunkMeshes();
     const pcx = Math.floor(dest.x / CHUNK_SIZE);
     const pcz = Math.floor(dest.z / CHUNK_SIZE);
     this.updateChunkStreaming(pcx, pcz, true);
     // Re-evaluate exact surface height once chunk terrain is guaranteed built
     const safeY = this.world.getSurfaceY(dest.x, dest.z) + 0.15;
     this.playerPos.y = safeY;
-    this.mobManager.populateAround(this.world, dest.x, dest.z);
     soundEngine.playCraft('none');
     this.emitHud();
     return { x: Math.floor(dest.x), y: Math.floor(safeY), z: Math.floor(dest.z) };
@@ -1426,7 +1429,7 @@ export class VoxelGameEngine {
       this.updatePlayerPhysics(dt);
       this.updateCameraTransform(dt);
       this.updateInteraction(dt);
-      this.mobManager.update(dt, this.world, this.playerPos);
+      this.entityManager.update(dt, this.world, this.playerPos);
       this.updateChunkStreaming(pcx, pcz);
       this.updateNearestTorchLights();
     } else {
@@ -1725,7 +1728,7 @@ export class VoxelGameEngine {
     }
 
     if (this.mouseLeftDown || this.touchMineDown) {
-      if (this.hitSoundCooldown <= 0 && this.mobManager.pokeMobAtRay(this.camera.position, _vRayDir)) {
+      if (this.hitSoundCooldown <= 0 && this.entityManager.pokeMobAtRay(this.camera.position, _vRayDir)) {
         this.swingTimer = 0.85;
         this.hitSoundCooldown = 0.35;
         return;
@@ -1953,7 +1956,7 @@ export class VoxelGameEngine {
     document.removeEventListener('pointerlockchange', this.boundPointerLockChange);
 
     this.clearAllChunkMeshes();
-    this.mobManager?.dispose();
+    this.entityManager?.dispose();
     if (this.heldMesh) {
       this.disposeObject3D(this.heldMesh);
       this.heldMesh = null;
