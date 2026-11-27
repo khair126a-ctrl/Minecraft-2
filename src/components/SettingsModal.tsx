@@ -126,8 +126,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
           </div>
 
+          {/* Auto Jump */}
+          <div className="flex items-center justify-between p-3 rounded-lg bg-[#101318] border border-[#2B313D]">
+            <div>
+              <div className="text-xs font-semibold text-[#E4E8EE]">Auto Jump</div>
+              <div className="text-[11px] text-[#8B95A6]">
+                Step onto 1-block ledges automatically
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onChange({ ...settings, autoJump: !settings.autoJump })}
+              className={`px-3.5 py-1.5 rounded-lg border text-xs font-mono font-bold cursor-pointer ${
+                settings.autoJump
+                  ? 'bg-[#2B4E24] border-[#5B9A47] text-[#8DE276]'
+                  : 'bg-[#222630] border-[#3A4150] text-[#9BA5B4]'
+              }`}
+            >
+              {settings.autoJump ? 'ON' : 'OFF'}
+            </button>
+          </div>
+
           {/* Look Sensitivity */}
-          <div className="p-3 rounded-lg bg-[#101318] border border-[#2B313D] flex flex-col justify-center">
+          <div className="@xl:col-span-2 p-3 rounded-lg bg-[#101318] border border-[#2B313D] flex flex-col justify-center">
             <div className="flex items-center justify-between text-xs mb-1.5">
               <span className="font-semibold text-[#E4E8EE]">Camera Sensitivity</span>
               <span className="font-mono text-[#F2B138] tabular-nums">

@@ -168,6 +168,8 @@ export class VoxelGameEngine {
   private lastTime = 0;
   private hudSyncTimer = 0;
   private disposed = false;
+  private contextLost = false;
+  private isSaving = false;
   private resizeObserver: ResizeObserver | null = null;
   private resizeSettleTimer1 = 0;
   private resizeSettleTimer2 = 0;
@@ -185,6 +187,8 @@ export class VoxelGameEngine {
   private boundWheel: (e: WheelEvent) => void;
   private boundContextMenu: (e: MouseEvent) => void;
   private boundPointerLockChange: () => void;
+  private boundContextLost: (e: Event) => void;
+  private boundContextRestored: () => void;
 
   constructor(container: HTMLElement, onHudUpdate: (snapshot: HudSnapshot) => void) {
     this.container = container;
@@ -198,7 +202,7 @@ export class VoxelGameEngine {
     this.boundBlur = this.handleBlur.bind(this);
     this.boundPageHide = () => {
       if (this.mode !== 'title') {
-        void this.saveCurrentWorld();
+        void this.saveCurrentWorld(true);
       }
     };
     this.boundMouseDown = this.handleMouseDown.bind(this);
@@ -207,6 +211,23 @@ export class VoxelGameEngine {
     this.boundWheel = this.handleWheel.bind(this);
     this.boundContextMenu = (e: MouseEvent) => e.preventDefault();
     this.boundPointerLockChange = this.handlePointerLockChange.bind(this);
+    this.boundContextLost = (e: Event) => {
+      e.preventDefault();
+      this.contextLost = true;
+    };
+    this.boundContextRestored = () => {
+      this.contextLost = false;
+      this.atlasTexture.needsUpdate = true;
+      this.crackTextures.forEach((t) => {
+        t.needsUpdate = true;
+      });
+      this.lastStreamChunkX = Number.NaN;
+      this.lastStreamChunkZ = Number.NaN;
+      this.clearAllChunkMeshes();
+      const cx = this.mode === 'title' ? 0 : Math.floor(this.playerPos.x / CHUNK_SIZE);
+      const cz = this.mode === 'title' ? 0 : Math.floor(this.playerPos.z / CHUNK_SIZE);
+      this.updateChunkStreaming(cx, cz, true);
+    };
 
     this.initRendererAndScene();
     this.createNewWorld(4219, 'World #4219', false);
@@ -393,8 +414,18 @@ export class VoxelGameEngine {
   }
 
   public applySettings(next: PerformanceSettings): void {
+    const prev = this.settings;
+    const visualChanged =
+      prev.renderDistance !== next.renderDistance ||
+      prev.shadows !== next.shadows ||
+      prev.resolutionScale !== next.resolutionScale;
+
     this.settings = { ...next };
     savePerformanceSettings(this.settings);
+
+    if (!visualChanged && this.chunks.size > 0) {
+      return;
+    }
 
     const w = Math.max(1, this.container.clientWidth || window.innerWidth);
     const h = Math.max(1, this.container.clientHeight || window.innerHeight);
@@ -421,10 +452,14 @@ export class VoxelGameEngine {
       this.scene.fog.far = Math.max(28, viewBlocks * 0.96);
     }
 
-    // Trigger immediate chunk stream refresh around current position
+    // Trigger chunk stream refresh around current position without rebuilding already-valid chunks
     this.lastStreamChunkX = Number.NaN;
     this.lastStreamChunkZ = Number.NaN;
-    this.updateChunkStreaming(this.mode === 'title' ? 0 : Math.floor(this.playerPos.x / CHUNK_SIZE), this.mode === 'title' ? 0 : Math.floor(this.playerPos.z / CHUNK_SIZE), true);
+    this.updateChunkStreaming(
+      this.mode === 'title' ? 0 : Math.floor(this.playerPos.x / CHUNK_SIZE),
+      this.mode === 'title' ? 0 : Math.floor(this.playerPos.z / CHUNK_SIZE),
+      true
+    );
   }
 
   private clearAllChunkMeshes(): void {
@@ -501,10 +536,17 @@ export class VoxelGameEngine {
     this.lastSavedAt = record.updatedAt;
     this.world = new VoxelWorld(record.seed, record.modifiedChunks);
 
-    this.playerPos.set(record.playerPos[0], record.playerPos[1], record.playerPos[2]);
+    const safeX = Number.isFinite(record.playerPos?.[0]) ? record.playerPos[0] : this.world.spawnPoint.x;
+    const safeY = Number.isFinite(record.playerPos?.[1]) ? record.playerPos[1] : this.world.spawnPoint.y;
+    const safeZ = Number.isFinite(record.playerPos?.[2]) ? record.playerPos[2] : this.world.spawnPoint.z;
+    this.playerPos.set(safeX, safeY, safeZ);
     this.playerVel.set(0, 0, 0);
-    this.yaw = record.yaw;
-    this.pitch = THREE.MathUtils.clamp(record.pitch, -Math.PI / 2 + 0.04, Math.PI / 2 - 0.04);
+    this.yaw = Number.isFinite(record.yaw) ? record.yaw : -0.35;
+    this.pitch = THREE.MathUtils.clamp(
+      Number.isFinite(record.pitch) ? record.pitch : -0.12,
+      -Math.PI / 2 + 0.04,
+      Math.PI / 2 - 0.04
+    );
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
 
     const ox = Math.floor(this.world.overlookPoint.x);
@@ -512,14 +554,24 @@ export class VoxelGameEngine {
     const oy = this.world.getSurfaceY(ox, oz);
     this.campfireRig.group.position.set(ox + 0.5, oy, oz + 0.5);
 
-    this.inventory.hotbar = record.hotbar.map((s) => (s ? { ...s } : null));
-    this.inventory.bag = record.bag.map((s) => (s ? { ...s } : null));
+    const sanitizeSlot = (s: { itemId: keyof typeof ITEM_DEFS; count: number } | null) =>
+      s && ITEM_DEFS[s.itemId] && s.count > 0 ? { itemId: s.itemId, count: s.count } : null;
+
+    this.inventory.hotbar = Array.from({ length: 9 }, (_, i) =>
+      sanitizeSlot(record.hotbar?.[i] ?? null)
+    );
+    this.inventory.bag = Array.from({ length: 27 }, (_, i) =>
+      sanitizeSlot(record.bag?.[i] ?? null)
+    );
     this.inventory.craftGrid = [null, null, null, null];
     this.inventory.cursor = null;
-    this.inventory.selectedHotbarIndex = record.selectedHotbarIndex ?? 0;
+    this.inventory.selectedHotbarIndex = Math.max(
+      0,
+      Math.min(8, record.selectedHotbarIndex ?? 0)
+    );
     this.refreshHeldModel();
 
-    this.dayElapsed = record.dayElapsed ?? 24;
+    this.dayElapsed = Number.isFinite(record.dayElapsed) ? record.dayElapsed : 24;
     this.endlessMode = Boolean(record.endlessMode);
     this.goals = { ...record.goals };
     this.miningProgress = 0;
@@ -531,29 +583,39 @@ export class VoxelGameEngine {
     this.emitHud();
   }
 
-  public async saveCurrentWorld(): Promise<void> {
-    this.inventory.returnCraftingAndCursorToBag();
-    const inv = this.inventory.cloneState();
-    const now = Date.now();
-    const record: SavedWorldRecord = {
-      id: this.worldId,
-      name: this.worldName,
-      seed: this.world.seed,
-      updatedAt: now,
-      playerPos: [this.playerPos.x, this.playerPos.y, this.playerPos.z],
-      yaw: this.yaw,
-      pitch: this.pitch,
-      dayElapsed: this.dayElapsed,
-      endlessMode: this.endlessMode,
-      goals: { ...this.goals },
-      selectedHotbarIndex: inv.selectedHotbarIndex,
-      hotbar: inv.hotbar,
-      bag: inv.bag,
-      modifiedChunks: this.world.getModifiedChunks(),
-    };
-    await saveWorldToDB(record);
-    this.lastSavedAt = now;
-    this.emitHud();
+  public async saveCurrentWorld(finalizeInventory = true): Promise<void> {
+    if (this.isSaving || !this.world) return;
+    this.isSaving = true;
+    try {
+      if (finalizeInventory) {
+        this.inventory.returnCraftingAndCursorToBag();
+      }
+      const inv = this.inventory.cloneState();
+      const now = Date.now();
+      const record: SavedWorldRecord = {
+        id: this.worldId,
+        name: this.worldName,
+        seed: this.world.seed,
+        updatedAt: now,
+        playerPos: [this.playerPos.x, this.playerPos.y, this.playerPos.z],
+        yaw: this.yaw,
+        pitch: this.pitch,
+        dayElapsed: this.dayElapsed,
+        endlessMode: this.endlessMode,
+        goals: { ...this.goals },
+        selectedHotbarIndex: inv.selectedHotbarIndex,
+        hotbar: inv.hotbar,
+        bag: inv.bag,
+        modifiedChunks: this.world.getModifiedChunks(),
+      };
+      await saveWorldToDB(record);
+      this.lastSavedAt = now;
+      if (finalizeInventory) {
+        this.emitHud();
+      }
+    } finally {
+      this.isSaving = false;
+    }
   }
 
   private buildChunkAt(cx: number, cz: number): void {
@@ -628,7 +690,7 @@ export class VoxelGameEngine {
         }
       }
 
-      // 2. Queue missing chunks within renderDistance, sorted closest first
+      // 2. Queue missing chunks within renderDistance, sorted closest first (data generated lazily when built)
       const needed: Array<{ cx: number; cz: number; d2: number }> = [];
       for (let dz = -rd; dz <= rd; dz++) {
         for (let dx = -rd; dx <= rd; dx++) {
@@ -637,7 +699,6 @@ export class VoxelGameEngine {
           const cz = centerCz + dz;
           const key = chunkKey(cx, cz);
           if (!this.chunks.has(key)) {
-            this.world.ensureChunk(cx, cz);
             needed.push({ cx, cz, d2: dx * dx + dz * dz });
           }
         }
@@ -652,6 +713,7 @@ export class VoxelGameEngine {
     for (const [dcx, dcz] of dirty) {
       const dist = Math.max(Math.abs(dcx - centerCx), Math.abs(dcz - centerCz));
       if (dist <= rd + 1) {
+        this.world.ensureChunk(dcx, dcz);
         this.buildChunkAt(dcx, dcz);
         rebuiltAny = true;
       }
@@ -664,6 +726,7 @@ export class VoxelGameEngine {
       const [cx, cz] = this.pendingStreamQueue.shift()!;
       const key = chunkKey(cx, cz);
       if (!this.chunks.has(key)) {
+        this.world.ensureChunk(cx, cz);
         this.buildChunkAt(cx, cz);
         builtCount++;
         rebuiltAny = true;
@@ -698,6 +761,8 @@ export class VoxelGameEngine {
     window.addEventListener('mousemove', this.boundMouseMove);
     canvas.addEventListener('wheel', this.boundWheel, { passive: true });
     canvas.addEventListener('contextmenu', this.boundContextMenu);
+    canvas.addEventListener('webglcontextlost', this.boundContextLost);
+    canvas.addEventListener('webglcontextrestored', this.boundContextRestored);
     document.addEventListener('pointerlockchange', this.boundPointerLockChange);
   }
 
@@ -811,7 +876,7 @@ export class VoxelGameEngine {
 
   private handleMouseDown(e: MouseEvent): void {
     if (this.mode !== 'playing') return;
-    if (performance.now() - this.lastTouchTime < 600) return;
+    if (performance.now() - this.lastTouchTime < 1200) return;
 
     const canvas = this.renderer.domElement;
     const isLocked = document.pointerLockElement === canvas;
@@ -852,7 +917,7 @@ export class VoxelGameEngine {
 
   private handleMouseMove(e: MouseEvent): void {
     if (this.mode !== 'playing') return;
-    if (performance.now() - this.lastTouchTime < 600) return;
+    if (performance.now() - this.lastTouchTime < 1200) return;
 
     const sens = this.settings.lookSensitivity;
     const canvas = this.renderer.domElement;
@@ -1045,6 +1110,20 @@ export class VoxelGameEngine {
     this.checkChallengeCompletion();
   }
 
+  private disposeObject3D(obj: THREE.Object3D): void {
+    obj.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const mesh = child as THREE.Mesh;
+        mesh.geometry?.dispose();
+        if (Array.isArray(mesh.material)) {
+          mesh.material.forEach((m) => m.dispose());
+        } else {
+          mesh.material?.dispose();
+        }
+      }
+    });
+  }
+
   private refreshHeldModel(): void {
     const held = this.inventory.getHeldItem();
     const key = held ? held.itemId : 'empty';
@@ -1052,6 +1131,7 @@ export class VoxelGameEngine {
     this.heldKey = key;
     if (this.heldMesh) {
       this.handPivot.remove(this.heldMesh);
+      this.disposeObject3D(this.heldMesh);
       this.heldMesh = null;
     }
     this.heldMesh = buildHeldItemMesh(held, this.atlasTexture);
@@ -1116,10 +1196,16 @@ export class VoxelGameEngine {
       const now = performance.now();
       const rawDt = (now - this.lastTime) / 1000;
       this.lastTime = now;
-      const dt = Math.min(rawDt, 0.05);
+      const dt = Math.min(Math.max(rawDt, 0), 0.05);
 
-      this.update(dt, now * 0.001);
-      this.renderer.render(this.scene, this.camera);
+      if (!this.contextLost) {
+        try {
+          this.update(dt, now * 0.001);
+          this.renderer.render(this.scene, this.camera);
+        } catch (err) {
+          console.error('Frame tick error recovered:', err);
+        }
+      }
 
       if (this.isSoftwareGl) {
         this.afterDraw(tick);
@@ -1196,7 +1282,7 @@ export class VoxelGameEngine {
       this.autoSaveTimer += dt;
       if (this.autoSaveTimer >= 15) {
         this.autoSaveTimer = 0;
-        void this.saveCurrentWorld();
+        void this.saveCurrentWorld(false);
       }
     }
 
@@ -1382,11 +1468,37 @@ export class VoxelGameEngine {
       }
     }
 
-    // Unlimited world movement on X & Z
+    // Unlimited world movement on X & Z (+ optional Auto Jump onto 1-block ledges)
+    let autoJumpedThisFrame = false;
+    const tryAutoJump = (targetX: number, targetZ: number): boolean => {
+      if (
+        !this.settings.autoJump ||
+        !this.onGround ||
+        inWater ||
+        autoJumpedThisFrame ||
+        Math.hypot(forwardInput, strafeInput) <= 0.25
+      ) {
+        return false;
+      }
+      const stepY = this.playerPos.y + 1.05;
+      if (
+        !this.collidesAt(this.playerPos.x, stepY, this.playerPos.z) &&
+        !this.collidesAt(targetX, stepY, targetZ)
+      ) {
+        this.playerVel.y = 8.4;
+        this.onGround = false;
+        this.coyoteTimer = 0;
+        autoJumpedThisFrame = true;
+        return true;
+      }
+      return false;
+    };
+
     const nextX = this.playerPos.x + this.playerVel.x * dt;
     if (!this.collidesAt(nextX, this.playerPos.y, this.playerPos.z)) {
       this.playerPos.x = nextX;
     } else {
+      tryAutoJump(nextX, this.playerPos.z);
       this.playerVel.x = 0;
     }
 
@@ -1394,6 +1506,7 @@ export class VoxelGameEngine {
     if (!this.collidesAt(this.playerPos.x, this.playerPos.y, nextZ)) {
       this.playerPos.z = nextZ;
     } else {
+      tryAutoJump(this.playerPos.x, nextZ);
       this.playerVel.z = 0;
     }
 
@@ -1684,14 +1797,25 @@ export class VoxelGameEngine {
     window.removeEventListener('mousemove', this.boundMouseMove);
     canvas.removeEventListener('wheel', this.boundWheel);
     canvas.removeEventListener('contextmenu', this.boundContextMenu);
+    canvas.removeEventListener('webglcontextlost', this.boundContextLost);
+    canvas.removeEventListener('webglcontextrestored', this.boundContextRestored);
     document.removeEventListener('pointerlockchange', this.boundPointerLockChange);
 
     this.clearAllChunkMeshes();
+    if (this.heldMesh) {
+      this.disposeObject3D(this.heldMesh);
+      this.heldMesh = null;
+    }
+    this.particles.forEach((p) => {
+      p.mesh.geometry.dispose();
+      (p.mesh.material as THREE.Material).dispose();
+    });
     this.atlasTexture.dispose();
     this.crackTextures.forEach((t) => t.dispose());
     this.opaqueMaterial.dispose();
     this.transparentMaterial.dispose();
     this.crackMaterial.dispose();
+    this.scene.environment?.dispose();
     this.renderer.dispose();
     if (canvas.parentElement === this.container) {
       this.container.removeChild(canvas);

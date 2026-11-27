@@ -7,6 +7,7 @@ export interface PerformanceSettings {
   shadows: boolean;
   resolutionScale: ResolutionScale;
   lookSensitivity: number; // 0.5..2.0
+  autoJump: boolean;
 }
 
 export interface SavedWorldRecord {
@@ -49,6 +50,7 @@ export function getDefaultSettings(): PerformanceSettings {
     shadows: !isTouch,
     resolutionScale: isTouch ? 'balanced' : 'high',
     lookSensitivity: 1.0,
+    autoJump: false,
   };
 }
 
@@ -75,6 +77,8 @@ export function loadPerformanceSettings(): PerformanceSettings {
         0.4,
         Math.min(2.2, Number(parsed.lookSensitivity ?? defaults.lookSensitivity))
       ),
+      autoJump:
+        typeof parsed.autoJump === 'boolean' ? parsed.autoJump : defaults.autoJump,
     };
   } catch {
     return defaults;

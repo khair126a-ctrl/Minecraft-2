@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUp, Box, Pickaxe } from 'lucide-react';
 
 interface MobileControlsProps {
@@ -23,32 +23,39 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const [jumpActive, setJumpActive] = useState(false);
 
   const joyRef = useRef<HTMLDivElement | null>(null);
-  const joyTouchId = useRef<number | null>(null);
-  const lookTouchId = useRef<number | null>(null);
+  const joyPointerId = useRef<number | null>(null);
+  const lookPointerId = useRef<number | null>(null);
   const lookLastPos = useRef({ x: 0, y: 0 });
-  const mineTouchId = useRef<number | null>(null);
-  const jumpTouchId = useRef<number | null>(null);
+  const minePointerId = useRef<number | null>(null);
+  const jumpPointerId = useRef<number | null>(null);
+
+  const resetAllControls = useCallback(() => {
+    joyPointerId.current = null;
+    lookPointerId.current = null;
+    minePointerId.current = null;
+    jumpPointerId.current = null;
+    setKnobOffset({ x: 0, y: 0 });
+    setMiningActive(false);
+    setJumpActive(false);
+    onMove(0, 0, false);
+    onMineChange(false);
+    onJumpChange(false);
+  }, [onMove, onMineChange, onJumpChange]);
 
   useEffect(() => {
-    const resetAll = () => {
-      joyTouchId.current = null;
-      lookTouchId.current = null;
-      mineTouchId.current = null;
-      jumpTouchId.current = null;
-      setKnobOffset({ x: 0, y: 0 });
-      setMiningActive(false);
-      setJumpActive(false);
-      onMove(0, 0, false);
-      onMineChange(false);
-      onJumpChange(false);
+    const onVisibility = () => {
+      if (document.hidden) resetAllControls();
     };
-    window.addEventListener('orientationchange', resetAll);
-    window.addEventListener('blur', resetAll);
+    window.addEventListener('orientationchange', resetAllControls);
+    window.addEventListener('blur', resetAllControls);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      window.removeEventListener('orientationchange', resetAll);
-      window.removeEventListener('blur', resetAll);
+      window.removeEventListener('orientationchange', resetAllControls);
+      window.removeEventListener('blur', resetAllControls);
+      document.removeEventListener('visibilitychange', onVisibility);
+      resetAllControls();
     };
-  }, [onMove, onMineChange, onJumpChange]);
+  }, [resetAllControls]);
 
   const updateJoystickFromPoint = (clientX: number, clientY: number) => {
     const el = joyRef.current;
@@ -56,7 +63,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     const rect = el.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
-    const maxRadius = Math.max(rect.width, rect.height) * 0.42;
+    const maxRadius = Math.max(24, Math.max(rect.width, rect.height) * 0.42);
 
     const rawDx = clientX - cx;
     const rawDy = clientY - cy;
@@ -77,92 +84,100 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     onMove(normX, normY, sprint);
   };
 
-  const handleJoyTouchStart = (e: React.TouchEvent) => {
+  // Fixed corner joystick with edge-safe pointer capture
+  const handleJoyPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
-    if (joyTouchId.current !== null) return;
-    const t = e.changedTouches[0];
-    if (!t) return;
-    joyTouchId.current = t.identifier;
-    updateJoystickFromPoint(t.clientX, t.clientY);
+    e.preventDefault();
+    if (joyPointerId.current !== null && joyPointerId.current !== e.pointerId) return;
+    joyPointerId.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if synthetic event lacks capture support
+    }
+    updateJoystickFromPoint(e.clientX, e.clientY);
   };
 
-  const handleJoyTouchMove = (e: React.TouchEvent) => {
+  const handleJoyPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== joyPointerId.current) return;
     e.stopPropagation();
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      const t = e.changedTouches[i];
-      if (t.identifier === joyTouchId.current) {
-        updateJoystickFromPoint(t.clientX, t.clientY);
-        break;
+    updateJoystickFromPoint(e.clientX, e.clientY);
+  };
+
+  const releaseJoyPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== joyPointerId.current) return;
+    e.stopPropagation();
+    joyPointerId.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
       }
+    } catch {
+      // Ignore
+    }
+    setKnobOffset({ x: 0, y: 0 });
+    onMove(0, 0, false);
+  };
+
+  // Full-screen drag-to-look with edge-safe pointer capture
+  const handleLookPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (lookPointerId.current !== null && lookPointerId.current !== e.pointerId) return;
+    lookPointerId.current = e.pointerId;
+    lookLastPos.current = { x: e.clientX, y: e.clientY };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore
     }
   };
 
-  const handleJoyTouchEnd = (e: React.TouchEvent) => {
-    e.stopPropagation();
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      if (e.changedTouches[i].identifier === joyTouchId.current) {
-        joyTouchId.current = null;
-        setKnobOffset({ x: 0, y: 0 });
-        onMove(0, 0, false);
-        break;
-      }
-    }
+  const handleLookPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== lookPointerId.current) return;
+    const vDx = e.clientX - lookLastPos.current.x;
+    const vDy = e.clientY - lookLastPos.current.y;
+    lookLastPos.current = { x: e.clientX, y: e.clientY };
+    const dx = rotatedLandscape ? vDy : vDx;
+    const dy = rotatedLandscape ? -vDx : vDy;
+    onLookDelta(dx, dy);
   };
 
-  const handleLookTouchStart = (e: React.TouchEvent) => {
-    if (lookTouchId.current !== null) return;
-    const t = e.changedTouches[0];
-    if (!t) return;
-    lookTouchId.current = t.identifier;
-    lookLastPos.current = { x: t.clientX, y: t.clientY };
-  };
-
-  const handleLookTouchMove = (e: React.TouchEvent) => {
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      const t = e.changedTouches[i];
-      if (t.identifier === lookTouchId.current) {
-        const vDx = t.clientX - lookLastPos.current.x;
-        const vDy = t.clientY - lookLastPos.current.y;
-        lookLastPos.current = { x: t.clientX, y: t.clientY };
-        const dx = rotatedLandscape ? vDy : vDx;
-        const dy = rotatedLandscape ? -vDx : vDy;
-        onLookDelta(dx, dy);
-        break;
+  const releaseLookPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== lookPointerId.current) return;
+    lookPointerId.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
       }
-    }
-  };
-
-  const handleLookTouchEnd = (e: React.TouchEvent) => {
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      if (e.changedTouches[i].identifier === lookTouchId.current) {
-        lookTouchId.current = null;
-        break;
-      }
+    } catch {
+      // Ignore
     }
   };
 
   return (
     <>
       <div
-        className="absolute inset-0 z-[6] touch-none"
-        onTouchStart={handleLookTouchStart}
-        onTouchMove={handleLookTouchMove}
-        onTouchEnd={handleLookTouchEnd}
-        onTouchCancel={handleLookTouchEnd}
+        className="absolute inset-0 z-[6] touch-none select-none"
+        onPointerDown={handleLookPointerDown}
+        onPointerMove={handleLookPointerMove}
+        onPointerUp={releaseLookPointer}
+        onPointerCancel={releaseLookPointer}
+        onLostPointerCapture={releaseLookPointer}
       />
 
-      {/* Left Thumb Virtual Joystick */}
+      {/* Left Thumb Fixed Corner Virtual Joystick */}
       <div
         ref={joyRef}
-        onTouchStart={handleJoyTouchStart}
-        onTouchMove={handleJoyTouchMove}
-        onTouchEnd={handleJoyTouchEnd}
-        onTouchCancel={handleJoyTouchEnd}
+        onPointerDown={handleJoyPointerDown}
+        onPointerMove={handleJoyPointerMove}
+        onPointerUp={releaseJoyPointer}
+        onPointerCancel={releaseJoyPointer}
+        onLostPointerCapture={releaseJoyPointer}
         style={{
           left: 'max(14px, var(--sa-left))',
           bottom: 'max(12px, var(--sa-bottom))',
         }}
-        className="absolute z-20 w-22 h-22 @3xl:w-26 @3xl:h-26 rounded-full bg-[#121418]/55 border-2 border-[#3C4352] flex items-center justify-center touch-none"
+        className="absolute z-20 w-22 h-22 @3xl:w-26 @3xl:h-26 rounded-full bg-[#121418]/55 border-2 border-[#3C4352] flex items-center justify-center touch-none select-none"
       >
         <div
           className="w-9 h-9 @3xl:w-11 @3xl:h-11 rounded-full bg-[#F4F1EA]/85 border-2 border-[#121418] shadow-lg pointer-events-none"
@@ -178,17 +193,13 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           right: 'max(14px, var(--sa-right))',
           bottom: 'max(12px, var(--sa-bottom))',
         }}
-        className="absolute z-20 flex flex-col items-end gap-1.5 touch-none"
+        className="absolute z-20 flex flex-col items-end gap-1.5 touch-none select-none"
       >
         <button
           type="button"
-          onTouchStart={(e) => {
+          onPointerDown={(e) => {
             e.stopPropagation();
             e.preventDefault();
-            onPlace();
-          }}
-          onClick={(e) => {
-            e.stopPropagation();
             onPlace();
           }}
           className="w-11 h-11 @3xl:w-13 @3xl:h-13 rounded-full bg-[#121418]/78 active:bg-[#2E3846] border-2 border-[#4B5565] flex flex-col items-center justify-center text-[#F4F1EA] shadow-lg touch-none"
@@ -201,46 +212,37 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onTouchStart={(e) => {
+            onPointerDown={(e) => {
               e.stopPropagation();
               e.preventDefault();
-              const t = e.changedTouches[0];
-              if (t) mineTouchId.current = t.identifier;
+              minePointerId.current = e.pointerId;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Ignore
+              }
               setMiningActive(true);
               onMineChange(true);
             }}
-            onTouchEnd={(e) => {
+            onPointerUp={(e) => {
+              if (e.pointerId !== minePointerId.current) return;
               e.stopPropagation();
-              for (let i = 0; i < e.changedTouches.length; i++) {
-                if (e.changedTouches[i].identifier === mineTouchId.current) {
-                  mineTouchId.current = null;
-                  setMiningActive(false);
-                  onMineChange(false);
-                  break;
-                }
-              }
-            }}
-            onTouchCancel={(e) => {
-              e.stopPropagation();
-              mineTouchId.current = null;
+              minePointerId.current = null;
               setMiningActive(false);
               onMineChange(false);
             }}
-            onMouseDown={(e) => {
+            onPointerCancel={(e) => {
+              if (e.pointerId !== minePointerId.current) return;
               e.stopPropagation();
-              setMiningActive(true);
-              onMineChange(true);
-            }}
-            onMouseUp={(e) => {
-              e.stopPropagation();
+              minePointerId.current = null;
               setMiningActive(false);
               onMineChange(false);
             }}
-            onMouseLeave={() => {
-              if (miningActive) {
-                setMiningActive(false);
-                onMineChange(false);
-              }
+            onLostPointerCapture={(e) => {
+              if (e.pointerId !== minePointerId.current) return;
+              minePointerId.current = null;
+              setMiningActive(false);
+              onMineChange(false);
             }}
             className={`w-12 h-12 @3xl:w-14 @3xl:h-14 rounded-full border-2 flex flex-col items-center justify-center shadow-lg touch-none ${
               miningActive
@@ -255,38 +257,35 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 
           <button
             type="button"
-            onTouchStart={(e) => {
+            onPointerDown={(e) => {
               e.stopPropagation();
               e.preventDefault();
-              const t = e.changedTouches[0];
-              if (t) jumpTouchId.current = t.identifier;
+              jumpPointerId.current = e.pointerId;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Ignore
+              }
               setJumpActive(true);
               onJumpChange(true);
             }}
-            onTouchEnd={(e) => {
+            onPointerUp={(e) => {
+              if (e.pointerId !== jumpPointerId.current) return;
               e.stopPropagation();
-              for (let i = 0; i < e.changedTouches.length; i++) {
-                if (e.changedTouches[i].identifier === jumpTouchId.current) {
-                  jumpTouchId.current = null;
-                  setJumpActive(false);
-                  onJumpChange(false);
-                  break;
-                }
-              }
-            }}
-            onTouchCancel={(e) => {
-              e.stopPropagation();
-              jumpTouchId.current = null;
+              jumpPointerId.current = null;
               setJumpActive(false);
               onJumpChange(false);
             }}
-            onMouseDown={(e) => {
+            onPointerCancel={(e) => {
+              if (e.pointerId !== jumpPointerId.current) return;
               e.stopPropagation();
-              setJumpActive(true);
-              onJumpChange(true);
+              jumpPointerId.current = null;
+              setJumpActive(false);
+              onJumpChange(false);
             }}
-            onMouseUp={(e) => {
-              e.stopPropagation();
+            onLostPointerCapture={(e) => {
+              if (e.pointerId !== jumpPointerId.current) return;
+              jumpPointerId.current = null;
               setJumpActive(false);
               onJumpChange(false);
             }}

@@ -612,7 +612,8 @@ export class VoxelWorld {
 
     const isSolidOpaque = (x: number, y: number, z: number): boolean => {
       const b = fastGet(x, y, z);
-      return b !== BlockId.AIR && !BLOCK_DEFS[b].transparent;
+      const def = BLOCK_DEFS[b];
+      return Boolean(def && b !== BlockId.AIR && !def.transparent);
     };
 
     const vertexAO = (s1: boolean, s2: boolean, corner: boolean): number => {
@@ -646,6 +647,7 @@ export class VoxelWorld {
           }
 
           const def = BLOCK_DEFS[blockId];
+          if (!def) continue;
           const isTrans = def.transparent;
           const isWater = blockId === BlockId.WATER;
           const topY = isWater && fastGet(x, y + 1, z) !== BlockId.WATER ? 0.88 : 1;
@@ -653,13 +655,15 @@ export class VoxelWorld {
           const shouldRenderFace = (nx: number, ny: number, nz: number): boolean => {
             const nb = fastGet(x + nx, y + ny, z + nz);
             if (nb === BlockId.AIR || nb === BlockId.TORCH) return true;
+            const nDef = BLOCK_DEFS[nb];
+            if (!nDef) return true;
             if (isWater) {
-              return nb !== BlockId.WATER && BLOCK_DEFS[nb].transparent;
+              return nb !== BlockId.WATER && nDef.transparent;
             }
             if (isTrans) {
-              return nb !== blockId && BLOCK_DEFS[nb].transparent;
+              return nb !== blockId && nDef.transparent;
             }
-            return BLOCK_DEFS[nb].transparent;
+            return nDef.transparent;
           };
 
           const faceTile = (face: FaceDir) => getBlockTile(blockId, face);
