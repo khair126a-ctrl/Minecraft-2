@@ -12,7 +12,7 @@ import { SavedWorldSummary } from '../game/storage';
 interface TitleOverlayProps {
   seed: number;
   touchMode: boolean;
-  isPortraitViewport: boolean;
+  compactHeight: boolean;
   savedWorlds: SavedWorldSummary[];
   onStartNew: () => void;
   onNewSeed: () => void;
@@ -25,7 +25,7 @@ interface TitleOverlayProps {
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   seed,
   touchMode,
-  isPortraitViewport,
+  compactHeight,
   savedWorlds,
   onStartNew,
   onNewSeed,
@@ -37,20 +37,24 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   return (
     <div
       style={{
-        paddingTop: 'max(10px, env(safe-area-inset-top))',
-        paddingBottom: 'max(10px, env(safe-area-inset-bottom))',
-        paddingLeft: 'max(12px, env(safe-area-inset-left))',
-        paddingRight: 'max(12px, env(safe-area-inset-right))',
+        paddingTop: 'max(10px, var(--sa-top))',
+        paddingBottom: 'max(8px, var(--sa-bottom))',
+        paddingLeft: 'max(12px, var(--sa-left))',
+        paddingRight: 'max(12px, var(--sa-right))',
       }}
-      className="fixed inset-0 z-20 flex flex-col justify-between gap-2.5 overflow-y-auto pointer-events-none sm:p-5 lg:p-8"
+      className="absolute inset-0 z-20 flex flex-col justify-between gap-2 overflow-y-auto pointer-events-none @3xl:p-7"
     >
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-start justify-between gap-3">
-        {/* Left: Title & New Unlimited World Card */}
-        <div className="w-full sm:flex-1 sm:max-w-[440px] lg:max-w-lg pointer-events-auto bg-[#121418]/90 border border-[#343A46] rounded-xl p-3.5 sm:p-4 lg:p-6 shadow-2xl">
-          <div className="flex items-center justify-between gap-2 mb-1.5 sm:mb-2">
-            <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] font-mono uppercase tracking-[0.16em] text-[#F2B138]">
+      <div className="flex flex-col @xl:flex-row items-stretch @xl:items-start justify-between gap-3 my-auto @3xl:my-0">
+        {/* Left: Minecraft 2 Title & New World Card */}
+        <div
+          className={`w-full @xl:flex-1 @xl:max-w-[430px] @3xl:max-w-lg pointer-events-auto bg-[#121418]/90 border border-[#343A46] rounded-xl shadow-2xl ${
+            compactHeight ? 'p-3' : 'p-4 @3xl:p-6'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <div className="flex items-center gap-1.5 text-[10px] @3xl:text-[11px] font-mono uppercase tracking-[0.16em] text-[#F2B138]">
               <Compass className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Unlimited Multi-Biome Voxel World</span>
+              <span className="truncate">Unlimited Multi-Biome Block World</span>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
@@ -58,11 +62,10 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                 <button
                   type="button"
                   onClick={onEnterLandscape}
-                  title="Enter Fullscreen Landscape"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#1E222A] hover:bg-[#282D37] border border-[#3B4250] text-[10px] font-mono text-[#F2B138] cursor-pointer"
+                  title="Enter Fullscreen"
+                  className="p-1.5 rounded-lg bg-[#1E222A] hover:bg-[#282D37] border border-[#3B4250] text-[#F2B138] cursor-pointer"
                 >
-                  <Maximize2 className="w-3 h-3" />
-                  <span className="hidden md:inline">Landscape</span>
+                  <Maximize2 className="w-3.5 h-3.5" />
                 </button>
               )}
               <button
@@ -78,8 +81,10 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
           <svg
             viewBox="0 0 420 72"
-            className="w-full max-w-[260px] sm:max-w-[300px] lg:max-w-[360px] h-auto mb-1.5 sm:mb-2"
-            aria-label="Verdant Valley"
+            className={`w-full h-auto ${
+              compactHeight ? 'max-w-[235px] mb-1' : 'max-w-[280px] @3xl:max-w-[360px] mb-2'
+            }`}
+            aria-label="Minecraft 2"
           >
             <rect x="2" y="8" width="14" height="14" rx="2" fill="#5B9A47" />
             <rect x="2" y="22" width="14" height="14" rx="2" fill="#8B5E3C" />
@@ -89,12 +94,12 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               x="44"
               y="36"
               fill="#F4F1EA"
-              fontSize="31"
+              fontSize="33"
               fontWeight="800"
               letterSpacing="1.5"
               fontFamily="ui-sans-serif, system-ui, sans-serif"
             >
-              VERDANT VALLEY
+              MINECRAFT 2
             </text>
             <text
               x="45"
@@ -109,36 +114,33 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             </text>
           </svg>
 
-          <p className="text-xs lg:text-sm text-[#C7CED8] leading-snug sm:leading-relaxed mb-3">
-            Roam endless forests, rocky cliffs, and sandy rivers. Chop trees, mine
-            ores, craft tools, and auto-save your worlds locally.
+          <p
+            className={`text-[#C7CED8] leading-snug ${
+              compactHeight ? 'text-[11px] mb-2.5' : 'text-xs @3xl:text-sm mb-3.5'
+            }`}
+          >
+            Explore endless forests, rocky cliffs, and sandy rivers. Chop trees, mine
+            ores, craft tools, and auto-save your worlds.
           </p>
-
-          {isPortraitViewport && touchMode && (
-            <button
-              type="button"
-              onClick={onEnterLandscape}
-              className="mb-2.5 w-full flex items-center justify-center gap-2 py-1.5 px-3 rounded-lg bg-[#2A251B] border border-[#F2B138]/60 text-[11px] font-medium text-[#F5D283] cursor-pointer"
-            >
-              <Maximize2 className="w-3.5 h-3.5" />
-              <span>Rotate phone or tap for Fullscreen Landscape</span>
-            </button>
-          )}
 
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={onStartNew}
-              className="px-4 py-2 sm:px-5 sm:py-2.5 rounded-lg bg-[#F2B138] hover:bg-[#F7C25B] active:translate-y-px text-[#121418] font-bold text-xs sm:text-sm tracking-wide transition-colors cursor-pointer shadow-lg"
+              className={`rounded-lg bg-[#F2B138] hover:bg-[#F7C25B] active:translate-y-px text-[#121418] font-bold text-xs @3xl:text-sm tracking-wide transition-colors cursor-pointer shadow-lg ${
+                compactHeight ? 'px-4 py-2' : 'px-5 py-2.5 @3xl:px-6 @3xl:py-3'
+              }`}
             >
-              {savedWorlds.length > 0 ? 'New Valley World' : 'Enter Valley'}
+              {savedWorlds.length > 0 ? 'New World' : 'Play Minecraft 2'}
             </button>
 
             <button
               type="button"
               onClick={onNewSeed}
               title="Randomize terrain seed"
-              className="inline-flex items-center gap-1.5 px-3 py-2 sm:py-2.5 rounded-lg bg-[#1E222A] hover:bg-[#282D37] border border-[#3B4250] text-[#E4E8EE] text-xs font-mono transition-colors cursor-pointer tabular-nums"
+              className={`inline-flex items-center gap-1.5 rounded-lg bg-[#1E222A] hover:bg-[#282D37] border border-[#3B4250] text-[#E4E8EE] text-xs font-mono transition-colors cursor-pointer tabular-nums ${
+                compactHeight ? 'px-3 py-2' : 'px-3.5 py-2.5 @3xl:py-3'
+              }`}
             >
               <RefreshCw className="w-3.5 h-3.5 text-[#9BA5B4]" />
               <span>Seed #{seed}</span>
@@ -147,7 +149,9 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="inline-flex items-center gap-1.5 px-3 py-2 sm:py-2.5 rounded-lg bg-[#1E222A] hover:bg-[#282D37] border border-[#3B4250] text-[#E4E8EE] text-xs font-medium cursor-pointer"
+              className={`inline-flex items-center gap-1.5 rounded-lg bg-[#1E222A] hover:bg-[#282D37] border border-[#3B4250] text-[#E4E8EE] text-xs font-medium cursor-pointer ${
+                compactHeight ? 'px-3 py-2' : 'px-3.5 py-2.5 @3xl:py-3'
+              }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5 text-[#F2B138]" />
               <span>Graphics</span>
@@ -157,13 +161,21 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
         {/* Right: Saved Worlds Panel (Side-by-side in landscape) */}
         {savedWorlds.length > 0 && (
-          <div className="w-full sm:w-[270px] lg:w-[320px] shrink-0 pointer-events-auto bg-[#121418]/90 border border-[#343A46] rounded-xl p-3.5 sm:p-4 shadow-2xl">
+          <div
+            className={`w-full @xl:w-[255px] @3xl:w-[310px] shrink-0 pointer-events-auto bg-[#121418]/90 border border-[#343A46] rounded-xl shadow-2xl ${
+              compactHeight ? 'p-3' : 'p-4'
+            }`}
+          >
             <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-[#7CD168] mb-2">
               <FolderOpen className="w-4 h-4" />
               <span>Saved Worlds ({savedWorlds.length})</span>
             </div>
 
-            <div className="space-y-1.5 max-h-[160px] sm:max-h-[210px] lg:max-h-[280px] overflow-y-auto pr-1">
+            <div
+              className={`space-y-1.5 overflow-y-auto pr-1 ${
+                compactHeight ? 'max-h-[155px]' : 'max-h-[210px] @3xl:max-h-[270px]'
+              }`}
+            >
               {savedWorlds.map((w) => (
                 <div
                   key={w.id}
@@ -206,7 +218,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         )}
       </div>
 
-      <div className="self-center pointer-events-auto bg-[#121418]/86 border border-[#2D333E] rounded-lg px-3 py-1 text-[10px] sm:text-xs font-mono text-[#C7CED8] tracking-wide text-center">
+      <div className="self-center pointer-events-auto bg-[#121418]/86 border border-[#2D333E] rounded-lg px-3 py-1 text-[10px] @3xl:text-xs font-mono text-[#C7CED8] tracking-wide text-center">
         {touchMode
           ? 'Left Stick Move · Drag Screen Look · Mine / Place / Jump · Auto-Saves'
           : 'WASD Move · Space Jump · LMB Mine · RMB Place · E Bag & Craft · 1-9 Slot · Esc Pause'}

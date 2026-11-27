@@ -1,7 +1,7 @@
 {
-  "name": "Verdant Valley",
-  "short_name": "Verdant Valley",
-  "description": "Unlimited multi-biome 3D voxel resource challenge and sandbox game.",
+  "name": "Minecraft 2",
+  "short_name": "Minecraft 2",
+  "description": "Unlimited multi-biome 3D voxel world and resource challenge.",
   "start_url": "/",
   "display": "fullscreen",
   "orientation": "landscape",

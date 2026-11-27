@@ -12,6 +12,9 @@ import { SlotCell } from './SlotCell';
 interface InventoryModalProps {
   hud: HudSnapshot;
   touchMode: boolean;
+  rotatedLandscape: boolean;
+  viewportWidth: number;
+  compactHeight: boolean;
   canQuickCraft: (recipe: CraftingRecipe) => boolean;
   onSlotClick: (zone: 'hotbar' | 'bag' | 'craft', index: number, rightClick: boolean) => void;
   onTakeCraftOutput: () => void;
@@ -22,6 +25,9 @@ interface InventoryModalProps {
 export const InventoryModal: React.FC<InventoryModalProps> = ({
   hud,
   touchMode,
+  rotatedLandscape,
+  viewportWidth,
+  compactHeight,
   canQuickCraft,
   onSlotClick,
   onTakeCraftOutput,
@@ -33,11 +39,18 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
-      setMousePos({ x: e.clientX, y: e.clientY });
+      if (rotatedLandscape) {
+        setMousePos({
+          x: e.clientY,
+          y: viewportWidth - e.clientX,
+        });
+      } else {
+        setMousePos({ x: e.clientX, y: e.clientY });
+      }
     };
     window.addEventListener('mousemove', onMove);
     return () => window.removeEventListener('mousemove', onMove);
-  }, []);
+  }, [rotatedLandscape, viewportWidth]);
 
   const cursorDef = hud.cursorSlot ? ITEM_DEFS[hud.cursorSlot.itemId] : null;
   const cursorIcon = hud.cursorSlot ? getItemIconDataUrl(hud.cursorSlot.itemId) : null;
@@ -45,21 +58,25 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   return (
     <div
       style={{
-        paddingTop: 'max(8px, env(safe-area-inset-top))',
-        paddingBottom: 'max(8px, env(safe-area-inset-bottom))',
-        paddingLeft: 'max(8px, env(safe-area-inset-left))',
-        paddingRight: 'max(8px, env(safe-area-inset-right))',
+        paddingTop: 'max(8px, var(--sa-top))',
+        paddingBottom: 'max(8px, var(--sa-bottom))',
+        paddingLeft: 'max(8px, var(--sa-left))',
+        paddingRight: 'max(8px, var(--sa-right))',
       }}
-      className="fixed inset-0 z-30 bg-[#0B0D10]/76 flex items-center justify-center p-2 sm:p-4"
+      className="absolute inset-0 z-30 bg-[#0B0D10]/76 flex items-center justify-center p-2 @3xl:p-4"
     >
-      <div className="w-full max-w-[780px] max-h-[94dvh] overflow-y-auto bg-[#161920] border-2 border-[#39404E] rounded-xl shadow-2xl p-3 md:p-5 flex flex-col sm:flex-row gap-3 md:gap-5">
+      <div
+        className={`w-full max-w-[780px] max-h-[94%] overflow-y-auto bg-[#161920] border-2 border-[#39404E] rounded-xl shadow-2xl flex flex-col @xl:flex-row gap-3 @3xl:gap-5 ${
+          compactHeight ? 'p-2.5' : 'p-3.5 @3xl:p-5'
+        }`}
+      >
         {/* Left column: 2x2 Crafting + 27-slot Bag + 9-slot Hotbar */}
         <div className="flex-1 min-w-0">
-          <div className="flex items-center justify-between gap-2 mb-2 md:mb-3">
+          <div className="flex items-center justify-between gap-2 mb-2 @3xl:mb-3">
             <div className="flex items-center gap-2">
               <Hammer className="w-4 h-4 text-[#F2B138]" />
-              <h2 className="text-xs md:text-sm font-bold tracking-wide uppercase text-[#F4F1EA]">
-                Explorer Pack &amp; Crafting
+              <h2 className="text-xs @3xl:text-sm font-bold tracking-wide uppercase text-[#F4F1EA]">
+                Minecraft 2 · Crafting &amp; Pack
               </h2>
             </div>
 
@@ -67,7 +84,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
               <button
                 type="button"
                 onClick={() => setSplitTapMode((v) => !v)}
-                className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-[10px] md:text-[11px] font-mono cursor-pointer transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-[10px] @3xl:text-[11px] font-mono cursor-pointer transition-colors ${
                   splitTapMode
                     ? 'bg-[#362E1D] border-[#F2B138] text-[#F2B138]'
                     : 'bg-[#222630] border-[#383F4D] text-[#C7CED8]'
@@ -90,12 +107,12 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
           </div>
 
           {/* 2x2 Crafting Area */}
-          <div className="mb-2 md:mb-3 p-2 md:p-3 rounded-lg bg-[#101318] border border-[#2C323E] flex items-center justify-between gap-3">
+          <div className="mb-2 @3xl:mb-3 p-2 @3xl:p-3 rounded-lg bg-[#101318] border border-[#2C323E] flex items-center justify-between gap-3">
             <div>
-              <div className="text-[10px] md:text-[11px] font-mono uppercase tracking-wider text-[#9BA5B4] mb-1">
+              <div className="text-[10px] @3xl:text-[11px] font-mono uppercase tracking-wider text-[#9BA5B4] mb-1">
                 2x2 Crafting Grid
               </div>
-              <div className="flex items-center gap-2 md:gap-3">
+              <div className="flex items-center gap-2 @3xl:gap-3">
                 <div className="grid grid-cols-2 gap-1">
                   {hud.craftGrid.map((slot, idx) => (
                     <SlotCell
@@ -108,7 +125,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                   ))}
                 </div>
 
-                <ArrowRight className="w-4 h-4 md:w-5 md:h-5 text-[#7A8496]" />
+                <ArrowRight className="w-4 h-4 @3xl:w-5 @3xl:h-5 text-[#7A8496]" />
 
                 <SlotCell
                   slot={hud.craftOutput}
@@ -124,7 +141,6 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
               </div>
             </div>
 
-            {/* Held Cursor preview badge for touch users */}
             {hud.cursorSlot && cursorIcon ? (
               <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#1B2029] border border-[#F2B138]/60">
                 <img src={cursorIcon} alt="" className="w-6 h-6 pixelated" />
@@ -133,7 +149,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="hidden md:block text-right text-[11px] text-[#8B95A6] max-w-[165px] leading-relaxed">
+              <div className="hidden @3xl:block text-right text-[11px] text-[#8B95A6] max-w-[165px] leading-relaxed">
                 {touchMode
                   ? 'Tap a slot to pick up, or switch to Split / 1 mode.'
                   : 'Left-click to move stack. Right-click to split or place one item.'}
@@ -142,11 +158,11 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
           </div>
 
           {/* 27-Slot Bag (3x9) */}
-          <div className="mb-2">
-            <div className="text-[10px] md:text-[11px] font-mono uppercase tracking-wider text-[#9BA5B4] mb-1">
+          <div className="mb-1.5 @3xl:mb-2.5">
+            <div className="text-[10px] @3xl:text-[11px] font-mono uppercase tracking-wider text-[#9BA5B4] mb-1">
               Bag Storage (27 Slots)
             </div>
-            <div className="grid grid-cols-9 gap-1 md:gap-1.5">
+            <div className="grid grid-cols-9 gap-1 @3xl:gap-1.5">
               {hud.bag.map((slot, idx) => (
                 <SlotCell
                   key={idx}
@@ -161,10 +177,10 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
 
           {/* 9-Slot Hotbar */}
           <div>
-            <div className="text-[10px] md:text-[11px] font-mono uppercase tracking-wider text-[#9BA5B4] mb-1">
+            <div className="text-[10px] @3xl:text-[11px] font-mono uppercase tracking-wider text-[#9BA5B4] mb-1">
               Active Hotbar
             </div>
-            <div className="grid grid-cols-9 gap-1 md:gap-1.5">
+            <div className="grid grid-cols-9 gap-1 @3xl:gap-1.5">
               {hud.hotbar.map((slot, idx) => (
                 <SlotCell
                   key={idx}
@@ -181,8 +197,12 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
         </div>
 
         {/* Right column: Quick-Craft Recipe Guide */}
-        <div className="w-full sm:w-[215px] md:w-[235px] shrink-0 bg-[#101318] border border-[#2C323E] rounded-lg p-2.5 md:p-3 flex flex-col max-h-[210px] sm:max-h-[325px] md:max-h-[385px]">
-          <div className="text-[10px] md:text-[11px] font-mono uppercase tracking-wider text-[#F2B138] mb-1.5 md:mb-2">
+        <div
+          className={`w-full @xl:w-[215px] @3xl:w-[235px] shrink-0 bg-[#101318] border border-[#2C323E] rounded-lg p-2.5 @3xl:p-3 flex flex-col ${
+            compactHeight ? 'max-h-[285px]' : 'max-h-[220px] @xl:max-h-[385px]'
+          }`}
+        >
+          <div className="text-[10px] @3xl:text-[11px] font-mono uppercase tracking-wider text-[#F2B138] mb-1.5">
             Quick-Craft Recipes
           </div>
           <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
@@ -195,7 +215,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                   type="button"
                   disabled={!ready}
                   onClick={() => onQuickCraft(idx)}
-                  className={`w-full flex items-center gap-2.5 p-2 rounded-lg border text-left transition-colors ${
+                  className={`w-full flex items-center gap-2 p-1.5 @3xl:p-2 rounded-lg border text-left transition-colors ${
                     ready
                       ? 'bg-[#1D242C] hover:bg-[#27313D] border-[#4A6B42] cursor-pointer'
                       : 'bg-[#14171D] border-[#252A34] opacity-55 cursor-not-allowed'
@@ -204,10 +224,10 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                   <img
                     src={icon}
                     alt={recipe.name}
-                    className="w-7 h-7 pixelated shrink-0"
+                    className="w-6 h-6 @3xl:w-7 @3xl:h-7 pixelated shrink-0"
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs font-semibold text-[#F4F1EA] truncate">
+                    <div className="text-[11px] @3xl:text-xs font-semibold text-[#F4F1EA] truncate">
                       {recipe.name}
                     </div>
                     <div className="text-[10px] text-[#9BA5B4] truncate">
@@ -224,7 +244,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
       {/* Floating Held Cursor Stack (Desktop pointer) */}
       {!touchMode && hud.cursorSlot && cursorIcon && (
         <div
-          className="fixed pointer-events-none z-50"
+          className="absolute pointer-events-none z-50"
           style={{
             left: mousePos.x + 8,
             top: mousePos.y + 8,

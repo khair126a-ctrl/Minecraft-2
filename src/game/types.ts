@@ -349,7 +349,7 @@ export const ITEM_DEFS: Record<ItemId, ItemDefinition> = {
     maxStack: 64,
     placeBlock: BlockId.GRASS,
     accentColor: '#5B9A47',
-    description: 'Verdant meadow turf block.',
+    description: 'Lush meadow turf block.',
   },
   dirt: {
     id: 'dirt',
@@ -358,7 +358,7 @@ export const ITEM_DEFS: Record<ItemId, ItemDefinition> = {
     maxStack: 64,
     placeBlock: BlockId.DIRT,
     accentColor: '#8B5E3C',
-    description: 'Packed valley soil for foundations.',
+    description: 'Packed earth soil for foundations.',
   },
   stone: {
     id: 'stone',

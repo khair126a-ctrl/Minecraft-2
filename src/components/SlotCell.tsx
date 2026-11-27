@@ -23,19 +23,19 @@ export const SlotCell: React.FC<SlotCellProps> = ({
 }) => {
   const sizeClass =
     size === 'xs'
-      ? 'w-8 h-8 md:w-10 md:h-10'
+      ? 'w-7.5 h-7.5 @3xl:w-10 @3xl:h-10'
       : size === 'sm'
-        ? 'w-8 h-8 md:w-11 md:h-11'
+        ? 'w-8 h-8 @3xl:w-11 @3xl:h-11'
         : size === 'lg'
-          ? 'w-11 h-11 md:w-14 md:h-14'
-          : 'w-9 h-9 md:w-12 md:h-12';
+          ? 'w-11 h-11 @3xl:w-14 @3xl:h-14'
+          : 'w-9 h-9 @3xl:w-12 @3xl:h-12';
 
   const imgSizeClass =
     size === 'xs'
-      ? 'w-5 h-5 md:w-7 md:h-7'
+      ? 'w-5 h-5 @3xl:w-7 @3xl:h-7'
       : size === 'sm'
-        ? 'w-6 h-6 md:w-8 md:h-8'
-        : 'w-7 h-7 md:w-8 md:h-8';
+        ? 'w-6 h-6 @3xl:w-8 @3xl:h-8'
+        : 'w-7 h-7 @3xl:w-8 @3xl:h-8';
 
   const def = slot ? ITEM_DEFS[slot.itemId] : null;
   const iconUrl = slot ? getItemIconDataUrl(slot.itemId) : null;

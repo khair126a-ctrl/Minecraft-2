@@ -16,6 +16,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
+      - name: Build Minecraft 2 web bundle for Android assets
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npm run build
+          rm -rf app/src/main/assets/www
+          mkdir -p app/src/main/assets/www
+          cp -r dist/. app/src/main/assets/www/
+
       - name: Set up JDK 17 (Temurin)
         uses: actions/setup-java@v6
         with:
@@ -25,9 +38,10 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Accept Android SDK licenses
+      - name: Accept Android SDK licenses and install SDK 35
         run: |
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v6
@@ -50,7 +64,7 @@ jobs:
                 "client_info": {
                   "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
                   "android_client_info": {
-                    "package_name": "com.verdantvalley.game"
+                    "package_name": "com.minecraft2.game"
                   }
                 },
                 "api_key": [

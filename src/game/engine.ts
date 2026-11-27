@@ -109,7 +109,7 @@ export class VoxelGameEngine {
 
   // World identity & progression
   private worldId = 'world_default';
-  private worldName = 'Valley #4219';
+  private worldName = 'World #4219';
   private lastSavedAt: number | null = null;
   private autoSaveTimer = 0;
 
@@ -155,6 +155,7 @@ export class VoxelGameEngine {
   private touchSprint = false;
   private touchMineDown = false;
   private touchJumpHeld = false;
+  private rotatedLandscape = false;
 
   // Mining state
   private currentHit: VoxelHit | null = null;
@@ -208,7 +209,7 @@ export class VoxelGameEngine {
     this.boundPointerLockChange = this.handlePointerLockChange.bind(this);
 
     this.initRendererAndScene();
-    this.createNewWorld(4219, 'Valley #4219', false);
+    this.createNewWorld(4219, 'World #4219', false);
     this.bindEvents();
     this.applySettings(this.settings);
     this.emitHud();
@@ -448,7 +449,7 @@ export class VoxelGameEngine {
     this.clearAllChunkMeshes();
 
     this.worldId = `world_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-    this.worldName = name ?? `Valley #${seed}`;
+    this.worldName = name ?? `World #${seed}`;
     this.lastSavedAt = null;
     this.world = new VoxelWorld(seed);
 
@@ -707,6 +708,10 @@ export class VoxelGameEngine {
     return 70;
   }
 
+  public setRotatedLandscape(rotated: boolean): void {
+    this.rotatedLandscape = rotated;
+  }
+
   public forceResize(): void {
     this.handleResize();
   }
@@ -865,8 +870,8 @@ export class VoxelGameEngine {
       const rawDy = e.clientY - this.lastDragY;
       this.lastDragX = e.clientX;
       this.lastDragY = e.clientY;
-      const dx = THREE.MathUtils.clamp(rawDx, -65, 65);
-      const dy = THREE.MathUtils.clamp(rawDy, -65, 65);
+      const dx = THREE.MathUtils.clamp(this.rotatedLandscape ? rawDy : rawDx, -65, 65);
+      const dy = THREE.MathUtils.clamp(this.rotatedLandscape ? -rawDx : rawDy, -65, 65);
       this.yaw -= dx * 0.004 * sens;
       this.pitch -= dy * 0.004 * sens;
       this.pitch = Math.max(-Math.PI / 2 + 0.04, Math.min(Math.PI / 2 - 0.04, this.pitch));
@@ -939,9 +944,9 @@ export class VoxelGameEngine {
     this.emitHud();
   }
 
-  public restartValley(newSeed?: number): void {
+  public restartWorld(newSeed?: number): void {
     const seed = newSeed ?? Math.floor(1000 + Math.random() * 8999);
-    this.createNewWorld(seed, `Valley #${seed}`, true);
+    this.createNewWorld(seed, `World #${seed}`, true);
     this.mode = 'playing';
     this.camera.up.set(0, 1, 0);
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');

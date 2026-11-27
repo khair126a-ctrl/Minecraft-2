@@ -17,6 +17,7 @@ import { SlotCell } from './SlotCell';
 interface GameHudProps {
   hud: HudSnapshot;
   touchControlsEnabled: boolean;
+  compactHeight: boolean;
   onToggleTouchControls: () => void;
   onOpenSettings: () => void;
   onSelectHotbar: (idx: number) => void;
@@ -34,6 +35,7 @@ function formatTime(sec: number): string {
 export const GameHud: React.FC<GameHudProps> = ({
   hud,
   touchControlsEnabled,
+  compactHeight,
   onToggleTouchControls,
   onOpenSettings,
   onSelectHotbar,
@@ -41,10 +43,9 @@ export const GameHud: React.FC<GameHudProps> = ({
   onPause,
   onToggleMute,
 }) => {
-  const [goalsExpanded, setGoalsExpanded] = useState(() => {
-    if (typeof window === 'undefined') return true;
-    return !touchControlsEnabled && window.innerHeight >= 520;
-  });
+  const [goalsExpanded, setGoalsExpanded] = useState(
+    () => !touchControlsEnabled && !compactHeight
+  );
   const heldSlot = hud.hotbar[hud.selectedHotbarIndex];
   const heldDef = heldSlot ? ITEM_DEFS[heldSlot.itemId] : null;
   const g = hud.goals;
@@ -81,33 +82,34 @@ export const GameHud: React.FC<GameHudProps> = ({
   ];
 
   const completedCount = goalItems.filter((item) => item.cur >= item.target).length;
+  const useCompactSlots = touchControlsEnabled || compactHeight;
 
   return (
     <div
       style={{
-        paddingTop: 'max(8px, env(safe-area-inset-top))',
-        paddingBottom: 'max(8px, env(safe-area-inset-bottom))',
-        paddingLeft: 'max(10px, env(safe-area-inset-left))',
-        paddingRight: 'max(10px, env(safe-area-inset-right))',
+        paddingTop: 'max(8px, var(--sa-top))',
+        paddingBottom: 'max(8px, var(--sa-bottom))',
+        paddingLeft: 'max(10px, var(--sa-left))',
+        paddingRight: 'max(10px, var(--sa-right))',
       }}
-      className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between"
+      className="absolute inset-0 z-10 pointer-events-none flex flex-col justify-between"
     >
-      {/* Top row: Compact Challenge Status & Coords (Top-Left) & Minimal Action Buttons (Top-Right) */}
+      {/* Top row: Challenge Status & Coords (Top-Left) & Minimal Action Buttons (Top-Right) */}
       <div className="flex items-start justify-between gap-2">
-        <div className="pointer-events-auto bg-[#121418]/86 border border-[#303642] rounded-lg px-2.5 py-1.5 sm:px-3 sm:py-2 min-w-[155px] sm:min-w-[195px]">
+        <div className="pointer-events-auto bg-[#121418]/86 border border-[#303642] rounded-lg px-2.5 py-1.5 @3xl:px-3.5 @3xl:py-2 min-w-[156px] @3xl:min-w-[205px]">
           <button
             type="button"
             onClick={() => setGoalsExpanded((v) => !v)}
             className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
           >
-            <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold text-[#F4F1EA]">
+            <div className="flex items-center gap-1.5 text-[11px] @3xl:text-xs font-semibold text-[#F4F1EA]">
               <Sun className="w-3.5 h-3.5 text-[#F2B138]" />
               <span>{phaseLabel}</span>
             </div>
             <div className="flex items-center gap-1.5">
               {!hud.endlessMode && (
                 <span
-                  className={`text-[11px] sm:text-xs font-mono font-bold tabular-nums ${
+                  className={`text-[11px] @3xl:text-xs font-mono font-bold tabular-nums ${
                     hud.secondsRemaining <= 45 ? 'text-[#FF8552]' : 'text-[#F2B138]'
                   }`}
                 >
@@ -126,7 +128,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           </button>
 
-          <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-mono text-[#9BA5B4] mt-1 tabular-nums">
+          <div className="flex items-center justify-between gap-2 text-[10px] @3xl:text-[11px] font-mono text-[#9BA5B4] mt-0.5 tabular-nums">
             <span>{hud.biomeName}</span>
             <span className="text-[#7E8899]">
               {hud.playerCoords[0]},{hud.playerCoords[1]},{hud.playerCoords[2]}
@@ -140,13 +142,13 @@ export const GameHud: React.FC<GameHudProps> = ({
           )}
 
           {!hud.endlessMode && goalsExpanded && (
-            <div className="grid grid-cols-2 sm:grid-cols-1 gap-x-3 gap-y-1 mt-1.5 pt-1.5 border-t border-[#282D37]">
+            <div className="grid grid-cols-2 @3xl:grid-cols-1 gap-x-3 gap-y-1 mt-1.5 pt-1.5 border-t border-[#282D37]">
               {goalItems.map((item) => {
                 const done = item.cur >= item.target;
                 return (
                   <div
                     key={item.label}
-                    className="flex items-center justify-between gap-1.5 text-[10px] sm:text-[11px]"
+                    className="flex items-center justify-between gap-1.5 text-[10px] @3xl:text-[11px]"
                   >
                     <span
                       className={`flex items-center gap-1 ${
@@ -175,15 +177,15 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
 
         {/* Top-Right Compact Utility Cluster */}
-        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
+        <div className="pointer-events-auto flex items-center gap-1.5 @3xl:gap-2">
           <button
             type="button"
             onClick={onOpenInventory}
-            className="inline-flex items-center gap-1.5 px-2.5 py-2 sm:px-3 rounded-lg bg-[#121418]/86 hover:bg-[#1E222A] border border-[#343A46] text-xs font-semibold text-[#F4F1EA] cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 @3xl:px-3 rounded-lg bg-[#121418]/86 hover:bg-[#1E222A] border border-[#343A46] text-xs font-semibold text-[#F4F1EA] cursor-pointer transition-colors"
             title="Open Bag & Crafting (E)"
           >
             <Backpack className="w-4 h-4 text-[#F2B138]" />
-            <span className="hidden sm:inline">Bag [E]</span>
+            <span className="hidden @xl:inline">Bag [E]</span>
           </button>
 
           <button
@@ -233,7 +235,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       </div>
 
       {/* Center Crosshair + Target Block Tooltip */}
-      <div className="fixed inset-0 pointer-events-none flex flex-col items-center justify-center">
+      <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center">
         <div className="relative w-5 h-5 flex items-center justify-center">
           <div className="w-3.5 h-0.5 bg-white/90 shadow-[0_0_2px_rgba(0,0,0,0.9)]" />
           <div className="absolute w-0.5 h-3.5 bg-white/90 shadow-[0_0_2px_rgba(0,0,0,0.9)]" />
@@ -241,7 +243,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 
         {hud.targetBlockName && (
           <div className="mt-4 flex flex-col items-center gap-1">
-            <span className="px-2 py-0.5 rounded bg-[#121418]/80 text-[10px] sm:text-[11px] font-mono text-[#E8ECF2]">
+            <span className="px-2 py-0.5 rounded bg-[#121418]/80 text-[10px] @3xl:text-[11px] font-mono text-[#E8ECF2]">
               {hud.targetBlockName}
             </span>
             {hud.targetBreakProgress > 0.02 && (
@@ -258,22 +260,22 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* Bottom-Center 9-Slot Hotbar */}
       <div className="flex flex-col items-center gap-1">
-        <div className="h-4 sm:h-5 flex items-center">
+        <div className="h-4 @3xl:h-5 flex items-center">
           {heldDef && (
-            <span className="px-2 py-0.5 rounded bg-[#121418]/85 border border-[#2C313B] text-[10px] sm:text-xs font-medium text-[#F4F1EA]">
+            <span className="px-2 py-0.5 rounded bg-[#121418]/85 border border-[#2C313B] text-[10px] @3xl:text-xs font-medium text-[#F4F1EA]">
               {heldDef.name}
             </span>
           )}
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 p-1.5 sm:p-2 rounded-xl bg-[#121418]/90 border border-[#363C48] shadow-2xl">
+        <div className="pointer-events-auto flex items-center gap-1 @3xl:gap-1.5 p-1 @3xl:p-2 rounded-xl bg-[#121418]/90 border border-[#363C48] shadow-2xl">
           {hud.hotbar.map((slot, idx) => (
             <SlotCell
               key={idx}
               slot={slot}
               selected={idx === hud.selectedHotbarIndex}
               hotkeyLabel={touchControlsEnabled ? undefined : `${idx + 1}`}
-              size={touchControlsEnabled ? 'xs' : 'md'}
+              size={useCompactSlots ? 'xs' : 'md'}
               onClick={() => onSelectHotbar(idx)}
             />
           ))}

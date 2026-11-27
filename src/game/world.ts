@@ -6,7 +6,7 @@ export const CHUNK_SIZE = 16;
 export const WORLD_Y = 48;
 export const WATER_Y = 12;
 
-export type BiomeType = 'Verdant Forest' | 'Rocky Cliffs' | 'Sandy Cove';
+export type BiomeType = 'Oak Forest' | 'Rocky Cliffs' | 'Sandy Cove';
 
 export interface VoxelHit {
   bx: number;
@@ -195,7 +195,7 @@ export class VoxelWorld {
     const riverWave = this.nBiome.fbm(x * 0.014 - 5.2, z * 0.014 + 2.4, 3);
     const riverChannel = Math.exp(-Math.pow((riverWave - 0.5) / 0.08, 2));
 
-    let biome = 0; // Verdant Forest
+    let biome = 0; // Oak Forest
     if (cliffNoise > 0.59) {
       biome = 1; // Rocky Cliffs
     } else if (riverChannel > 0.45) {
@@ -232,7 +232,7 @@ export class VoxelWorld {
     const { biome } = this.getColumnProfile(Math.floor(x), Math.floor(z));
     if (biome === 1) return 'Rocky Cliffs';
     if (biome === 2) return 'Sandy Cove';
-    return 'Verdant Forest';
+    return 'Oak Forest';
   }
 
   public getSurfaceY(x: number, z: number): number {

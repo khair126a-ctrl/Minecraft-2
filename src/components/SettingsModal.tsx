@@ -25,19 +25,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   return (
     <div
       style={{
-        paddingTop: 'max(10px, env(safe-area-inset-top))',
-        paddingBottom: 'max(10px, env(safe-area-inset-bottom))',
-        paddingLeft: 'max(12px, env(safe-area-inset-left))',
-        paddingRight: 'max(12px, env(safe-area-inset-right))',
+        paddingTop: 'max(8px, var(--sa-top))',
+        paddingBottom: 'max(8px, var(--sa-bottom))',
+        paddingLeft: 'max(10px, var(--sa-left))',
+        paddingRight: 'max(10px, var(--sa-right))',
       }}
-      className="fixed inset-0 z-40 bg-[#0B0D10]/78 flex items-center justify-center p-2.5 sm:p-4"
+      className="absolute inset-0 z-40 bg-[#0B0D10]/78 flex items-center justify-center p-2.5 @3xl:p-4"
     >
-      <div className="w-full max-w-xl max-h-[92dvh] overflow-y-auto bg-[#161920] border-2 border-[#39404E] rounded-xl p-4 sm:p-5 shadow-2xl">
-        <div className="flex items-center justify-between mb-3.5">
+      <div className="w-full max-w-xl max-h-[92%] overflow-y-auto bg-[#161920] border-2 border-[#39404E] rounded-xl p-4 @3xl:p-5 shadow-2xl">
+        <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
             <SlidersHorizontal className="w-4 h-4 text-[#F2B138]" />
-            <h2 className="text-sm sm:text-base font-bold text-[#F4F1EA] uppercase tracking-wide">
-              Performance &amp; Display
+            <h2 className="text-sm @3xl:text-base font-bold text-[#F4F1EA] uppercase tracking-wide">
+              Minecraft 2 · Performance &amp; Display
             </h2>
           </div>
           <button
@@ -49,7 +49,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className="grid grid-cols-1 @xl:grid-cols-2 gap-3">
           {/* Render Distance */}
           <div className="p-3 rounded-lg bg-[#101318] border border-[#2B313D]">
             <div className="flex items-center justify-between text-xs mb-2">
@@ -148,7 +148,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
 
-        <div className="mt-4 flex flex-col sm:flex-row gap-2">
+        <div className="mt-3.5 flex flex-col @xl:flex-row gap-2">
           <button
             type="button"
             onClick={onEnterLandscape}

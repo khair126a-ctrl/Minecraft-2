@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Box, Pickaxe } from 'lucide-react';
 
 interface MobileControlsProps {
+  rotatedLandscape: boolean;
   onMove: (x: number, y: number, sprint: boolean) => void;
   onLookDelta: (dx: number, dy: number) => void;
   onMineChange: (active: boolean) => void;
@@ -10,6 +11,7 @@ interface MobileControlsProps {
 }
 
 export const MobileControls: React.FC<MobileControlsProps> = ({
+  rotatedLandscape,
   onMove,
   onLookDelta,
   onMineChange,
@@ -56,8 +58,11 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     const cy = rect.top + rect.height / 2;
     const maxRadius = Math.max(rect.width, rect.height) * 0.42;
 
-    let dx = clientX - cx;
-    let dy = clientY - cy;
+    const rawDx = clientX - cx;
+    const rawDy = clientY - cy;
+
+    let dx = rotatedLandscape ? rawDy : rawDx;
+    let dy = rotatedLandscape ? -rawDx : rawDy;
 
     const dist = Math.hypot(dx, dy);
     if (dist > maxRadius) {
@@ -116,9 +121,11 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
       if (t.identifier === lookTouchId.current) {
-        const dx = t.clientX - lookLastPos.current.x;
-        const dy = t.clientY - lookLastPos.current.y;
+        const vDx = t.clientX - lookLastPos.current.x;
+        const vDy = t.clientY - lookLastPos.current.y;
         lookLastPos.current = { x: t.clientX, y: t.clientY };
+        const dx = rotatedLandscape ? vDy : vDx;
+        const dy = rotatedLandscape ? -vDx : vDy;
         onLookDelta(dx, dy);
         break;
       }
@@ -137,7 +144,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   return (
     <>
       <div
-        className="fixed inset-0 z-[6] touch-none"
+        className="absolute inset-0 z-[6] touch-none"
         onTouchStart={handleLookTouchStart}
         onTouchMove={handleLookTouchMove}
         onTouchEnd={handleLookTouchEnd}
@@ -152,13 +159,13 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         onTouchEnd={handleJoyTouchEnd}
         onTouchCancel={handleJoyTouchEnd}
         style={{
-          left: 'max(14px, env(safe-area-inset-left))',
-          bottom: 'max(12px, env(safe-area-inset-bottom))',
+          left: 'max(14px, var(--sa-left))',
+          bottom: 'max(12px, var(--sa-bottom))',
         }}
-        className="fixed z-20 w-24 h-24 md:w-28 md:h-28 rounded-full bg-[#121418]/55 border-2 border-[#3C4352] flex items-center justify-center touch-none"
+        className="absolute z-20 w-22 h-22 @3xl:w-26 @3xl:h-26 rounded-full bg-[#121418]/55 border-2 border-[#3C4352] flex items-center justify-center touch-none"
       >
         <div
-          className="w-10 h-10 md:w-11 md:h-11 rounded-full bg-[#F4F1EA]/85 border-2 border-[#121418] shadow-lg pointer-events-none"
+          className="w-9 h-9 @3xl:w-11 @3xl:h-11 rounded-full bg-[#F4F1EA]/85 border-2 border-[#121418] shadow-lg pointer-events-none"
           style={{
             transform: `translate(${knobOffset.x}px, ${knobOffset.y}px)`,
           }}
@@ -168,10 +175,10 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       {/* Right Thumb Action Cluster */}
       <div
         style={{
-          right: 'max(14px, env(safe-area-inset-right))',
-          bottom: 'max(14px, env(safe-area-inset-bottom))',
+          right: 'max(14px, var(--sa-right))',
+          bottom: 'max(12px, var(--sa-bottom))',
         }}
-        className="fixed z-20 flex flex-col items-end gap-2 touch-none"
+        className="absolute z-20 flex flex-col items-end gap-1.5 touch-none"
       >
         <button
           type="button"
@@ -184,14 +191,14 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             e.stopPropagation();
             onPlace();
           }}
-          className="w-12 h-12 sm:w-13 sm:h-13 rounded-full bg-[#121418]/78 active:bg-[#2E3846] border-2 border-[#4B5565] flex flex-col items-center justify-center text-[#F4F1EA] shadow-lg touch-none"
+          className="w-11 h-11 @3xl:w-13 @3xl:h-13 rounded-full bg-[#121418]/78 active:bg-[#2E3846] border-2 border-[#4B5565] flex flex-col items-center justify-center text-[#F4F1EA] shadow-lg touch-none"
           aria-label="Place Block"
         >
           <Box className="w-4 h-4 text-[#7CD168]" />
-          <span className="text-[9px] font-mono leading-none mt-0.5">PLACE</span>
+          <span className="text-[8px] font-mono leading-none mt-0.5">PLACE</span>
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onTouchStart={(e) => {
@@ -235,15 +242,15 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 onMineChange(false);
               }
             }}
-            className={`w-13 h-13 sm:w-14 sm:h-14 rounded-full border-2 flex flex-col items-center justify-center shadow-lg touch-none ${
+            className={`w-12 h-12 @3xl:w-14 @3xl:h-14 rounded-full border-2 flex flex-col items-center justify-center shadow-lg touch-none ${
               miningActive
                 ? 'bg-[#F2B138] border-[#FFF3D1] text-[#121418]'
                 : 'bg-[#121418]/78 border-[#4B5565] text-[#F4F1EA]'
             }`}
             aria-label="Mine Block"
           >
-            <Pickaxe className="w-5 h-5" />
-            <span className="text-[9px] font-mono leading-none mt-0.5">MINE</span>
+            <Pickaxe className="w-4 h-4 @3xl:w-5 @3xl:h-5" />
+            <span className="text-[8px] font-mono leading-none mt-0.5">MINE</span>
           </button>
 
           <button
@@ -283,15 +290,15 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               setJumpActive(false);
               onJumpChange(false);
             }}
-            className={`w-13 h-13 sm:w-14 sm:h-14 rounded-full border-2 flex flex-col items-center justify-center shadow-lg touch-none ${
+            className={`w-12 h-12 @3xl:w-14 @3xl:h-14 rounded-full border-2 flex flex-col items-center justify-center shadow-lg touch-none ${
               jumpActive
                 ? 'bg-[#5B9A47] border-[#B6E8A5] text-white'
                 : 'bg-[#121418]/78 border-[#4B5565] text-[#F4F1EA]'
             }`}
             aria-label="Jump"
           >
-            <ArrowUp className="w-5 h-5" />
-            <span className="text-[9px] font-mono leading-none mt-0.5">JUMP</span>
+            <ArrowUp className="w-4 h-4 @3xl:w-5 @3xl:h-5" />
+            <span className="text-[8px] font-mono leading-none mt-0.5">JUMP</span>
           </button>
         </div>
       </div>
