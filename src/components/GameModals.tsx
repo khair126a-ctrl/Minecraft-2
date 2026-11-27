@@ -44,20 +44,20 @@ export const GameModals: React.FC<GameModalsProps> = ({
 
   if (hud.mode === 'paused') {
     return (
-      <div className="fixed inset-0 z-30 bg-[#0B0D10]/74 flex items-center justify-center p-3 sm:p-4">
-        <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto bg-[#161920] border-2 border-[#39404E] rounded-xl p-4 sm:p-6 shadow-2xl">
-          <h2 className="text-lg font-bold text-[#F4F1EA] mb-1">
+      <div className="fixed inset-0 z-30 bg-[#0B0D10]/74 flex items-center justify-center p-2.5 sm:p-4">
+        <div className="w-full max-w-lg max-h-[92dvh] overflow-y-auto bg-[#161920] border-2 border-[#39404E] rounded-xl p-4 sm:p-5 shadow-2xl">
+          <h2 className="text-base sm:text-lg font-bold text-[#F4F1EA] mb-0.5">
             {hud.worldName} — Paused
           </h2>
-          <p className="text-xs text-[#9BA5B4] mb-4 font-mono tabular-nums">
+          <p className="text-xs text-[#9BA5B4] mb-3.5 font-mono tabular-nums">
             Seed #{hud.seed} · {hud.biomeName} · XYZ ({hud.playerCoords.join(', ')})
           </p>
 
-          <div className="space-y-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <button
               type="button"
               onClick={onResume}
-              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#F2B138] hover:bg-[#F7C25B] text-[#121418] font-bold text-sm cursor-pointer"
+              className="sm:col-span-2 flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#F2B138] hover:bg-[#F7C25B] text-[#121418] font-bold text-sm cursor-pointer"
             >
               <Play className="w-4 h-4" />
               <span>Resume Valley</span>
@@ -66,7 +66,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
             <button
               type="button"
               onClick={handleSave}
-              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#222E25] hover:bg-[#2B3D30] border border-[#4B7447] text-[#B6ECA8] text-sm font-semibold cursor-pointer"
+              className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-[#222E25] hover:bg-[#2B3D30] border border-[#4B7447] text-[#B6ECA8] text-xs sm:text-sm font-semibold cursor-pointer"
             >
               {justSaved ? (
                 <>
@@ -84,16 +84,16 @@ export const GameModals: React.FC<GameModalsProps> = ({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#222630] hover:bg-[#2C3240] border border-[#383F4D] text-[#E4E8EE] text-sm font-medium cursor-pointer"
+              className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-[#222630] hover:bg-[#2C3240] border border-[#383F4D] text-[#E4E8EE] text-xs sm:text-sm font-medium cursor-pointer"
             >
               <SlidersHorizontal className="w-4 h-4 text-[#F2B138]" />
-              <span>Render Distance &amp; No-Lag Settings</span>
+              <span>Graphics &amp; FPS</span>
             </button>
 
             <button
               type="button"
               onClick={onToggleMute}
-              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#222630] hover:bg-[#2C3240] border border-[#383F4D] text-[#E4E8EE] text-sm font-medium cursor-pointer"
+              className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-[#222630] hover:bg-[#2C3240] border border-[#383F4D] text-[#E4E8EE] text-xs sm:text-sm font-medium cursor-pointer"
             >
               {hud.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
               <span>{hud.muted ? 'Sound: Muted' : 'Sound: Active'}</span>
@@ -102,7 +102,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
             <button
               type="button"
               onClick={onRestart}
-              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#222630] hover:bg-[#2C3240] border border-[#383F4D] text-[#E4E8EE] text-sm font-medium cursor-pointer"
+              className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-[#222630] hover:bg-[#2C3240] border border-[#383F4D] text-[#E4E8EE] text-xs sm:text-sm font-medium cursor-pointer"
             >
               <RefreshCw className="w-4 h-4" />
               <span>New Valley Seed</span>
@@ -111,7 +111,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
             <button
               type="button"
               onClick={onReturnTitle}
-              className="w-full py-2 px-4 rounded-lg text-xs font-mono text-[#9BA5B4] hover:text-[#F4F1EA] cursor-pointer"
+              className="sm:col-span-2 py-2 px-4 rounded-lg text-xs font-mono text-[#9BA5B4] hover:text-[#F4F1EA] cursor-pointer"
             >
               Save &amp; Back to Title Screen
             </button>

@@ -27,11 +27,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       style={{
         paddingTop: 'max(10px, env(safe-area-inset-top))',
         paddingBottom: 'max(10px, env(safe-area-inset-bottom))',
+        paddingLeft: 'max(12px, env(safe-area-inset-left))',
+        paddingRight: 'max(12px, env(safe-area-inset-right))',
       }}
-      className="fixed inset-0 z-40 bg-[#0B0D10]/78 flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-40 bg-[#0B0D10]/78 flex items-center justify-center p-2.5 sm:p-4"
     >
-      <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto bg-[#161920] border-2 border-[#39404E] rounded-xl p-4 sm:p-6 shadow-2xl">
-        <div className="flex items-center justify-between mb-4">
+      <div className="w-full max-w-xl max-h-[92dvh] overflow-y-auto bg-[#161920] border-2 border-[#39404E] rounded-xl p-4 sm:p-5 shadow-2xl">
+        <div className="flex items-center justify-between mb-3.5">
           <div className="flex items-center gap-2">
             <SlidersHorizontal className="w-4 h-4 text-[#F2B138]" />
             <h2 className="text-sm sm:text-base font-bold text-[#F4F1EA] uppercase tracking-wide">
@@ -47,9 +49,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        <div className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           {/* Render Distance */}
-          <div>
+          <div className="p-3 rounded-lg bg-[#101318] border border-[#2B313D]">
             <div className="flex items-center justify-between text-xs mb-2">
               <span className="font-semibold text-[#E4E8EE]">Render Distance</span>
               <span className="font-mono text-[#F2B138] tabular-nums">
@@ -62,7 +64,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   key={d}
                   type="button"
                   onClick={() => onChange({ ...settings, renderDistance: d })}
-                  className={`py-2 rounded-lg border text-xs font-mono cursor-pointer transition-colors tabular-nums ${
+                  className={`py-1.5 rounded-lg border text-xs font-mono cursor-pointer transition-colors tabular-nums ${
                     settings.renderDistance === d
                       ? 'bg-[#362E1D] border-[#F2B138] text-[#F2B138] font-bold'
                       : 'bg-[#1D212A] border-[#303642] text-[#C7CED8] hover:border-[#535D70]'
@@ -72,13 +74,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               ))}
             </div>
-            <p className="text-[11px] text-[#8B95A6] mt-1">
-              Lower values (2–3) give smooth 60fps with zero lag on mobile.
+            <p className="text-[11px] text-[#8B95A6] mt-1.5">
+              2–3 chunks gives smooth 60fps on mobile.
             </p>
           </div>
 
           {/* Resolution Scale */}
-          <div>
+          <div className="p-3 rounded-lg bg-[#101318] border border-[#2B313D]">
             <div className="text-xs font-semibold text-[#E4E8EE] mb-2">
               Resolution Scale (Anti-Lag)
             </div>
@@ -88,7 +90,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   key={s.id}
                   type="button"
                   onClick={() => onChange({ ...settings, resolutionScale: s.id })}
-                  className={`py-2 px-2 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                  className={`py-1.5 px-1.5 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
                     settings.resolutionScale === s.id
                       ? 'bg-[#2B4E24] border-[#5B9A47] text-[#E6F8E1] font-semibold'
                       : 'bg-[#1D212A] border-[#303642] text-[#C7CED8] hover:border-[#535D70]'
@@ -98,6 +100,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               ))}
             </div>
+            <p className="text-[11px] text-[#8B95A6] mt-1.5">
+              Lower scale eliminates frame drops.
+            </p>
           </div>
 
           {/* Dynamic Shadows */}
@@ -105,7 +110,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div>
               <div className="text-xs font-semibold text-[#E4E8EE]">Sun Shadows</div>
               <div className="text-[11px] text-[#8B95A6]">
-                Turn off for maximum FPS on phones
+                Turn off for maximum FPS
               </div>
             </div>
             <button
@@ -122,7 +127,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           {/* Look Sensitivity */}
-          <div>
+          <div className="p-3 rounded-lg bg-[#101318] border border-[#2B313D] flex flex-col justify-center">
             <div className="flex items-center justify-between text-xs mb-1.5">
               <span className="font-semibold text-[#E4E8EE]">Camera Sensitivity</span>
               <span className="font-mono text-[#F2B138] tabular-nums">
@@ -141,50 +146,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               className="w-full accent-[#F2B138] cursor-pointer"
             />
           </div>
+        </div>
 
-          {/* Auto Full-Screen Landscape */}
-          <div className="flex items-center justify-between p-3 rounded-lg bg-[#101318] border border-[#2B313D]">
-            <div>
-              <div className="text-xs font-semibold text-[#E4E8EE]">
-                Auto Full-Screen Landscape
-              </div>
-              <div className="text-[11px] text-[#8B95A6]">
-                Always present widescreen landscape on mobile
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                onChange({ ...settings, forceLandscape: !settings.forceLandscape })
-              }
-              className={`px-3.5 py-1.5 rounded-lg border text-xs font-mono font-bold cursor-pointer ${
-                settings.forceLandscape
-                  ? 'bg-[#2B4E24] border-[#5B9A47] text-[#8DE276]'
-                  : 'bg-[#222630] border-[#3A4150] text-[#9BA5B4]'
-              }`}
-            >
-              {settings.forceLandscape ? 'ON' : 'OFF'}
-            </button>
-          </div>
-
-          {/* Landscape Fullscreen */}
+        <div className="mt-4 flex flex-col sm:flex-row gap-2">
           <button
             type="button"
             onClick={onEnterLandscape}
-            className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#222630] hover:bg-[#2C3240] border border-[#3B4252] text-xs font-semibold text-[#F4F1EA] cursor-pointer"
+            className="flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#222630] hover:bg-[#2C3240] border border-[#3B4252] text-xs font-semibold text-[#F4F1EA] cursor-pointer"
           >
             <Maximize2 className="w-4 h-4 text-[#F2B138]" />
-            <span>Lock Native Fullscreen Landscape</span>
+            <span>Fullscreen Landscape</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex-1 py-2.5 rounded-lg bg-[#F2B138] hover:bg-[#F7C25B] text-[#121418] font-bold text-sm cursor-pointer"
+          >
+            Apply &amp; Done
           </button>
         </div>
-
-        <button
-          type="button"
-          onClick={onClose}
-          className="mt-5 w-full py-2.5 rounded-lg bg-[#F2B138] hover:bg-[#F7C25B] text-[#121418] font-bold text-sm cursor-pointer"
-        >
-          Apply &amp; Done
-        </button>
       </div>
     </div>
   );

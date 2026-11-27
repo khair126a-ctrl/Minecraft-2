@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Box, Pickaxe } from 'lucide-react';
 
 interface MobileControlsProps {
-  rotatedLandscape: boolean;
   onMove: (x: number, y: number, sprint: boolean) => void;
   onLookDelta: (dx: number, dy: number) => void;
   onMineChange: (active: boolean) => void;
@@ -11,7 +10,6 @@ interface MobileControlsProps {
 }
 
 export const MobileControls: React.FC<MobileControlsProps> = ({
-  rotatedLandscape,
   onMove,
   onLookDelta,
   onMineChange,
@@ -58,12 +56,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     const cy = rect.top + rect.height / 2;
     const maxRadius = Math.max(rect.width, rect.height) * 0.42;
 
-    const rawDx = clientX - cx;
-    const rawDy = clientY - cy;
-
-    // Map viewport coordinates to landscape container space when CSS-rotated +90deg
-    let dx = rotatedLandscape ? rawDy : rawDx;
-    let dy = rotatedLandscape ? -rawDx : rawDy;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
 
     const dist = Math.hypot(dx, dy);
     if (dist > maxRadius) {
@@ -122,11 +116,9 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
       if (t.identifier === lookTouchId.current) {
-        const vDx = t.clientX - lookLastPos.current.x;
-        const vDy = t.clientY - lookLastPos.current.y;
+        const dx = t.clientX - lookLastPos.current.x;
+        const dy = t.clientY - lookLastPos.current.y;
         lookLastPos.current = { x: t.clientX, y: t.clientY };
-        const dx = rotatedLandscape ? vDy : vDx;
-        const dy = rotatedLandscape ? -vDx : vDy;
         onLookDelta(dx, dy);
         break;
       }
@@ -161,12 +153,12 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         onTouchCancel={handleJoyTouchEnd}
         style={{
           left: 'max(14px, env(safe-area-inset-left))',
-          bottom: 'max(14px, env(safe-area-inset-bottom))',
+          bottom: 'max(12px, env(safe-area-inset-bottom))',
         }}
-        className="fixed z-20 w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-[#121418]/55 border-2 border-[#3C4352] flex items-center justify-center touch-none"
+        className="fixed z-20 w-24 h-24 md:w-28 md:h-28 rounded-full bg-[#121418]/55 border-2 border-[#3C4352] flex items-center justify-center touch-none"
       >
         <div
-          className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[#F4F1EA]/85 border-2 border-[#121418] shadow-lg pointer-events-none"
+          className="w-10 h-10 md:w-11 md:h-11 rounded-full bg-[#F4F1EA]/85 border-2 border-[#121418] shadow-lg pointer-events-none"
           style={{
             transform: `translate(${knobOffset.x}px, ${knobOffset.y}px)`,
           }}

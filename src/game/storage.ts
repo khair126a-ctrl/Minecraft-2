@@ -7,7 +7,6 @@ export interface PerformanceSettings {
   shadows: boolean;
   resolutionScale: ResolutionScale;
   lookSensitivity: number; // 0.5..2.0
-  forceLandscape: boolean;
 }
 
 export interface SavedWorldRecord {
@@ -50,7 +49,6 @@ export function getDefaultSettings(): PerformanceSettings {
     shadows: !isTouch,
     resolutionScale: isTouch ? 'balanced' : 'high',
     lookSensitivity: 1.0,
-    forceLandscape: true,
   };
 }
 
@@ -77,10 +75,6 @@ export function loadPerformanceSettings(): PerformanceSettings {
         0.4,
         Math.min(2.2, Number(parsed.lookSensitivity ?? defaults.lookSensitivity))
       ),
-      forceLandscape:
-        typeof parsed.forceLandscape === 'boolean'
-          ? parsed.forceLandscape
-          : defaults.forceLandscape,
     };
   } catch {
     return defaults;

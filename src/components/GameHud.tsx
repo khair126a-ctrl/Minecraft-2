@@ -41,7 +41,10 @@ export const GameHud: React.FC<GameHudProps> = ({
   onPause,
   onToggleMute,
 }) => {
-  const [goalsExpanded, setGoalsExpanded] = useState(true);
+  const [goalsExpanded, setGoalsExpanded] = useState(() => {
+    if (typeof window === 'undefined') return true;
+    return !touchControlsEnabled && window.innerHeight >= 520;
+  });
   const heldSlot = hud.hotbar[hud.selectedHotbarIndex];
   const heldDef = heldSlot ? ITEM_DEFS[heldSlot.itemId] : null;
   const g = hud.goals;
@@ -82,8 +85,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   return (
     <div
       style={{
-        paddingTop: 'max(10px, env(safe-area-inset-top))',
-        paddingBottom: 'max(10px, env(safe-area-inset-bottom))',
+        paddingTop: 'max(8px, env(safe-area-inset-top))',
+        paddingBottom: 'max(8px, env(safe-area-inset-bottom))',
         paddingLeft: 'max(10px, env(safe-area-inset-left))',
         paddingRight: 'max(10px, env(safe-area-inset-right))',
       }}
@@ -91,7 +94,7 @@ export const GameHud: React.FC<GameHudProps> = ({
     >
       {/* Top row: Compact Challenge Status & Coords (Top-Left) & Minimal Action Buttons (Top-Right) */}
       <div className="flex items-start justify-between gap-2">
-        <div className="pointer-events-auto bg-[#121418]/86 border border-[#303642] rounded-lg px-2.5 py-2 sm:px-3.5 sm:py-2.5 min-w-[168px] sm:min-w-[218px]">
+        <div className="pointer-events-auto bg-[#121418]/86 border border-[#303642] rounded-lg px-2.5 py-1.5 sm:px-3 sm:py-2 min-w-[155px] sm:min-w-[195px]">
           <button
             type="button"
             onClick={() => setGoalsExpanded((v) => !v)}

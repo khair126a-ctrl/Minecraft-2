@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameHud } from './components/GameHud';
 import { GameModals } from './components/GameModals';
 import { InventoryModal } from './components/InventoryModal';
@@ -30,15 +30,14 @@ function detectInitialTouch(): boolean {
   );
 }
 
-function getViewportSize(): { w: number; h: number } {
-  if (typeof window === 'undefined') return { w: 1280, h: 720 };
-  return {
-    w: Math.round(window.visualViewport?.width ?? window.innerWidth),
-    h: Math.round(window.visualViewport?.height ?? window.innerHeight),
-  };
+function isViewportPortrait(): boolean {
+  if (typeof window === 'undefined') return false;
+  const w = window.visualViewport?.width ?? window.innerWidth;
+  const h = window.visualViewport?.height ?? window.innerHeight;
+  return h > w;
 }
 
-async function tryLockLandscape(): Promise<void> {
+async function tryLockLandscape(engine: VoxelGameEngine | null): Promise<void> {
   try {
     const docEl = document.documentElement as HTMLElement & {
       webkitRequestFullscreen?: () => Promise<void>;
@@ -57,7 +56,9 @@ async function tryLockLandscape(): Promise<void> {
       await orientation.lock('landscape').catch(() => {});
     }
   } catch {
-    // CSS full-screen landscape fallback handles environments that block orientation.lock
+    // Some browsers/iframes require device rotation rather than programmatic lock
+  } finally {
+    window.setTimeout(() => engine?.forceResize(), 120);
   }
 }
 
@@ -73,22 +74,20 @@ export default function App() {
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [savedWorlds, setSavedWorlds] = useState<SavedWorldSummary[]>([]);
-  const [winSize, setWinSize] = useState<{ w: number; h: number }>(() =>
-    getViewportSize()
-  );
-
-  // Force full-screen widescreen landscape even on portrait phones/iframes
-  const isRotatedLandscape = settings.forceLandscape && winSize.h > winSize.w;
+  const [isPortrait, setIsPortrait] = useState<boolean>(() => isViewportPortrait());
 
   useEffect(() => {
-    const updateSize = () => setWinSize(getViewportSize());
-    window.addEventListener('resize', updateSize);
-    window.addEventListener('orientationchange', updateSize);
-    window.visualViewport?.addEventListener('resize', updateSize);
+    const updateOrientation = () => {
+      setIsPortrait(isViewportPortrait());
+      engineRef.current?.forceResize();
+    };
+    window.addEventListener('resize', updateOrientation);
+    window.addEventListener('orientationchange', updateOrientation);
+    window.visualViewport?.addEventListener('resize', updateOrientation);
     return () => {
-      window.removeEventListener('resize', updateSize);
-      window.removeEventListener('orientationchange', updateSize);
-      window.visualViewport?.removeEventListener('resize', updateSize);
+      window.removeEventListener('resize', updateOrientation);
+      window.removeEventListener('orientationchange', updateOrientation);
+      window.visualViewport?.removeEventListener('resize', updateOrientation);
     };
   }, []);
 
@@ -110,14 +109,6 @@ export default function App() {
       engineRef.current = null;
     };
   }, [refreshSavedWorlds]);
-
-  useEffect(() => {
-    const engine = engineRef.current;
-    if (!engine) return;
-    engine.setRotatedLandscape(isRotatedLandscape);
-    const raf = requestAnimationFrame(() => engine.forceResize());
-    return () => cancelAnimationFrame(raf);
-  }, [isRotatedLandscape, winSize]);
 
   useEffect(() => {
     const onFirstTouch = () => {
@@ -211,7 +202,7 @@ export default function App() {
 
   const handleStartNew = useCallback(() => {
     if (touchControlsEnabled) {
-      void tryLockLandscape();
+      void tryLockLandscape(engineRef.current);
     }
     engineRef.current?.startGame();
     void refreshSavedWorlds();
@@ -222,7 +213,7 @@ export default function App() {
       const rec = await loadWorldFromDB(id);
       if (!rec || !engineRef.current) return;
       if (touchControlsEnabled) {
-        void tryLockLandscape();
+        void tryLockLandscape(engineRef.current);
       }
       engineRef.current.loadSavedWorld(rec);
       engineRef.current.startGame();
@@ -243,119 +234,100 @@ export default function App() {
     setSettingsOpen(true);
   }, []);
 
-  const stageStyle: CSSProperties = isRotatedLandscape
-    ? {
-        position: 'fixed',
-        top: 0,
-        left: `${winSize.w}px`,
-        width: `${winSize.h}px`,
-        height: `${winSize.w}px`,
-        transform: 'rotate(90deg)',
-        transformOrigin: '0 0',
-      }
-    : {
-        position: 'fixed',
-        inset: 0,
-        width: '100%',
-        height: '100%',
-      };
-
   return (
-    <div className="fixed inset-0 overflow-hidden bg-[#121418]">
-      <div style={stageStyle} className="overflow-hidden bg-[#121418]">
-        {/* Isolated WebGL canvas mount — React state never tears down the 3D loop */}
-        <div ref={canvasMountRef} className="w-full h-full" />
+    <div className="fixed inset-0 w-full h-full overflow-hidden bg-[#121418]">
+      {/* Isolated WebGL canvas mount — React state never tears down the 3D loop */}
+      <div ref={canvasMountRef} className="w-full h-full" />
 
-        {hud && hud.mode === 'title' && (
-          <TitleOverlay
-            seed={hud.seed}
-            touchMode={touchControlsEnabled}
-            savedWorlds={savedWorlds}
-            onStartNew={handleStartNew}
-            onNewSeed={() => {
-              const nextSeed = Math.floor(1000 + Math.random() * 8999);
-              engineRef.current?.createNewWorld(nextSeed, `Valley #${nextSeed}`, false);
+      {hud && hud.mode === 'title' && (
+        <TitleOverlay
+          seed={hud.seed}
+          touchMode={touchControlsEnabled}
+          isPortraitViewport={isPortrait}
+          savedWorlds={savedWorlds}
+          onStartNew={handleStartNew}
+          onNewSeed={() => {
+            const nextSeed = Math.floor(1000 + Math.random() * 8999);
+            engineRef.current?.createNewWorld(nextSeed, `Valley #${nextSeed}`, false);
+          }}
+          onLoadWorld={(id) => void handleLoadWorld(id)}
+          onDeleteWorld={(id) => void handleDeleteWorld(id)}
+          onOpenSettings={handleOpenSettings}
+          onEnterLandscape={() => void tryLockLandscape(engineRef.current)}
+        />
+      )}
+
+      {hud && hud.mode === 'playing' && touchControlsEnabled && !settingsOpen && (
+        <MobileControls
+          onMove={handleTouchMove}
+          onLookDelta={handleTouchLook}
+          onMineChange={handleTouchMine}
+          onPlace={handleTouchPlace}
+          onJumpChange={handleTouchJump}
+        />
+      )}
+
+      {hud && hud.mode === 'playing' && (
+        <GameHud
+          hud={hud}
+          touchControlsEnabled={touchControlsEnabled}
+          onToggleTouchControls={() => setTouchControlsEnabled((v) => !v)}
+          onOpenSettings={handleOpenSettings}
+          onSelectHotbar={(idx) => engineRef.current?.selectHotbarSlot(idx)}
+          onOpenInventory={() => engineRef.current?.setMode('inventory')}
+          onPause={() => engineRef.current?.setMode('paused')}
+          onToggleMute={() => engineRef.current?.toggleMute()}
+        />
+      )}
+
+      {hud && hud.mode === 'inventory' && (
+        <InventoryModal
+          hud={hud}
+          touchMode={touchControlsEnabled}
+          canQuickCraft={canQuickCraft}
+          onSlotClick={(zone, idx, rightClick) =>
+            engineRef.current?.handleInventorySlotClick(zone, idx, rightClick)
+          }
+          onTakeCraftOutput={() => engineRef.current?.handleTakeCraftOutput()}
+          onQuickCraft={(recipeIndex) =>
+            engineRef.current?.handleQuickCraft(recipeIndex, CRAFTING_RECIPES)
+          }
+          onClose={() => engineRef.current?.setMode('playing')}
+        />
+      )}
+
+      {hud &&
+        (hud.mode === 'paused' || hud.mode === 'victory' || hud.mode === 'dusk') && (
+          <GameModals
+            hud={hud}
+            onResume={() => engineRef.current?.setMode('playing')}
+            onSaveWorld={async () => {
+              await engineRef.current?.saveCurrentWorld();
+              await refreshSavedWorlds();
             }}
-            onLoadWorld={(id) => void handleLoadWorld(id)}
-            onDeleteWorld={(id) => void handleDeleteWorld(id)}
             onOpenSettings={handleOpenSettings}
-            onEnterLandscape={() => void tryLockLandscape()}
-          />
-        )}
-
-        {hud && hud.mode === 'playing' && touchControlsEnabled && !settingsOpen && (
-          <MobileControls
-            rotatedLandscape={isRotatedLandscape}
-            onMove={handleTouchMove}
-            onLookDelta={handleTouchLook}
-            onMineChange={handleTouchMine}
-            onPlace={handleTouchPlace}
-            onJumpChange={handleTouchJump}
-          />
-        )}
-
-        {hud && hud.mode === 'playing' && (
-          <GameHud
-            hud={hud}
-            touchControlsEnabled={touchControlsEnabled}
-            onToggleTouchControls={() => setTouchControlsEnabled((v) => !v)}
-            onOpenSettings={handleOpenSettings}
-            onSelectHotbar={(idx) => engineRef.current?.selectHotbarSlot(idx)}
-            onOpenInventory={() => engineRef.current?.setMode('inventory')}
-            onPause={() => engineRef.current?.setMode('paused')}
+            onRestart={() => {
+              engineRef.current?.restartValley();
+              void refreshSavedWorlds();
+            }}
+            onContinueEndless={() => engineRef.current?.continueEndless()}
             onToggleMute={() => engineRef.current?.toggleMute()}
+            onReturnTitle={async () => {
+              await engineRef.current?.saveCurrentWorld();
+              engineRef.current?.setMode('title');
+              await refreshSavedWorlds();
+            }}
           />
         )}
 
-        {hud && hud.mode === 'inventory' && (
-          <InventoryModal
-            hud={hud}
-            touchMode={touchControlsEnabled}
-            canQuickCraft={canQuickCraft}
-            onSlotClick={(zone, idx, rightClick) =>
-              engineRef.current?.handleInventorySlotClick(zone, idx, rightClick)
-            }
-            onTakeCraftOutput={() => engineRef.current?.handleTakeCraftOutput()}
-            onQuickCraft={(recipeIndex) =>
-              engineRef.current?.handleQuickCraft(recipeIndex, CRAFTING_RECIPES)
-            }
-            onClose={() => engineRef.current?.setMode('playing')}
-          />
-        )}
-
-        {hud &&
-          (hud.mode === 'paused' || hud.mode === 'victory' || hud.mode === 'dusk') && (
-            <GameModals
-              hud={hud}
-              onResume={() => engineRef.current?.setMode('playing')}
-              onSaveWorld={async () => {
-                await engineRef.current?.saveCurrentWorld();
-                await refreshSavedWorlds();
-              }}
-              onOpenSettings={handleOpenSettings}
-              onRestart={() => {
-                engineRef.current?.restartValley();
-                void refreshSavedWorlds();
-              }}
-              onContinueEndless={() => engineRef.current?.continueEndless()}
-              onToggleMute={() => engineRef.current?.toggleMute()}
-              onReturnTitle={async () => {
-                await engineRef.current?.saveCurrentWorld();
-                engineRef.current?.setMode('title');
-                await refreshSavedWorlds();
-              }}
-            />
-          )}
-
-        {settingsOpen && (
-          <SettingsModal
-            settings={settings}
-            onChange={handleApplySettings}
-            onEnterLandscape={() => void tryLockLandscape()}
-            onClose={() => setSettingsOpen(false)}
-          />
-        )}
-      </div>
+      {settingsOpen && (
+        <SettingsModal
+          settings={settings}
+          onChange={handleApplySettings}
+          onEnterLandscape={() => void tryLockLandscape(engineRef.current)}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
     </div>
   );
 }

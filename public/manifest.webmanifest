@@ -1,0 +1,10 @@
+{
+  "name": "Verdant Valley",
+  "short_name": "Verdant Valley",
+  "description": "Unlimited multi-biome 3D voxel resource challenge and sandbox game.",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#121418",
+  "theme_color": "#121418"
+}

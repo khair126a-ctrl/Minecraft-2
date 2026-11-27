@@ -155,7 +155,6 @@ export class VoxelGameEngine {
   private touchSprint = false;
   private touchMineDown = false;
   private touchJumpHeld = false;
-  private rotatedLandscape = false;
 
   // Mining state
   private currentHit: VoxelHit | null = null;
@@ -708,10 +707,6 @@ export class VoxelGameEngine {
     return 70;
   }
 
-  public setRotatedLandscape(rotated: boolean): void {
-    this.rotatedLandscape = rotated;
-  }
-
   public forceResize(): void {
     this.handleResize();
   }
@@ -870,8 +865,8 @@ export class VoxelGameEngine {
       const rawDy = e.clientY - this.lastDragY;
       this.lastDragX = e.clientX;
       this.lastDragY = e.clientY;
-      const dx = THREE.MathUtils.clamp(this.rotatedLandscape ? rawDy : rawDx, -65, 65);
-      const dy = THREE.MathUtils.clamp(this.rotatedLandscape ? -rawDx : rawDy, -65, 65);
+      const dx = THREE.MathUtils.clamp(rawDx, -65, 65);
+      const dy = THREE.MathUtils.clamp(rawDy, -65, 65);
       this.yaw -= dx * 0.004 * sens;
       this.pitch -= dy * 0.004 * sens;
       this.pitch = Math.max(-Math.PI / 2 + 0.04, Math.min(Math.PI / 2 - 0.04, this.pitch));
