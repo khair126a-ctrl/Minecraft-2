@@ -119,8 +119,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               compactHeight ? 'text-[11px] mb-2.5' : 'text-xs @3xl:text-sm mb-3.5'
             }`}
           >
-            Explore endless forests, rocky cliffs, and sandy rivers. Chop trees, mine
-            ores, craft tools, and auto-save your worlds.
+            Explore Oak Forests, Cherry Blossoms, towering Mountains, and Herobrine woods. Chop trees, mine ores, meet roaming pigs &amp; cows, and auto-save your worlds.
           </p>
 
           <div className="flex flex-wrap items-center gap-2">

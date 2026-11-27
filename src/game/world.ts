@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { ATLAS_TILES_PER_ROW, FaceDir, getBlockTile, TileIndex } from './textures';
-import { BLOCK_DEFS, BlockId } from './types';
+import { BiomeType, BLOCK_DEFS, BlockId } from './types';
 
 export const CHUNK_SIZE = 16;
 export const WORLD_Y = 48;
 export const WATER_Y = 12;
 
-export type BiomeType = 'Oak Forest' | 'Rocky Cliffs' | 'Sandy Cove';
+export type { BiomeType };
 
 export interface VoxelHit {
   bx: number;
@@ -191,21 +191,23 @@ export class VoxelWorld {
     biome: number;
     surfaceY: number;
   } {
-    const cliffNoise = this.nBiome.fbm(x * 0.018 + 3.1, z * 0.018 - 1.7, 3);
-    const riverWave = this.nBiome.fbm(x * 0.014 - 5.2, z * 0.014 + 2.4, 3);
-    const riverChannel = Math.exp(-Math.pow((riverWave - 0.5) / 0.08, 2));
+    // Smooth organic domain-warped biome zones (~96-block regions)
+    const warpX = (this.nBiome.fbm(x * 0.014 + 3.1, z * 0.014 - 1.7, 2) - 0.5) * 34;
+    const warpZ = (this.nBiome.fbm(x * 0.014 - 5.2, z * 0.014 + 2.4, 2) - 0.5) * 34;
+    const cellX = Math.floor((x + warpX) / 96);
+    const cellZ = Math.floor((z + warpZ) / 96);
 
-    let biome = 0; // Oak Forest
-    if (cliffNoise > 0.59) {
-      biome = 1; // Rocky Cliffs
-    } else if (riverChannel > 0.45) {
-      biome = 2; // Sandy Cove & River
-    }
-
-    // Keep spawn clearing gently forested & accessible
+    let biome = 0; // 0: Oak Forest, 1: Mountain, 2: Sandy Cove, 3: Herobrine, 4: Cherry Blossom
     const distToSpawn = Math.hypot(x - 8, z - 8);
-    if (distToSpawn < 11) {
+    if (distToSpawn < 22 || (cellX === 0 && cellZ === 0)) {
       biome = 0;
+    } else {
+      const h = this.nBiome.hash(cellX, cellZ);
+      if (h < 0.24) biome = 0; // Oak Forest
+      else if (h < 0.46) biome = 4; // Cherry Blossom
+      else if (h < 0.66) biome = 1; // Mountain
+      else if (h < 0.84) biome = 3; // Herobrine
+      else biome = 2; // Sandy Cove
     }
 
     const baseHills = this.nHeight.fbm(x * 0.028, z * 0.028, 4);
@@ -213,26 +215,91 @@ export class VoxelWorld {
 
     let height = 14 + baseHills * 9.5 + detail;
     if (biome === 1) {
-      const rawCliff = 18 + baseHills * 16 + detail * 1.4;
-      height = Math.round(rawCliff / 2) * 2 + (baseHills > 0.62 ? 2 : 0);
+      // Mountain: towering ridged peaks ONLY (no flat valleys)
+      const ridge1 = 1 - Math.abs(this.nHeight.fbm(x * 0.022 + 7.1, z * 0.022 - 3.3, 3) * 2 - 1);
+      const ridge2 = 1 - Math.abs(this.nHeight.fbm(x * 0.055 - 1.4, z * 0.055 + 4.9, 2) * 2 - 1);
+      height = 21 + Math.pow(ridge1, 1.15) * 16 + ridge2 * 5.5;
     } else if (biome === 2) {
-      height = 10 + baseHills * 3.8 - riverChannel * 3.6;
+      const coveWave = this.nBiome.fbm(x * 0.024 - 2.1, z * 0.024 + 5.7, 3);
+      height = 9.5 + baseHills * 5.2 - (coveWave > 0.54 ? (coveWave - 0.54) * 10 : 0);
+    } else if (biome === 3) {
+      // Herobrine: slightly eerie rolling hillocks
+      height = 14.5 + baseHills * 8 + detail * 0.9;
+    } else if (biome === 4) {
+      // Cherry Blossom: scenic sunlit rolling grove
+      height = 15 + baseHills * 8.5 + detail * 0.7;
     }
 
-    if (distToSpawn < 8) {
-      const t = Math.max(0, 1 - distToSpawn / 8);
+    if (distToSpawn < 10) {
+      const t = Math.max(0, 1 - distToSpawn / 10);
       height = height * (1 - t) + 16 * t;
     }
 
-    const surfaceY = Math.max(3, Math.min(WORLD_Y - 10, Math.round(height)));
+    const surfaceY = Math.max(3, Math.min(WORLD_Y - 6, Math.round(height)));
     return { biome, surfaceY };
   }
 
   public getBiomeAt(x: number, z: number): BiomeType {
     const { biome } = this.getColumnProfile(Math.floor(x), Math.floor(z));
-    if (biome === 1) return 'Rocky Cliffs';
+    if (biome === 1) return 'Mountain';
     if (biome === 2) return 'Sandy Cove';
+    if (biome === 3) return 'Herobrine';
+    if (biome === 4) return 'Cherry Blossom';
     return 'Oak Forest';
+  }
+
+  public findBiomeLocation(
+    target: BiomeType,
+    fromX: number,
+    fromZ: number
+  ): { x: number; y: number; z: number } {
+    const startX = Math.round(fromX);
+    const startZ = Math.round(fromZ);
+    const isInteriorMatch = (tx: number, tz: number) =>
+      this.getBiomeAt(tx, tz) === target &&
+      this.getBiomeAt(tx + 8, tz) === target &&
+      this.getBiomeAt(tx - 8, tz) === target &&
+      this.getBiomeAt(tx, tz + 8) === target &&
+      this.getBiomeAt(tx, tz - 8) === target;
+
+    if (isInteriorMatch(startX, startZ)) {
+      const sy = this.getSurfaceY(startX, startZ);
+      return { x: startX + 0.5, y: sy + 0.2, z: startZ + 0.5 };
+    }
+
+    for (let r = 32; r <= 1800; r += 28) {
+      const steps = Math.max(12, Math.floor((Math.PI * 2 * r) / 28));
+      for (let i = 0; i < steps; i++) {
+        const ang = (i / steps) * Math.PI * 2;
+        const tx = Math.round(startX + Math.cos(ang) * r);
+        const tz = Math.round(startZ + Math.sin(ang) * r);
+        if (isInteriorMatch(tx, tz)) {
+          this.ensureChunk(Math.floor(tx / CHUNK_SIZE), Math.floor(tz / CHUNK_SIZE));
+          const sy = this.getSurfaceY(tx, tz);
+          return { x: tx + 0.5, y: sy + 0.2, z: tz + 0.5 };
+        }
+      }
+    }
+
+    // Fallback scan from world origin
+    for (let r = 32; r <= 2400; r += 32) {
+      for (let i = 0; i < 24; i++) {
+        const ang = (i / 24) * Math.PI * 2;
+        const tx = Math.round(Math.cos(ang) * r);
+        const tz = Math.round(Math.sin(ang) * r);
+        if (this.getBiomeAt(tx, tz) === target) {
+          this.ensureChunk(Math.floor(tx / CHUNK_SIZE), Math.floor(tz / CHUNK_SIZE));
+          const sy = this.getSurfaceY(tx, tz);
+          return { x: tx + 0.5, y: sy + 0.2, z: tz + 0.5 };
+        }
+      }
+    }
+
+    return {
+      x: this.spawnPoint.x,
+      y: this.spawnPoint.y,
+      z: this.spawnPoint.z,
+    };
   }
 
   public getSurfaceY(x: number, z: number): number {
@@ -240,7 +307,7 @@ export class VoxelWorld {
     const iz = Math.floor(z);
     for (let y = WORLD_Y - 1; y >= 1; y--) {
       const b = this.getBlock(ix, y, iz);
-      if (BLOCK_DEFS[b].solid) return y + 1;
+      if (BLOCK_DEFS[b]?.solid) return y + 1;
     }
     return WATER_Y + 1;
   }
@@ -304,6 +371,22 @@ export class VoxelWorld {
             if (y >= surfaceY - 2) block = BlockId.SAND;
             else if (y >= surfaceY - 4) block = BlockId.DIRT;
             else block = BlockId.STONE;
+          } else if (biome === 3) {
+            // Herobrine biome: grass/dirt with occasional cobble & coal patches
+            if (y === surfaceY) {
+              const eerie = this.nOre.value2D(x * 0.25, z * 0.25);
+              block =
+                surfaceY <= WATER_Y + 1
+                  ? BlockId.SAND
+                  : eerie > 0.78
+                    ? BlockId.COBBLESTONE
+                    : BlockId.GRASS;
+            } else if (y >= surfaceY - 3) {
+              block = BlockId.DIRT;
+            } else {
+              const oreVal = this.nOre.value2D(x * 0.5 + y * 0.6, z * 0.5 + y * 0.4);
+              block = oreVal > 0.83 ? BlockId.COAL_ORE : BlockId.STONE;
+            }
           } else {
             if (y === surfaceY) {
               block = surfaceY <= WATER_Y + 1 ? BlockId.SAND : BlockId.GRASS;
@@ -328,7 +411,7 @@ export class VoxelWorld {
           }
         }
 
-        // Surface coal/cobble boulders on cliffs
+        // Surface coal/cobble boulders on Mountain biome
         if (
           biome === 1 &&
           surfaceY > WATER_Y + 2 &&
@@ -342,11 +425,11 @@ export class VoxelWorld {
       }
     }
 
-    // 2. Seamless cross-chunk deterministic trees (scan 4-block margin around chunk)
-    const minCellX = Math.floor((startX - 3) / 4) * 4;
-    const maxCellX = Math.floor((startX + CHUNK_SIZE + 3) / 4) * 4;
-    const minCellZ = Math.floor((startZ - 3) / 4) * 4;
-    const maxCellZ = Math.floor((startZ + CHUNK_SIZE + 3) / 4) * 4;
+    // 2. Seamless cross-chunk deterministic trees (Oak Forest, Herobrine leafless oaks, Cherry Blossom)
+    const minCellX = Math.floor((startX - 4) / 4) * 4;
+    const maxCellX = Math.floor((startX + CHUNK_SIZE + 4) / 4) * 4;
+    const minCellZ = Math.floor((startZ - 4) / 4) * 4;
+    const maxCellZ = Math.floor((startZ + CHUNK_SIZE + 4) / 4) * 4;
 
     for (let gz = minCellZ; gz <= maxCellZ; gz += 4) {
       for (let gx = minCellX; gx <= maxCellX; gx += 4) {
@@ -357,17 +440,35 @@ export class VoxelWorld {
         if (Math.hypot(tx - 8, tz - 8) < 6.5) continue;
 
         const density = this.nTree.value2D(tx * 0.17, tz * 0.17);
-        if (density <= 0.4) continue;
-
         const { biome, surfaceY } = this.getColumnProfile(tx, tz);
-        if (biome !== 0 || surfaceY <= WATER_Y + 1 || surfaceY >= WORLD_Y - 9) continue;
+        if (surfaceY <= WATER_Y + 1 || surfaceY >= WORLD_Y - 9) continue;
 
-        const isBirch = this.nTree.value2D(tx * 0.31 + 5, tz * 0.31) > 0.62;
-        const logId = isBirch ? BlockId.BIRCH_LOG : BlockId.OAK_LOG;
-        const leafId = isBirch ? BlockId.BIRCH_LEAVES : BlockId.OAK_LEAVES;
-        const trunkHeight = isBirch
+        // Only Oak Forest (0), Herobrine (3), and Cherry Blossom (4) grow trees (Mountain has none!)
+        if (biome !== 0 && biome !== 3 && biome !== 4) continue;
+        const minDensity = biome === 3 ? 0.34 : biome === 4 ? 0.42 : 0.4;
+        if (density <= minDensity) continue;
+
+        const isHerobrine = biome === 3;
+        const isCherry = biome === 4;
+        const isBirch =
+          !isHerobrine && !isCherry && this.nTree.value2D(tx * 0.31 + 5, tz * 0.31) > 0.62;
+
+        const logId = isCherry
+          ? BlockId.CHERRY_LOG
+          : isBirch
+            ? BlockId.BIRCH_LOG
+            : BlockId.OAK_LOG;
+        const leafId = isCherry
+          ? BlockId.CHERRY_LEAVES
+          : isBirch
+            ? BlockId.BIRCH_LEAVES
+            : BlockId.OAK_LEAVES;
+
+        const trunkHeight = isCherry
           ? 5 + Math.floor(this.nTree.value2D(tx, tz) * 2)
-          : 4 + Math.floor(this.nTree.value2D(tx, tz) * 2);
+          : isBirch
+            ? 5 + Math.floor(this.nTree.value2D(tx, tz) * 2)
+            : 4 + Math.floor(this.nTree.value2D(tx, tz) * 2);
 
         const baseY = surfaceY + 1;
         // Write trunk blocks inside this chunk
@@ -380,15 +481,22 @@ export class VoxelWorld {
           const lx = tx - startX;
           const lz = tz - startZ;
           for (let y = 0; y < trunkHeight; y++) {
-            data[this.localIdx(lx, baseY + y, lz)] = logId;
+            if (baseY + y < WORLD_Y) {
+              data[this.localIdx(lx, baseY + y, lz)] = logId;
+            }
           }
         }
+
+        // Herobrine biome: NO leaves on oak trees!
+        if (isHerobrine) continue;
 
         // Write canopy leaves clipped to this chunk
         const crownStart = baseY + trunkHeight - 2;
         const crownTop = baseY + trunkHeight + 1;
+        const maxRad = isCherry ? 3 : 2;
         for (let y = crownStart; y <= crownTop; y++) {
-          const radius = y === crownTop ? 1 : 2;
+          if (y < 0 || y >= WORLD_Y) continue;
+          const radius = y === crownTop ? (isCherry ? 2 : 1) : maxRad;
           for (let dz = -radius; dz <= radius; dz++) {
             const wz = tz + dz;
             if (wz < startZ || wz >= startZ + CHUNK_SIZE) continue;
@@ -398,12 +506,12 @@ export class VoxelWorld {
               if (dx === 0 && dz === 0 && y < baseY + trunkHeight) continue;
               const dist = Math.abs(dx) + Math.abs(dz);
               if (
-                radius === 2 &&
-                dist === 4 &&
-                this.nTree.value2D(wx, wz + y) < 0.75
+                radius >= 2 &&
+                dist >= radius * 2 - 1 &&
+                this.nTree.value2D(wx, wz + y) < 0.72
               )
                 continue;
-              if (y === crownTop && dist > 1) continue;
+              if (y === crownTop && dist > (isCherry ? 2 : 1)) continue;
               const idx = this.localIdx(wx - startX, y, wz - startZ);
               if (data[idx] === BlockId.AIR) {
                 data[idx] = leafId;
@@ -421,6 +529,16 @@ export class VoxelWorld {
     const key = chunkKey(cx, cz);
     if (!this.modifiedKeys.has(key)) {
       this.chunks.delete(key);
+    }
+  }
+
+  public pruneDistantUnmodifiedChunks(centerCx: number, centerCz: number, keepRadius: number): void {
+    for (const key of this.chunks.keys()) {
+      if (this.modifiedKeys.has(key)) continue;
+      const [cx, cz] = parseChunkKey(key);
+      if (Math.max(Math.abs(cx - centerCx), Math.abs(cz - centerCz)) > keepRadius) {
+        this.chunks.delete(key);
+      }
     }
   }
 

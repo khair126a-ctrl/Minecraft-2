@@ -8,7 +8,7 @@ import {
 
 export const HOTBAR_SIZE = 9;
 export const BAG_SIZE = 27;
-export const CRAFT_SIZE = 4;
+export const CRAFT_SIZE = 9;
 
 export class InventoryManager {
   public hotbar: NullableSlot[] = Array(HOTBAR_SIZE).fill(null);
@@ -119,9 +119,9 @@ export class InventoryManager {
         }
         if (valid) return recipe;
       } else {
-        // Check exact 2x2 pattern, plus allow 1x2 vertical recipes on either left or right column
-        if (this.matchesShaped(recipe.pattern)) return recipe;
-        // If recipe only uses left column (indices 0 & 2), allow right column (1 & 3)
+        // Match 2x2 pattern at any 2x2 sub-window inside the 3x3 crafting grid
+        if (this.matchesShaped2x2In3x3(recipe.pattern)) return recipe;
+        // If recipe only uses left column (indices 0 & 2), allow right column shift
         if (recipe.pattern[1] === null && recipe.pattern[3] === null) {
           const shifted: (ItemId | null)[] = [
             null,
@@ -129,17 +129,19 @@ export class InventoryManager {
             null,
             recipe.pattern[2],
           ];
-          if (this.matchesShaped(shifted)) return recipe;
+          if (this.matchesShaped2x2In3x3(shifted)) return recipe;
         }
+        // Also support classic 3x3 tool patterns on the Crafting Table
+        if (this.matchesClassic3x3Recipe(recipe.id)) return recipe;
       }
     }
     return null;
   }
 
-  private matchesShaped(pattern: (ItemId | null)[]): boolean {
+  private matchesExact3x3(pattern: (ItemId | null)[]): boolean {
     for (let i = 0; i < CRAFT_SIZE; i++) {
       const cell = this.craftGrid[i];
-      const req = pattern[i];
+      const req = pattern[i] ?? null;
       if (req === null) {
         if (cell !== null) return false;
       } else {
@@ -147,6 +149,59 @@ export class InventoryManager {
       }
     }
     return true;
+  }
+
+  private matchesClassic3x3Recipe(recipeId: string): boolean {
+    if (recipeId === 'wood_pickaxe' || recipeId === 'stone_pickaxe') {
+      const head: ItemId = recipeId === 'wood_pickaxe' ? 'oak_planks' : 'cobblestone';
+      return this.matchesExact3x3([
+        head, head, head,
+        null, 'stick', null,
+        null, 'stick', null,
+      ]);
+    }
+    if (recipeId === 'wood_axe' || recipeId === 'stone_axe') {
+      const head: ItemId = recipeId === 'wood_axe' ? 'oak_planks' : 'cobblestone';
+      return (
+        this.matchesExact3x3([
+          head, head, null,
+          head, 'stick', null,
+          null, 'stick', null,
+        ]) ||
+        this.matchesExact3x3([
+          null, head, head,
+          null, 'stick', head,
+          null, 'stick', null,
+        ])
+      );
+    }
+    return false;
+  }
+
+  private matchesShaped2x2In3x3(pattern: (ItemId | null)[]): boolean {
+    for (let ro = 0; ro <= 1; ro++) {
+      for (let co = 0; co <= 1; co++) {
+        let ok = true;
+        for (let r = 0; r < 3 && ok; r++) {
+          for (let c = 0; c < 3; c++) {
+            const cell = this.craftGrid[r * 3 + c];
+            const inWindow = r >= ro && r < ro + 2 && c >= co && c < co + 2;
+            const req = inWindow ? pattern[(r - ro) * 2 + (c - co)] : null;
+            if (req === null) {
+              if (cell !== null) {
+                ok = false;
+                break;
+              }
+            } else if (!cell || cell.itemId !== req) {
+              ok = false;
+              break;
+            }
+          }
+        }
+        if (ok) return true;
+      }
+    }
+    return false;
   }
 
   public craftOutputPreview(): NullableSlot {

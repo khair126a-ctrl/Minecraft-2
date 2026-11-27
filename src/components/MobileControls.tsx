@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { ArrowUp, Box, Pickaxe } from 'lucide-react';
 
 interface MobileControlsProps {
@@ -10,6 +10,23 @@ interface MobileControlsProps {
   onJumpChange: (active: boolean) => void;
 }
 
+function findTouchById(list: TouchList, id: number): Touch | null {
+  for (let i = 0; i < list.length; i++) {
+    const t = list.item(i);
+    if (t && t.identifier === id) return t;
+  }
+  return null;
+}
+
+function isPointInsideRect(x: number, y: number, rect: DOMRect, pad = 12): boolean {
+  return (
+    x >= rect.left - pad &&
+    x <= rect.right + pad &&
+    y >= rect.top - pad &&
+    y <= rect.bottom + pad
+  );
+}
+
 export const MobileControls: React.FC<MobileControlsProps> = ({
   rotatedLandscape,
   onMove,
@@ -18,161 +35,395 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   onPlace,
   onJumpChange,
 }) => {
-  const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
-  const [miningActive, setMiningActive] = useState(false);
-  const [jumpActive, setJumpActive] = useState(false);
-
+  const lookLayerRef = useRef<HTMLDivElement | null>(null);
   const joyRef = useRef<HTMLDivElement | null>(null);
-  const joyPointerId = useRef<number | null>(null);
-  const lookPointerId = useRef<number | null>(null);
+  const knobRef = useRef<HTMLDivElement | null>(null);
+  const actionClusterRef = useRef<HTMLDivElement | null>(null);
+  const placeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const mineBtnRef = useRef<HTMLButtonElement | null>(null);
+  const jumpBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const joyTouchId = useRef<number | null>(null);
+  const lookTouchId = useRef<number | null>(null);
+  const mineTouchId = useRef<number | null>(null);
+  const jumpTouchId = useRef<number | null>(null);
+  const placeTouchId = useRef<number | null>(null);
   const lookLastPos = useRef({ x: 0, y: 0 });
-  const minePointerId = useRef<number | null>(null);
-  const jumpPointerId = useRef<number | null>(null);
+  const lastTouchMs = useRef(0);
+
+  // Desktop mouse fallback state (ignored on touch input)
+  const mouseMode = useRef<'none' | 'joy' | 'look' | 'mine' | 'jump'>('none');
+
+  // Latest prop refs so native listeners never rebind mid-touch
+  const rotatedRef = useRef(rotatedLandscape);
+  const onMoveRef = useRef(onMove);
+  const onLookDeltaRef = useRef(onLookDelta);
+  const onMineChangeRef = useRef(onMineChange);
+  const onPlaceRef = useRef(onPlace);
+  const onJumpChangeRef = useRef(onJumpChange);
+
+  rotatedRef.current = rotatedLandscape;
+  onMoveRef.current = onMove;
+  onLookDeltaRef.current = onLookDelta;
+  onMineChangeRef.current = onMineChange;
+  onPlaceRef.current = onPlace;
+  onJumpChangeRef.current = onJumpChange;
+
+  const setKnobDom = useCallback((dx: number, dy: number) => {
+    const knob = knobRef.current;
+    if (knob) {
+      knob.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+    }
+  }, []);
+
+  const setBtnActive = useCallback((el: HTMLButtonElement | null, active: boolean) => {
+    if (!el) return;
+    if (active) {
+      el.setAttribute('data-active', 'true');
+    } else {
+      el.removeAttribute('data-active');
+    }
+  }, []);
 
   const resetAllControls = useCallback(() => {
-    joyPointerId.current = null;
-    lookPointerId.current = null;
-    minePointerId.current = null;
-    jumpPointerId.current = null;
-    setKnobOffset({ x: 0, y: 0 });
-    setMiningActive(false);
-    setJumpActive(false);
-    onMove(0, 0, false);
-    onMineChange(false);
-    onJumpChange(false);
-  }, [onMove, onMineChange, onJumpChange]);
+    joyTouchId.current = null;
+    lookTouchId.current = null;
+    mineTouchId.current = null;
+    jumpTouchId.current = null;
+    placeTouchId.current = null;
+    mouseMode.current = 'none';
+    setKnobDom(0, 0);
+    setBtnActive(mineBtnRef.current, false);
+    setBtnActive(jumpBtnRef.current, false);
+    setBtnActive(placeBtnRef.current, false);
+    onMoveRef.current(0, 0, false);
+    onMineChangeRef.current(false);
+    onJumpChangeRef.current(false);
+  }, [setBtnActive, setKnobDom]);
+
+  const updateJoystickFromPoint = useCallback(
+    (clientX: number, clientY: number) => {
+      const el = joyRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const maxRadius = Math.max(24, Math.max(rect.width, rect.height) * 0.42);
+
+      const rawDx = clientX - cx;
+      const rawDy = clientY - cy;
+
+      let dx = rotatedRef.current ? rawDy : rawDx;
+      let dy = rotatedRef.current ? -rawDx : rawDy;
+
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxRadius) {
+        dx = (dx / dist) * maxRadius;
+        dy = (dy / dist) * maxRadius;
+      }
+
+      setKnobDom(dx, dy);
+      const normX = dx / maxRadius;
+      const normY = -dy / maxRadius;
+      const sprint = dist / maxRadius > 0.85 && normY > 0.4;
+      onMoveRef.current(normX, normY, sprint);
+    },
+    [setKnobDom]
+  );
 
   useEffect(() => {
+    const reconcileTouches = (touches: TouchList) => {
+      if (joyTouchId.current !== null && !findTouchById(touches, joyTouchId.current)) {
+        joyTouchId.current = null;
+        setKnobDom(0, 0);
+        onMoveRef.current(0, 0, false);
+      }
+      if (lookTouchId.current !== null && !findTouchById(touches, lookTouchId.current)) {
+        lookTouchId.current = null;
+      }
+      if (mineTouchId.current !== null && !findTouchById(touches, mineTouchId.current)) {
+        mineTouchId.current = null;
+        setBtnActive(mineBtnRef.current, false);
+        onMineChangeRef.current(false);
+      }
+      if (jumpTouchId.current !== null && !findTouchById(touches, jumpTouchId.current)) {
+        jumpTouchId.current = null;
+        setBtnActive(jumpBtnRef.current, false);
+        onJumpChangeRef.current(false);
+      }
+      if (placeTouchId.current !== null && !findTouchById(touches, placeTouchId.current)) {
+        placeTouchId.current = null;
+        setBtnActive(placeBtnRef.current, false);
+      }
+    };
+
+    const hasActiveControlTouch = () =>
+      joyTouchId.current !== null ||
+      lookTouchId.current !== null ||
+      mineTouchId.current !== null ||
+      jumpTouchId.current !== null ||
+      placeTouchId.current !== null;
+
+    const processMoveFromTouchList = (touches: TouchList) => {
+      if (joyTouchId.current !== null) {
+        const jt = findTouchById(touches, joyTouchId.current);
+        if (jt) {
+          updateJoystickFromPoint(jt.clientX, jt.clientY);
+        } else {
+          joyTouchId.current = null;
+          setKnobDom(0, 0);
+          onMoveRef.current(0, 0, false);
+        }
+      }
+
+      if (lookTouchId.current !== null) {
+        const lt = findTouchById(touches, lookTouchId.current);
+        if (lt) {
+          const vDx = lt.clientX - lookLastPos.current.x;
+          const vDy = lt.clientY - lookLastPos.current.y;
+          lookLastPos.current = { x: lt.clientX, y: lt.clientY };
+          if (vDx !== 0 || vDy !== 0) {
+            const dx = rotatedRef.current ? vDy : vDx;
+            const dy = rotatedRef.current ? -vDx : vDy;
+            onLookDeltaRef.current(dx, dy);
+          }
+        } else {
+          lookTouchId.current = null;
+        }
+      }
+    };
+
+    const assignControlTouch = (t: Touch): boolean => {
+      const id = t.identifier;
+      if (
+        id === joyTouchId.current ||
+        id === lookTouchId.current ||
+        id === mineTouchId.current ||
+        id === jumpTouchId.current ||
+        id === placeTouchId.current
+      ) {
+        return true;
+      }
+
+      const x = t.clientX;
+      const y = t.clientY;
+
+      const placeRect = placeBtnRef.current?.getBoundingClientRect();
+      if (placeRect && isPointInsideRect(x, y, placeRect, 12)) {
+        placeTouchId.current = id;
+        setBtnActive(placeBtnRef.current, true);
+        onPlaceRef.current();
+        return true;
+      }
+
+      const mineRect = mineBtnRef.current?.getBoundingClientRect();
+      if (mineRect && isPointInsideRect(x, y, mineRect, 12)) {
+        mineTouchId.current = id;
+        setBtnActive(mineBtnRef.current, true);
+        onMineChangeRef.current(true);
+        return true;
+      }
+
+      const jumpRect = jumpBtnRef.current?.getBoundingClientRect();
+      if (jumpRect && isPointInsideRect(x, y, jumpRect, 12)) {
+        jumpTouchId.current = id;
+        setBtnActive(jumpBtnRef.current, true);
+        onJumpChangeRef.current(true);
+        return true;
+      }
+
+      const joyRect = joyRef.current?.getBoundingClientRect();
+      if (joyTouchId.current === null && joyRect && isPointInsideRect(x, y, joyRect, 18)) {
+        joyTouchId.current = id;
+        updateJoystickFromPoint(x, y);
+        return true;
+      }
+
+      return false;
+    };
+
+    const onControlTouchStart = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
+      lastTouchMs.current = Date.now();
+      reconcileTouches(e.touches);
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches.item(i);
+        if (!t) continue;
+        const claimed = assignControlTouch(t);
+        if (!claimed && lookTouchId.current === null) {
+          lookTouchId.current = t.identifier;
+          lookLastPos.current = { x: t.clientX, y: t.clientY };
+        }
+      }
+    };
+
+    const onLookTouchStart = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+      lastTouchMs.current = Date.now();
+      reconcileTouches(e.touches);
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches.item(i);
+        if (!t) continue;
+        if (!assignControlTouch(t) && lookTouchId.current === null) {
+          lookTouchId.current = t.identifier;
+          lookLastPos.current = { x: t.clientX, y: t.clientY };
+        }
+      }
+    };
+
+    const onControlTouchMove = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+      lastTouchMs.current = Date.now();
+      processMoveFromTouchList(e.touches);
+    };
+
+    const onControlTouchEnd = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+      lastTouchMs.current = Date.now();
+      reconcileTouches(e.touches);
+      if (e.touches.length === 0) {
+        resetAllControls();
+      }
+    };
+
+    const onWindowTouchStart = (e: TouchEvent) => {
+      lastTouchMs.current = Date.now();
+      reconcileTouches(e.touches);
+    };
+
+    // Non-passive window capture touchmove prevents Android WebView from hijacking multi-finger drags
+    const onWindowTouchMove = (e: TouchEvent) => {
+      lastTouchMs.current = Date.now();
+      if (hasActiveControlTouch()) {
+        if (e.cancelable) e.preventDefault();
+        processMoveFromTouchList(e.touches);
+      }
+    };
+
+    const onWindowTouchEnd = (e: TouchEvent) => {
+      lastTouchMs.current = Date.now();
+      reconcileTouches(e.touches);
+      if (e.touches.length === 0) {
+        resetAllControls();
+      }
+    };
+
+    // Mouse fallback handlers for desktop testing of virtual controls
+    const onWindowMouseMove = (e: MouseEvent) => {
+      if (mouseMode.current === 'joy') {
+        updateJoystickFromPoint(e.clientX, e.clientY);
+      } else if (mouseMode.current === 'look') {
+        const vDx = e.clientX - lookLastPos.current.x;
+        const vDy = e.clientY - lookLastPos.current.y;
+        lookLastPos.current = { x: e.clientX, y: e.clientY };
+        const dx = rotatedRef.current ? vDy : vDx;
+        const dy = rotatedRef.current ? -vDx : vDy;
+        onLookDeltaRef.current(dx, dy);
+      }
+    };
+
+    const onWindowMouseUp = () => {
+      if (mouseMode.current === 'none') return;
+      if (mouseMode.current === 'joy') {
+        setKnobDom(0, 0);
+        onMoveRef.current(0, 0, false);
+      } else if (mouseMode.current === 'mine') {
+        setBtnActive(mineBtnRef.current, false);
+        onMineChangeRef.current(false);
+      } else if (mouseMode.current === 'jump') {
+        setBtnActive(jumpBtnRef.current, false);
+        onJumpChangeRef.current(false);
+      }
+      mouseMode.current = 'none';
+      setBtnActive(placeBtnRef.current, false);
+    };
+
     const onVisibility = () => {
       if (document.hidden) resetAllControls();
     };
+
+    const lookEl = lookLayerRef.current;
+    const joyEl = joyRef.current;
+    const clusterEl = actionClusterRef.current;
+
+    lookEl?.addEventListener('touchstart', onLookTouchStart, { passive: false });
+    lookEl?.addEventListener('touchmove', onControlTouchMove, { passive: false });
+    lookEl?.addEventListener('touchend', onControlTouchEnd, { passive: false });
+    lookEl?.addEventListener('touchcancel', onControlTouchEnd, { passive: false });
+
+    joyEl?.addEventListener('touchstart', onControlTouchStart, { passive: false });
+    joyEl?.addEventListener('touchmove', onControlTouchMove, { passive: false });
+    joyEl?.addEventListener('touchend', onControlTouchEnd, { passive: false });
+    joyEl?.addEventListener('touchcancel', onControlTouchEnd, { passive: false });
+
+    clusterEl?.addEventListener('touchstart', onControlTouchStart, { passive: false });
+    clusterEl?.addEventListener('touchmove', onControlTouchMove, { passive: false });
+    clusterEl?.addEventListener('touchend', onControlTouchEnd, { passive: false });
+    clusterEl?.addEventListener('touchcancel', onControlTouchEnd, { passive: false });
+
+    window.addEventListener('touchstart', onWindowTouchStart, { passive: true, capture: true });
+    window.addEventListener('touchmove', onWindowTouchMove, { passive: false, capture: true });
+    window.addEventListener('touchend', onWindowTouchEnd, { passive: true, capture: true });
+    window.addEventListener('touchcancel', onWindowTouchEnd, { passive: true, capture: true });
+    window.addEventListener('mousemove', onWindowMouseMove);
+    window.addEventListener('mouseup', onWindowMouseUp);
     window.addEventListener('orientationchange', resetAllControls);
     window.addEventListener('blur', resetAllControls);
     document.addEventListener('visibilitychange', onVisibility);
+
     return () => {
+      lookEl?.removeEventListener('touchstart', onLookTouchStart);
+      lookEl?.removeEventListener('touchmove', onControlTouchMove);
+      lookEl?.removeEventListener('touchend', onControlTouchEnd);
+      lookEl?.removeEventListener('touchcancel', onControlTouchEnd);
+
+      joyEl?.removeEventListener('touchstart', onControlTouchStart);
+      joyEl?.removeEventListener('touchmove', onControlTouchMove);
+      joyEl?.removeEventListener('touchend', onControlTouchEnd);
+      joyEl?.removeEventListener('touchcancel', onControlTouchEnd);
+
+      clusterEl?.removeEventListener('touchstart', onControlTouchStart);
+      clusterEl?.removeEventListener('touchmove', onControlTouchMove);
+      clusterEl?.removeEventListener('touchend', onControlTouchEnd);
+      clusterEl?.removeEventListener('touchcancel', onControlTouchEnd);
+
+      window.removeEventListener('touchstart', onWindowTouchStart, { capture: true });
+      window.removeEventListener('touchmove', onWindowTouchMove, { capture: true });
+      window.removeEventListener('touchend', onWindowTouchEnd, { capture: true });
+      window.removeEventListener('touchcancel', onWindowTouchEnd, { capture: true });
+      window.removeEventListener('mousemove', onWindowMouseMove);
+      window.removeEventListener('mouseup', onWindowMouseUp);
       window.removeEventListener('orientationchange', resetAllControls);
       window.removeEventListener('blur', resetAllControls);
       document.removeEventListener('visibilitychange', onVisibility);
       resetAllControls();
     };
-  }, [resetAllControls]);
+  }, [resetAllControls, setBtnActive, setKnobDom, updateJoystickFromPoint]);
 
-  const updateJoystickFromPoint = (clientX: number, clientY: number) => {
-    const el = joyRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const maxRadius = Math.max(24, Math.max(rect.width, rect.height) * 0.42);
-
-    const rawDx = clientX - cx;
-    const rawDy = clientY - cy;
-
-    let dx = rotatedLandscape ? rawDy : rawDx;
-    let dy = rotatedLandscape ? -rawDx : rawDy;
-
-    const dist = Math.hypot(dx, dy);
-    if (dist > maxRadius) {
-      dx = (dx / dist) * maxRadius;
-      dy = (dy / dist) * maxRadius;
-    }
-
-    setKnobOffset({ x: dx, y: dy });
-    const normX = dx / maxRadius;
-    const normY = -dy / maxRadius;
-    const sprint = dist / maxRadius > 0.85 && normY > 0.4;
-    onMove(normX, normY, sprint);
-  };
-
-  // Fixed corner joystick with edge-safe pointer capture
-  const handleJoyPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    e.preventDefault();
-    if (joyPointerId.current !== null && joyPointerId.current !== e.pointerId) return;
-    joyPointerId.current = e.pointerId;
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore if synthetic event lacks capture support
-    }
-    updateJoystickFromPoint(e.clientX, e.clientY);
-  };
-
-  const handleJoyPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerId !== joyPointerId.current) return;
-    e.stopPropagation();
-    updateJoystickFromPoint(e.clientX, e.clientY);
-  };
-
-  const releaseJoyPointer = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerId !== joyPointerId.current) return;
-    e.stopPropagation();
-    joyPointerId.current = null;
-    try {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      }
-    } catch {
-      // Ignore
-    }
-    setKnobOffset({ x: 0, y: 0 });
-    onMove(0, 0, false);
-  };
-
-  // Full-screen drag-to-look with edge-safe pointer capture
-  const handleLookPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    if (lookPointerId.current !== null && lookPointerId.current !== e.pointerId) return;
-    lookPointerId.current = e.pointerId;
-    lookLastPos.current = { x: e.clientX, y: e.clientY };
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore
-    }
-  };
-
-  const handleLookPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerId !== lookPointerId.current) return;
-    const vDx = e.clientX - lookLastPos.current.x;
-    const vDy = e.clientY - lookLastPos.current.y;
-    lookLastPos.current = { x: e.clientX, y: e.clientY };
-    const dx = rotatedLandscape ? vDy : vDx;
-    const dy = rotatedLandscape ? -vDx : vDy;
-    onLookDelta(dx, dy);
-  };
-
-  const releaseLookPointer = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerId !== lookPointerId.current) return;
-    lookPointerId.current = null;
-    try {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      }
-    } catch {
-      // Ignore
-    }
-  };
+  const isRealMouseEvent = () => Date.now() - lastTouchMs.current > 1000;
 
   return (
     <>
       <div
+        ref={lookLayerRef}
         className="absolute inset-0 z-[6] touch-none select-none"
-        onPointerDown={handleLookPointerDown}
-        onPointerMove={handleLookPointerMove}
-        onPointerUp={releaseLookPointer}
-        onPointerCancel={releaseLookPointer}
-        onLostPointerCapture={releaseLookPointer}
+        onMouseDown={(e) => {
+          if (!isRealMouseEvent() || e.button !== 0) return;
+          mouseMode.current = 'look';
+          lookLastPos.current = { x: e.clientX, y: e.clientY };
+        }}
       />
 
       {/* Left Thumb Fixed Corner Virtual Joystick */}
       <div
         ref={joyRef}
-        onPointerDown={handleJoyPointerDown}
-        onPointerMove={handleJoyPointerMove}
-        onPointerUp={releaseJoyPointer}
-        onPointerCancel={releaseJoyPointer}
-        onLostPointerCapture={releaseJoyPointer}
+        onMouseDown={(e) => {
+          e.stopPropagation();
+          if (!isRealMouseEvent() || e.button !== 0) return;
+          mouseMode.current = 'joy';
+          updateJoystickFromPoint(e.clientX, e.clientY);
+        }}
         style={{
           left: 'max(14px, var(--sa-left))',
           bottom: 'max(12px, var(--sa-bottom))',
@@ -180,15 +431,17 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         className="absolute z-20 w-22 h-22 @3xl:w-26 @3xl:h-26 rounded-full bg-[#121418]/55 border-2 border-[#3C4352] flex items-center justify-center touch-none select-none"
       >
         <div
-          className="w-9 h-9 @3xl:w-11 @3xl:h-11 rounded-full bg-[#F4F1EA]/85 border-2 border-[#121418] shadow-lg pointer-events-none"
+          ref={knobRef}
+          className="w-9 h-9 @3xl:w-11 @3xl:h-11 rounded-full bg-[#F4F1EA]/85 border-2 border-[#121418] shadow-lg pointer-events-none will-change-transform"
           style={{
-            transform: `translate(${knobOffset.x}px, ${knobOffset.y}px)`,
+            transform: 'translate3d(0px, 0px, 0)',
           }}
         />
       </div>
 
       {/* Right Thumb Action Cluster */}
       <div
+        ref={actionClusterRef}
         style={{
           right: 'max(14px, var(--sa-right))',
           bottom: 'max(12px, var(--sa-bottom))',
@@ -196,108 +449,66 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         className="absolute z-20 flex flex-col items-end gap-1.5 touch-none select-none"
       >
         <button
+          ref={placeBtnRef}
           type="button"
-          onPointerDown={(e) => {
-            e.stopPropagation();
+          tabIndex={-1}
+          onMouseDown={(e) => {
             e.preventDefault();
+            e.stopPropagation();
+            if (!isRealMouseEvent() || e.button !== 0) return;
+            setBtnActive(placeBtnRef.current, true);
             onPlace();
           }}
-          className="w-11 h-11 @3xl:w-13 @3xl:h-13 rounded-full bg-[#121418]/78 active:bg-[#2E3846] border-2 border-[#4B5565] flex flex-col items-center justify-center text-[#F4F1EA] shadow-lg touch-none"
+          className="w-11 h-11 @3xl:w-13 @3xl:h-13 rounded-full border-2 flex flex-col items-center justify-center shadow-lg touch-none select-none bg-[#121418]/78 border-[#4B5565] text-[#F4F1EA] data-[active=true]:bg-[#2E3846] data-[active=true]:border-[#7CD168]"
           aria-label="Place Block"
         >
-          <Box className="w-4 h-4 text-[#7CD168]" />
-          <span className="text-[8px] font-mono leading-none mt-0.5">PLACE</span>
+          <Box className="w-4 h-4 text-[#7CD168] pointer-events-none" />
+          <span className="text-[8px] font-mono leading-none mt-0.5 pointer-events-none">
+            PLACE
+          </span>
         </button>
 
         <div className="flex items-center gap-1.5">
           <button
+            ref={mineBtnRef}
             type="button"
-            onPointerDown={(e) => {
-              e.stopPropagation();
+            tabIndex={-1}
+            onMouseDown={(e) => {
               e.preventDefault();
-              minePointerId.current = e.pointerId;
-              try {
-                e.currentTarget.setPointerCapture(e.pointerId);
-              } catch {
-                // Ignore
-              }
-              setMiningActive(true);
+              e.stopPropagation();
+              if (!isRealMouseEvent() || e.button !== 0) return;
+              mouseMode.current = 'mine';
+              setBtnActive(mineBtnRef.current, true);
               onMineChange(true);
             }}
-            onPointerUp={(e) => {
-              if (e.pointerId !== minePointerId.current) return;
-              e.stopPropagation();
-              minePointerId.current = null;
-              setMiningActive(false);
-              onMineChange(false);
-            }}
-            onPointerCancel={(e) => {
-              if (e.pointerId !== minePointerId.current) return;
-              e.stopPropagation();
-              minePointerId.current = null;
-              setMiningActive(false);
-              onMineChange(false);
-            }}
-            onLostPointerCapture={(e) => {
-              if (e.pointerId !== minePointerId.current) return;
-              minePointerId.current = null;
-              setMiningActive(false);
-              onMineChange(false);
-            }}
-            className={`w-12 h-12 @3xl:w-14 @3xl:h-14 rounded-full border-2 flex flex-col items-center justify-center shadow-lg touch-none ${
-              miningActive
-                ? 'bg-[#F2B138] border-[#FFF3D1] text-[#121418]'
-                : 'bg-[#121418]/78 border-[#4B5565] text-[#F4F1EA]'
-            }`}
+            className="w-12 h-12 @3xl:w-14 @3xl:h-14 rounded-full border-2 flex flex-col items-center justify-center shadow-lg touch-none select-none bg-[#121418]/78 border-[#4B5565] text-[#F4F1EA] data-[active=true]:bg-[#F2B138] data-[active=true]:border-[#FFF3D1] data-[active=true]:text-[#121418]"
             aria-label="Mine Block"
           >
-            <Pickaxe className="w-4 h-4 @3xl:w-5 @3xl:h-5" />
-            <span className="text-[8px] font-mono leading-none mt-0.5">MINE</span>
+            <Pickaxe className="w-4 h-4 @3xl:w-5 @3xl:h-5 pointer-events-none" />
+            <span className="text-[8px] font-mono leading-none mt-0.5 pointer-events-none">
+              MINE
+            </span>
           </button>
 
           <button
+            ref={jumpBtnRef}
             type="button"
-            onPointerDown={(e) => {
-              e.stopPropagation();
+            tabIndex={-1}
+            onMouseDown={(e) => {
               e.preventDefault();
-              jumpPointerId.current = e.pointerId;
-              try {
-                e.currentTarget.setPointerCapture(e.pointerId);
-              } catch {
-                // Ignore
-              }
-              setJumpActive(true);
+              e.stopPropagation();
+              if (!isRealMouseEvent() || e.button !== 0) return;
+              mouseMode.current = 'jump';
+              setBtnActive(jumpBtnRef.current, true);
               onJumpChange(true);
             }}
-            onPointerUp={(e) => {
-              if (e.pointerId !== jumpPointerId.current) return;
-              e.stopPropagation();
-              jumpPointerId.current = null;
-              setJumpActive(false);
-              onJumpChange(false);
-            }}
-            onPointerCancel={(e) => {
-              if (e.pointerId !== jumpPointerId.current) return;
-              e.stopPropagation();
-              jumpPointerId.current = null;
-              setJumpActive(false);
-              onJumpChange(false);
-            }}
-            onLostPointerCapture={(e) => {
-              if (e.pointerId !== jumpPointerId.current) return;
-              jumpPointerId.current = null;
-              setJumpActive(false);
-              onJumpChange(false);
-            }}
-            className={`w-12 h-12 @3xl:w-14 @3xl:h-14 rounded-full border-2 flex flex-col items-center justify-center shadow-lg touch-none ${
-              jumpActive
-                ? 'bg-[#5B9A47] border-[#B6E8A5] text-white'
-                : 'bg-[#121418]/78 border-[#4B5565] text-[#F4F1EA]'
-            }`}
+            className="w-12 h-12 @3xl:w-14 @3xl:h-14 rounded-full border-2 flex flex-col items-center justify-center shadow-lg touch-none select-none bg-[#121418]/78 border-[#4B5565] text-[#F4F1EA] data-[active=true]:bg-[#5B9A47] data-[active=true]:border-[#B6E8A5] data-[active=true]:text-white"
             aria-label="Jump"
           >
-            <ArrowUp className="w-4 h-4 @3xl:w-5 @3xl:h-5" />
-            <span className="text-[8px] font-mono leading-none mt-0.5">JUMP</span>
+            <ArrowUp className="w-4 h-4 @3xl:w-5 @3xl:h-5 pointer-events-none" />
+            <span className="text-[8px] font-mono leading-none mt-0.5 pointer-events-none">
+              JUMP
+            </span>
           </button>
         </div>
       </div>

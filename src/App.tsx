@@ -3,7 +3,17 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Component,
+  CSSProperties,
+  ErrorInfo,
+  ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import { CommandBar } from './components/CommandBar';
 import { GameHud } from './components/GameHud';
 import { GameModals } from './components/GameModals';
 import { InventoryModal } from './components/InventoryModal';
@@ -19,7 +29,44 @@ import {
   PerformanceSettings,
   SavedWorldSummary,
 } from './game/storage';
-import { CRAFTING_RECIPES, CraftingRecipe, HudSnapshot } from './game/types';
+import { CRAFTING_RECIPES, CraftingRecipe, GameModeState, HudSnapshot } from './game/types';
+
+class GameErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || 'Unexpected error' };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Minecraft 2 recovered error:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="fixed inset-0 bg-[#121418] text-[#F4F1EA] flex flex-col items-center justify-center p-6 text-center">
+          <h1 className="text-lg font-bold mb-2">Minecraft 2 paused to prevent a crash</h1>
+          <p className="text-xs text-[#9BA5B4] mb-4 max-w-md">{this.state.message}</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="px-5 py-2.5 rounded-lg bg-[#F2B138] text-[#121418] font-bold text-sm cursor-pointer"
+          >
+            Reload Game
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 function detectInitialTouch(): boolean {
   if (typeof window === 'undefined') return false;
@@ -63,10 +110,13 @@ async function tryLockLandscape(engine: VoxelGameEngine | null): Promise<void> {
   }
 }
 
-export default function App() {
+function GameShell() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<VoxelGameEngine | null>(null);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
+  const hudModeRef = useRef<GameModeState | null>(null);
+  hudModeRef.current = hud?.mode ?? null;
+
   const [touchControlsEnabled, setTouchControlsEnabled] = useState<boolean>(() =>
     detectInitialTouch()
   );
@@ -74,6 +124,7 @@ export default function App() {
     loadPerformanceSettings()
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
   const [savedWorlds, setSavedWorlds] = useState<SavedWorldSummary[]>([]);
   const [winSize, setWinSize] = useState<{ w: number; h: number }>(() =>
     getViewportSize()
@@ -117,6 +168,20 @@ export default function App() {
   }, [refreshSavedWorlds]);
 
   useEffect(() => {
+    engineRef.current?.setTouchControlsActive(touchControlsEnabled);
+  }, [touchControlsEnabled]);
+
+  useEffect(() => {
+    engineRef.current?.setCommandBarOpen(commandOpen);
+  }, [commandOpen]);
+
+  useEffect(() => {
+    if (hud?.mode !== 'playing' && commandOpen) {
+      setCommandOpen(false);
+    }
+  }, [hud?.mode, commandOpen]);
+
+  useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
     engine.setRotatedLandscape(isRotatedLandscape);
@@ -136,7 +201,8 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const engine = engineRef.current;
-      if (!engine || !hud) return;
+      const mode = hudModeRef.current;
+      if (!engine || !mode) return;
 
       if (settingsOpen) {
         if (e.code === 'Escape') {
@@ -146,7 +212,15 @@ export default function App() {
         return;
       }
 
-      if (hud.mode === 'title') {
+      if (commandOpen) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          setCommandOpen(false);
+        }
+        return;
+      }
+
+      if (mode === 'title') {
         if (e.code === 'Enter' || e.code === 'Space') {
           e.preventDefault();
           engine.startGame();
@@ -154,11 +228,18 @@ export default function App() {
         return;
       }
 
+      if (mode === 'playing' && e.key === '/') {
+        e.preventDefault();
+        engine.exitPointerLock();
+        setCommandOpen(true);
+        return;
+      }
+
       if (e.code === 'KeyE') {
         e.preventDefault();
-        if (hud.mode === 'playing') {
+        if (mode === 'playing') {
           engine.setMode('inventory');
-        } else if (hud.mode === 'inventory') {
+        } else if (mode === 'inventory') {
           engine.setMode('playing');
         }
         return;
@@ -166,11 +247,11 @@ export default function App() {
 
       if (e.code === 'Escape') {
         e.preventDefault();
-        if (hud.mode === 'inventory') {
+        if (mode === 'inventory') {
           engine.setMode('playing');
-        } else if (hud.mode === 'playing') {
+        } else if (mode === 'playing') {
           engine.setMode('paused');
-        } else if (hud.mode === 'paused') {
+        } else if (mode === 'paused') {
           engine.setMode('playing');
         }
         return;
@@ -183,7 +264,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hud, settingsOpen]);
+  }, [settingsOpen, commandOpen]);
 
   const canQuickCraft = useCallback((recipe: CraftingRecipe): boolean => {
     return engineRef.current ? engineRef.current.inventory.canQuickCraft(recipe) : false;
@@ -299,7 +380,7 @@ export default function App() {
           />
         )}
 
-        {hud && hud.mode === 'playing' && touchControlsEnabled && !settingsOpen && (
+        {hud && hud.mode === 'playing' && touchControlsEnabled && !settingsOpen && !commandOpen && (
           <MobileControls
             rotatedLandscape={isRotatedLandscape}
             onMove={handleTouchMove}
@@ -317,10 +398,21 @@ export default function App() {
             compactHeight={compactHeight}
             onToggleTouchControls={() => setTouchControlsEnabled((v) => !v)}
             onOpenSettings={handleOpenSettings}
+            onOpenCommandBar={() => {
+              engineRef.current?.exitPointerLock();
+              setCommandOpen(true);
+            }}
             onSelectHotbar={(idx) => engineRef.current?.selectHotbarSlot(idx)}
             onOpenInventory={() => engineRef.current?.setMode('inventory')}
             onPause={() => engineRef.current?.setMode('paused')}
             onToggleMute={() => engineRef.current?.toggleMute()}
+          />
+        )}
+
+        {hud && hud.mode === 'playing' && commandOpen && (
+          <CommandBar
+            onTeleportBiome={(biome) => engineRef.current?.teleportToBiome(biome)}
+            onClose={() => setCommandOpen(false)}
           />
         )}
 
@@ -377,5 +469,13 @@ export default function App() {
         )}
       </div>
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <GameErrorBoundary>
+      <GameShell />
+    </GameErrorBoundary>
   );
 }

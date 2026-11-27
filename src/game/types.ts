@@ -16,7 +16,24 @@ export enum BlockId {
   GLASS = 14,
   CRAFTING_TABLE = 15,
   TORCH = 16,
+  CHERRY_LOG = 17,
+  CHERRY_LEAVES = 18,
 }
+
+export type BiomeType =
+  | 'Oak Forest'
+  | 'Cherry Blossom'
+  | 'Mountain'
+  | 'Herobrine'
+  | 'Sandy Cove';
+
+export const ALL_BIOMES: BiomeType[] = [
+  'Oak Forest',
+  'Cherry Blossom',
+  'Mountain',
+  'Herobrine',
+  'Sandy Cove',
+];
 
 export type ItemId =
   | 'grass'
@@ -27,8 +44,10 @@ export type ItemId =
   | 'iron_ore'
   | 'oak_log'
   | 'birch_log'
+  | 'cherry_log'
   | 'oak_leaves'
   | 'birch_leaves'
+  | 'cherry_leaves'
   | 'oak_planks'
   | 'sand'
   | 'glass'
@@ -129,6 +148,7 @@ export interface HudSnapshot {
   muted: boolean;
   seed: number;
   lastSavedAt: number | null;
+  usingCraftingTable: boolean;
 }
 
 export const DAY_DURATION_SECONDS = 300; // 5-minute daylight challenge
@@ -339,6 +359,30 @@ export const BLOCK_DEFS: Record<BlockId, BlockDefinition> = {
     particleColor: '#FFAF38',
     emissive: true,
   },
+  [BlockId.CHERRY_LOG]: {
+    id: BlockId.CHERRY_LOG,
+    name: 'Cherry Log',
+    solid: true,
+    transparent: false,
+    liquid: false,
+    hardness: 1.5,
+    preferredTool: 'axe',
+    dropItem: 'cherry_log',
+    dropCount: 1,
+    particleColor: '#5B3740',
+  },
+  [BlockId.CHERRY_LEAVES]: {
+    id: BlockId.CHERRY_LEAVES,
+    name: 'Cherry Blossoms',
+    solid: true,
+    transparent: false,
+    liquid: false,
+    hardness: 0.25,
+    preferredTool: 'none',
+    dropItem: 'cherry_leaves',
+    dropCount: 1,
+    particleColor: '#F59CC2',
+  },
 };
 
 export const ITEM_DEFS: Record<ItemId, ItemDefinition> = {
@@ -414,6 +458,15 @@ export const ITEM_DEFS: Record<ItemId, ItemDefinition> = {
     accentColor: '#DAD6CA',
     description: 'Pale bark timber from birch groves.',
   },
+  cherry_log: {
+    id: 'cherry_log',
+    name: 'Cherry Log',
+    category: 'block',
+    maxStack: 64,
+    placeBlock: BlockId.CHERRY_LOG,
+    accentColor: '#5B3740',
+    description: 'Dark rosy timber from Cherry Blossom groves.',
+  },
   oak_leaves: {
     id: 'oak_leaves',
     name: 'Oak Leaves',
@@ -431,6 +484,15 @@ export const ITEM_DEFS: Record<ItemId, ItemDefinition> = {
     placeBlock: BlockId.BIRCH_LEAVES,
     accentColor: '#6AA34E',
     description: 'Light sunlit birch foliage.',
+  },
+  cherry_leaves: {
+    id: 'cherry_leaves',
+    name: 'Cherry Blossoms',
+    category: 'block',
+    maxStack: 64,
+    placeBlock: BlockId.CHERRY_LEAVES,
+    accentColor: '#F59CC2',
+    description: 'Pink blossom canopy from Cherry Blossom trees.',
   },
   oak_planks: {
     id: 'oak_planks',
@@ -563,6 +625,14 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     shapeless: true,
     pattern: ['birch_log', null, null, null],
     hint: '1 Birch Log anywhere',
+  },
+  {
+    id: 'oak_planks_from_cherry',
+    name: 'Oak Planks (x4)',
+    output: { itemId: 'oak_planks', count: 4 },
+    shapeless: true,
+    pattern: ['cherry_log', null, null, null],
+    hint: '1 Cherry Log anywhere',
   },
   {
     id: 'sticks_from_planks',

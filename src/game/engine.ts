@@ -3,6 +3,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { soundEngine } from './audio';
 import { InventoryManager } from './inventory';
 import { buildHeldItemMesh, createOverlookCampfireGroup } from './models';
+import { MobManager } from './mobs';
 import {
   loadPerformanceSettings,
   PerformanceSettings,
@@ -12,6 +13,7 @@ import {
 } from './storage';
 import { createCrackTextures, createVoxelAtlasTexture } from './textures';
 import {
+  BiomeType,
   BLOCK_DEFS,
   BlockId,
   ChallengeGoals,
@@ -73,6 +75,7 @@ export class VoxelGameEngine {
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private isSoftwareGl = false;
+  private isMobileDevice = false;
   public settings: PerformanceSettings;
 
   private atlasTexture!: THREE.CanvasTexture;
@@ -88,6 +91,7 @@ export class VoxelGameEngine {
   private sunDisc!: THREE.Mesh;
   private campfireRig!: ReturnType<typeof createOverlookCampfireGroup>;
   private torchLights: THREE.PointLight[] = [];
+  private mobManager!: MobManager;
 
   private world!: VoxelWorld;
   private chunks = new Map<string, ChunkRenderEntry>();
@@ -114,6 +118,8 @@ export class VoxelGameEngine {
   private autoSaveTimer = 0;
 
   private mode: GameModeState = 'title';
+  private usingCraftingTable = false;
+  private commandBarOpen = false;
   private endlessMode = false;
   private dayElapsed = 24;
   private goals: ChallengeGoals = {
@@ -150,6 +156,7 @@ export class VoxelGameEngine {
   private lastTouchTime = 0;
 
   // Mobile touch analog & button state
+  private touchControlsActive = false;
   private touchMoveX = 0;
   private touchMoveY = 0;
   private touchSprint = false;
@@ -237,32 +244,40 @@ export class VoxelGameEngine {
     this.startLoop();
   }
 
-  private detectSoftwareWebGL(): boolean {
-    const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  private detectSoftwareContext(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
+    try {
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+      const gpu = String(gl.getParameter(param) ?? '');
+      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    } catch {
+      return false;
+    }
   }
 
   private resolvePixelRatio(): number {
     if (this.isSoftwareGl) return 1;
     const native = window.devicePixelRatio || 1;
     if (this.settings.resolutionScale === 'fast') return Math.min(0.75, native);
-    if (this.settings.resolutionScale === 'balanced') return Math.min(1.15, native);
-    return Math.min(2, native);
+    if (this.settings.resolutionScale === 'balanced') {
+      return Math.min(this.isMobileDevice ? 1.0 : 1.15, native);
+    }
+    return Math.min(this.isMobileDevice ? 1.4 : 2.0, native);
   }
 
   private initRendererAndScene(): void {
-    this.isSoftwareGl = this.detectSoftwareWebGL();
+    this.isMobileDevice =
+      typeof window !== 'undefined' &&
+      ('ontouchstart' in window ||
+        navigator.maxTouchPoints > 0 ||
+        window.matchMedia?.('(pointer: coarse)').matches === true);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
-      powerPreference: 'high-performance',
+      antialias: !this.isMobileDevice,
+      powerPreference: this.isMobileDevice ? 'default' : 'high-performance',
+      precision: this.isMobileDevice ? 'mediump' : 'highp',
     });
+    this.isSoftwareGl = this.detectSoftwareContext(this.renderer.getContext());
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
@@ -296,13 +311,21 @@ export class VoxelGameEngine {
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
 
-    // Mandatory studio environment reflection map
-    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmremGenerator.fromScene(
-      new RoomEnvironment(),
-      0.04
-    ).texture;
-    pmremGenerator.dispose();
+    // Lightweight environment map on desktop only; mobile uses ambient + hemisphere fill to avoid WebGL VRAM OOM
+    if (!this.isMobileDevice && !this.isSoftwareGl) {
+      try {
+        const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+        this.scene.environment = pmremGenerator.fromScene(
+          new RoomEnvironment(),
+          0.04
+        ).texture;
+        pmremGenerator.dispose();
+      } catch {
+        // Fallback lighting stays active
+      }
+    } else {
+      this.scene.add(new THREE.AmbientLight(0xdceeff, 0.32));
+    }
 
     // Warm/cool outdoor lighting rig
     this.hemiLight = new THREE.HemisphereLight(0x9bd3f5, 0x524535, 0.72);
@@ -310,8 +333,9 @@ export class VoxelGameEngine {
 
     this.sunLight = new THREE.DirectionalLight(0xfff1d0, 1.85);
     this.sunLight.castShadow = !this.isSoftwareGl && this.settings.shadows;
-    this.sunLight.shadow.mapSize.width = 1024;
-    this.sunLight.shadow.mapSize.height = 1024;
+    const shadowRes = this.isMobileDevice ? 512 : 1024;
+    this.sunLight.shadow.mapSize.width = shadowRes;
+    this.sunLight.shadow.mapSize.height = shadowRes;
     const d = 38;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
@@ -391,6 +415,9 @@ export class VoxelGameEngine {
     // Composite overlook campfire landmark
     this.campfireRig = createOverlookCampfireGroup();
     this.scene.add(this.campfireRig.group);
+
+    // Passive mobs (pigs & cows)
+    this.mobManager = new MobManager(this.scene);
 
     // Particle chip pool
     const chipGeo = new THREE.BoxGeometry(0.11, 0.11, 0.11);
@@ -521,6 +548,7 @@ export class VoxelGameEngine {
     const pcx = Math.floor(this.playerPos.x / CHUNK_SIZE);
     const pcz = Math.floor(this.playerPos.z / CHUNK_SIZE);
     this.updateChunkStreaming(pcx, pcz, true);
+    this.mobManager.populateAround(this.world, this.playerPos.x, this.playerPos.z);
 
     if (autoSave) {
       void this.saveCurrentWorld();
@@ -563,7 +591,7 @@ export class VoxelGameEngine {
     this.inventory.bag = Array.from({ length: 27 }, (_, i) =>
       sanitizeSlot(record.bag?.[i] ?? null)
     );
-    this.inventory.craftGrid = [null, null, null, null];
+    this.inventory.craftGrid = Array(9).fill(null);
     this.inventory.cursor = null;
     this.inventory.selectedHotbarIndex = Math.max(
       0,
@@ -580,6 +608,7 @@ export class VoxelGameEngine {
     const pcx = Math.floor(this.playerPos.x / CHUNK_SIZE);
     const pcz = Math.floor(this.playerPos.z / CHUNK_SIZE);
     this.updateChunkStreaming(pcx, pcz, true);
+    this.mobManager.populateAround(this.world, this.playerPos.x, this.playerPos.z);
     this.emitHud();
   }
 
@@ -689,6 +718,7 @@ export class VoxelGameEngine {
           this.world.unloadUnmodifiedChunk(entry.cx, entry.cz);
         }
       }
+      this.world.pruneDistantUnmodifiedChunks(centerCx, centerCz, rd + 2);
 
       // 2. Queue missing chunks within renderDistance, sorted closest first (data generated lazily when built)
       const needed: Array<{ cx: number; cz: number; d2: number }> = [];
@@ -855,6 +885,7 @@ export class VoxelGameEngine {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
+    if (this.commandBarOpen) return;
     this.keys.add(e.code);
 
     if (e.code === 'Space' && this.mode === 'playing') {
@@ -874,16 +905,64 @@ export class VoxelGameEngine {
     this.keys.delete(e.code);
   }
 
+  public setCommandBarOpen(open: boolean): void {
+    this.commandBarOpen = open;
+    if (open) {
+      this.keys.clear();
+      this.mouseLeftDown = false;
+      this.mouseRightJustPressed = false;
+      this.draggingLook = false;
+      this.touchMoveX = 0;
+      this.touchMoveY = 0;
+      this.touchSprint = false;
+      this.touchMineDown = false;
+      this.touchJumpHeld = false;
+      this.exitPointerLock();
+    }
+  }
+
+  public teleportToBiome(biome: BiomeType): { x: number; y: number; z: number } {
+    const dest = this.world.findBiomeLocation(
+      biome,
+      this.playerPos.x,
+      this.playerPos.z
+    );
+    this.playerPos.set(dest.x, dest.y, dest.z);
+    this.playerVel.set(0, 0, 0);
+    this.onGround = false;
+    this.lastStreamChunkX = Number.NaN;
+    this.lastStreamChunkZ = Number.NaN;
+    const pcx = Math.floor(dest.x / CHUNK_SIZE);
+    const pcz = Math.floor(dest.z / CHUNK_SIZE);
+    this.updateChunkStreaming(pcx, pcz, true);
+    // Re-evaluate exact surface height once chunk terrain is guaranteed built
+    const safeY = this.world.getSurfaceY(dest.x, dest.z) + 0.15;
+    this.playerPos.y = safeY;
+    this.mobManager.populateAround(this.world, dest.x, dest.z);
+    soundEngine.playCraft('none');
+    this.emitHud();
+    return { x: Math.floor(dest.x), y: Math.floor(safeY), z: Math.floor(dest.z) };
+  }
+
+  private isTouchMouseBlocked(e: MouseEvent): boolean {
+    if (this.commandBarOpen) return true;
+    if (this.touchControlsActive) return true;
+    if (performance.now() - this.lastTouchTime < 3000) return true;
+    const cap = (e as MouseEvent & { sourceCapabilities?: { firesTouchEvents?: boolean } })
+      .sourceCapabilities;
+    return Boolean(cap?.firesTouchEvents);
+  }
+
   private handleMouseDown(e: MouseEvent): void {
     if (this.mode !== 'playing') return;
-    if (performance.now() - this.lastTouchTime < 1200) return;
+    if (this.isTouchMouseBlocked(e)) return;
 
     const canvas = this.renderer.domElement;
     const isLocked = document.pointerLockElement === canvas;
 
     if (!isLocked) {
       const isFinePointer = window.matchMedia?.('(pointer: fine)').matches ?? true;
-      if (isFinePointer) {
+      if (isFinePointer && !this.isMobileDevice) {
         this.requestPointerLock();
       }
       if (e.button === 0) {
@@ -917,7 +996,7 @@ export class VoxelGameEngine {
 
   private handleMouseMove(e: MouseEvent): void {
     if (this.mode !== 'playing') return;
-    if (performance.now() - this.lastTouchTime < 1200) return;
+    if (this.isTouchMouseBlocked(e)) return;
 
     const sens = this.settings.lookSensitivity;
     const canvas = this.renderer.domElement;
@@ -944,6 +1023,15 @@ export class VoxelGameEngine {
   }
 
   // Mobile Touch Controls API
+  public setTouchControlsActive(active: boolean): void {
+    this.touchControlsActive = active;
+    if (active) {
+      this.draggingLook = false;
+      this.mouseLeftDown = false;
+      this.exitPointerLock();
+    }
+  }
+
   public notifyTouchActivity(): void {
     this.lastTouchTime = performance.now();
   }
@@ -998,11 +1086,17 @@ export class VoxelGameEngine {
 
   // Public state transitions called from React Game Shell
   public startGame(): void {
+    this.usingCraftingTable = false;
     this.mode = 'playing';
     this.camera.up.set(0, 1, 0);
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
     const isFinePointer = window.matchMedia?.('(pointer: fine)').matches ?? true;
-    if (isFinePointer && performance.now() - this.lastTouchTime > 1000) {
+    if (
+      isFinePointer &&
+      !this.touchControlsActive &&
+      !this.isMobileDevice &&
+      performance.now() - this.lastTouchTime > 1500
+    ) {
       this.requestPointerLock();
     }
     void this.saveCurrentWorld();
@@ -1011,25 +1105,43 @@ export class VoxelGameEngine {
 
   public restartWorld(newSeed?: number): void {
     const seed = newSeed ?? Math.floor(1000 + Math.random() * 8999);
+    this.usingCraftingTable = false;
     this.createNewWorld(seed, `World #${seed}`, true);
     this.mode = 'playing';
     this.camera.up.set(0, 1, 0);
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
     const isFinePointer = window.matchMedia?.('(pointer: fine)').matches ?? true;
-    if (isFinePointer && performance.now() - this.lastTouchTime > 1000) {
+    if (
+      isFinePointer &&
+      !this.touchControlsActive &&
+      !this.isMobileDevice &&
+      performance.now() - this.lastTouchTime > 1500
+    ) {
       this.requestPointerLock();
     }
     this.emitHud();
   }
 
-  public setMode(next: GameModeState): void {
+  public openCraftingTable(): void {
+    if (this.mode !== 'playing') return;
+    soundEngine.playPlace(BlockId.CRAFTING_TABLE);
+    this.setMode('inventory', true);
+  }
+
+  public setMode(next: GameModeState, craftingTable = false): void {
     const prev = this.mode;
     if (prev === 'inventory' && next !== 'inventory') {
       this.inventory.returnCraftingAndCursorToBag();
+      this.usingCraftingTable = false;
+    } else if (next === 'inventory') {
+      this.usingCraftingTable = craftingTable;
+    } else {
+      this.usingCraftingTable = false;
     }
     this.mode = next;
     this.keys.clear();
     this.mouseLeftDown = false;
+    this.mouseRightJustPressed = false;
     this.draggingLook = false;
     this.touchMoveX = 0;
     this.touchMoveY = 0;
@@ -1041,7 +1153,12 @@ export class VoxelGameEngine {
       this.camera.up.set(0, 1, 0);
       this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
       const isFinePointer = window.matchMedia?.('(pointer: fine)').matches ?? true;
-      if (isFinePointer && performance.now() - this.lastTouchTime > 1000) {
+      if (
+        isFinePointer &&
+        !this.touchControlsActive &&
+        !this.isMobileDevice &&
+        performance.now() - this.lastTouchTime > 1500
+      ) {
         this.requestPointerLock();
       }
     } else {
@@ -1112,13 +1229,14 @@ export class VoxelGameEngine {
 
   private disposeObject3D(obj: THREE.Object3D): void {
     obj.traverse((child) => {
-      if ((child as THREE.Mesh).isMesh) {
-        const mesh = child as THREE.Mesh;
-        mesh.geometry?.dispose();
-        if (Array.isArray(mesh.material)) {
-          mesh.material.forEach((m) => m.dispose());
+      const renderable = child as THREE.Mesh | THREE.Line;
+      if ((renderable as THREE.Mesh).isMesh || (renderable as THREE.Line).isLine) {
+        renderable.geometry?.dispose();
+        const mat = renderable.material;
+        if (Array.isArray(mat)) {
+          mat.forEach((m) => m.dispose());
         } else {
-          mesh.material?.dispose();
+          mat?.dispose();
         }
       }
     });
@@ -1145,7 +1263,7 @@ export class VoxelGameEngine {
     blockId: BlockId,
     count = 8
   ): void {
-    const hex = BLOCK_DEFS[blockId].particleColor;
+    const hex = BLOCK_DEFS[blockId]?.particleColor ?? '#ffffff';
     let spawned = 0;
     for (const p of this.particles) {
       if (p.active) continue;
@@ -1222,20 +1340,32 @@ export class VoxelGameEngine {
   }
 
   private afterDraw(cb: () => void): void {
-    const gl = this.renderer.getContext() as WebGL2RenderingContext;
-    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    gl.flush();
-    const poll = () => {
-      if (this.disposed) return;
-      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
-      if (state === gl.UNSIGNALED) {
-        this.frameId = window.setTimeout(poll, 5);
-      } else {
-        if (sync) gl.deleteSync(sync);
-        this.frameId = window.setTimeout(cb, 80);
+    try {
+      const gl = this.renderer.getContext() as WebGL2RenderingContext;
+      if (typeof gl.fenceSync !== 'function') {
+        this.frameId = requestAnimationFrame(cb);
+        return;
       }
-    };
-    this.frameId = window.setTimeout(poll, 5);
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const startMs = performance.now();
+      const poll = () => {
+        if (this.disposed) {
+          if (sync) gl.deleteSync(sync);
+          return;
+        }
+        const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
+        if (state === gl.UNSIGNALED && performance.now() - startMs < 150) {
+          this.frameId = window.setTimeout(poll, 5);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          this.frameId = window.setTimeout(cb, 65);
+        }
+      };
+      this.frameId = window.setTimeout(poll, 5);
+    } catch {
+      this.frameId = requestAnimationFrame(cb);
+    }
   }
 
   private update(dt: number, elapsedSec: number): void {
@@ -1280,7 +1410,7 @@ export class VoxelGameEngine {
       }
 
       this.autoSaveTimer += dt;
-      if (this.autoSaveTimer >= 15) {
+      if (this.autoSaveTimer >= 25) {
         this.autoSaveTimer = 0;
         void this.saveCurrentWorld(false);
       }
@@ -1296,6 +1426,7 @@ export class VoxelGameEngine {
       this.updatePlayerPhysics(dt);
       this.updateCameraTransform(dt);
       this.updateInteraction(dt);
+      this.mobManager.update(dt, this.world, this.playerPos);
       this.updateChunkStreaming(pcx, pcz);
       this.updateNearestTorchLights();
     } else {
@@ -1386,7 +1517,7 @@ export class VoxelGameEngine {
 
   private isBlockSolidAt(x: number, y: number, z: number): boolean {
     const b = this.world.getBlock(x, y, z);
-    return BLOCK_DEFS[b].solid;
+    return Boolean(BLOCK_DEFS[b]?.solid);
   }
 
   private collidesAt(px: number, py: number, pz: number): boolean {
@@ -1589,6 +1720,18 @@ export class VoxelGameEngine {
     const hit = this.world.raycastVoxel(this.camera.position, _vRayDir, 5.5);
     this.currentHit = hit;
 
+    if (this.hitSoundCooldown > 0) {
+      this.hitSoundCooldown = Math.max(0, this.hitSoundCooldown - dt);
+    }
+
+    if (this.mouseLeftDown || this.touchMineDown) {
+      if (this.hitSoundCooldown <= 0 && this.mobManager.pokeMobAtRay(this.camera.position, _vRayDir)) {
+        this.swingTimer = 0.85;
+        this.hitSoundCooldown = 0.35;
+        return;
+      }
+    }
+
     if (!hit) {
       this.highlightBox.visible = false;
       this.crackBox.visible = false;
@@ -1607,19 +1750,16 @@ export class VoxelGameEngine {
       this.miningProgress = 0;
     }
 
-    if (this.hitSoundCooldown > 0) {
-      this.hitSoundCooldown = Math.max(0, this.hitSoundCooldown - dt);
-    }
-
     if (this.mouseLeftDown || this.touchMineDown) {
       const def = BLOCK_DEFS[hit.blockId];
+      if (!def) return;
       const held = this.inventory.getHeldItem();
       let speedMult = 1;
       if (held) {
         const itemDef = ITEM_DEFS[held.itemId];
-        const toolKind: ToolKind = itemDef.toolKind ?? 'none';
+        const toolKind: ToolKind = itemDef?.toolKind ?? 'none';
         if (toolKind !== 'none' && toolKind === def.preferredTool) {
-          speedMult = itemDef.speedMultiplier ?? 1;
+          speedMult = itemDef?.speedMultiplier ?? 1;
         }
       }
 
@@ -1651,7 +1791,11 @@ export class VoxelGameEngine {
 
     if (this.mouseRightJustPressed) {
       this.mouseRightJustPressed = false;
-      this.tryPlaceBlockAt(hit);
+      if (hit.blockId === BlockId.CRAFTING_TABLE) {
+        this.openCraftingTable();
+      } else {
+        this.tryPlaceBlockAt(hit);
+      }
     }
   }
 
@@ -1666,12 +1810,16 @@ export class VoxelGameEngine {
     this.shakeStrength = 0.018;
 
     const def = BLOCK_DEFS[brokenId];
-    if (def.dropItem) {
+    if (def?.dropItem) {
       this.inventory.addItem(def.dropItem, def.dropCount);
       this.refreshHeldModel();
     }
 
-    if (brokenId === BlockId.OAK_LOG || brokenId === BlockId.BIRCH_LOG) {
+    if (
+      brokenId === BlockId.OAK_LOG ||
+      brokenId === BlockId.BIRCH_LOG ||
+      brokenId === BlockId.CHERRY_LOG
+    ) {
       this.goals.logsGathered += 1;
     } else if (
       brokenId === BlockId.STONE ||
@@ -1689,7 +1837,7 @@ export class VoxelGameEngine {
     const held = this.inventory.getHeldItem();
     if (!held) return;
     const itemDef = ITEM_DEFS[held.itemId];
-    if (itemDef.placeBlock === undefined) return;
+    if (!itemDef || itemDef.placeBlock === undefined) return;
 
     const px = hit.bx + hit.nx;
     const py = hit.by + hit.ny;
@@ -1700,7 +1848,7 @@ export class VoxelGameEngine {
     if (targetExisting !== BlockId.AIR && targetExisting !== BlockId.WATER) return;
 
     const placeId = itemDef.placeBlock;
-    if (BLOCK_DEFS[placeId].solid) {
+    if (BLOCK_DEFS[placeId]?.solid) {
       const hw = 0.29;
       const overlapsPlayer =
         this.playerPos.x + hw > px &&
@@ -1755,7 +1903,9 @@ export class VoxelGameEngine {
       craftGrid: inv.craftGrid,
       craftOutput: inv.craftOutput,
       cursorSlot: inv.cursorSlot,
-      targetBlockName: this.currentHit ? BLOCK_DEFS[this.currentHit.blockId].name : null,
+      targetBlockName: this.currentHit
+        ? BLOCK_DEFS[this.currentHit.blockId]?.name ?? null
+        : null,
       targetBreakProgress: Math.min(1, this.miningProgress),
       biomeName: this.world.getBiomeAt(this.playerPos.x, this.playerPos.z),
       playerCoords: [
@@ -1767,6 +1917,7 @@ export class VoxelGameEngine {
       muted: soundEngine.isMuted(),
       seed: this.world.seed,
       lastSavedAt: this.lastSavedAt,
+      usingCraftingTable: this.usingCraftingTable,
     };
   }
 
@@ -1802,6 +1953,7 @@ export class VoxelGameEngine {
     document.removeEventListener('pointerlockchange', this.boundPointerLockChange);
 
     this.clearAllChunkMeshes();
+    this.mobManager?.dispose();
     if (this.heldMesh) {
       this.disposeObject3D(this.heldMesh);
       this.heldMesh = null;

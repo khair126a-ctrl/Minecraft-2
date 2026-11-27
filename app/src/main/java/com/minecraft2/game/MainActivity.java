@@ -10,6 +10,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -35,6 +36,10 @@ public class MainActivity extends Activity {
 
         webView = new WebView(this);
         webView.setBackgroundColor(0xFF121418);
+        webView.setLongClickable(false);
+        webView.setOnLongClickListener(v -> true);
+        webView.setHapticFeedbackEnabled(false);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         setContentView(webView);
         applyImmersiveFullscreen();
 
@@ -49,6 +54,7 @@ public class MainActivity extends Activity {
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
         settings.setAllowFileAccess(false);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
 
         final AssetManager assets = getAssets();
         webView.setWebViewClient(new WebViewClient() {
@@ -86,6 +92,18 @@ public class MainActivity extends Activity {
                     }
                 }
                 return super.shouldInterceptRequest(view, request);
+            }
+
+            @Override
+            public boolean onRenderProcessGone(
+                    WebView view,
+                    RenderProcessGoneDetail detail
+            ) {
+                if (view != null) {
+                    view.loadUrl("https://" + APP_HOST + "/index.html");
+                    return true;
+                }
+                return super.onRenderProcessGone(view, detail);
             }
         });
 

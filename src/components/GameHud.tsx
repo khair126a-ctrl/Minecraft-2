@@ -8,6 +8,7 @@ import {
   Pause,
   SlidersHorizontal,
   Sun,
+  Terminal,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -20,6 +21,7 @@ interface GameHudProps {
   compactHeight: boolean;
   onToggleTouchControls: () => void;
   onOpenSettings: () => void;
+  onOpenCommandBar: () => void;
   onSelectHotbar: (idx: number) => void;
   onOpenInventory: () => void;
   onPause: () => void;
@@ -38,6 +40,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   compactHeight,
   onToggleTouchControls,
   onOpenSettings,
+  onOpenCommandBar,
   onSelectHotbar,
   onOpenInventory,
   onPause,
@@ -180,6 +183,16 @@ export const GameHud: React.FC<GameHudProps> = ({
         <div className="pointer-events-auto flex items-center gap-1.5 @3xl:gap-2">
           <button
             type="button"
+            onClick={onOpenCommandBar}
+            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg bg-[#121418]/86 hover:bg-[#1E222A] border border-[#343A46] text-xs font-mono font-bold text-[#F2B138] cursor-pointer transition-colors"
+            title="Command Bar (/)"
+          >
+            <Terminal className="w-4 h-4" />
+            <span>/</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenInventory}
             className="inline-flex items-center gap-1.5 px-2.5 py-2 @3xl:px-3 rounded-lg bg-[#121418]/86 hover:bg-[#1E222A] border border-[#343A46] text-xs font-semibold text-[#F4F1EA] cursor-pointer transition-colors"
             title="Open Bag & Crafting (E)"
@@ -244,7 +257,11 @@ export const GameHud: React.FC<GameHudProps> = ({
         {hud.targetBlockName && (
           <div className="mt-4 flex flex-col items-center gap-1">
             <span className="px-2 py-0.5 rounded bg-[#121418]/80 text-[10px] @3xl:text-[11px] font-mono text-[#E8ECF2]">
-              {hud.targetBlockName}
+              {hud.targetBlockName === 'Crafting Table'
+                ? touchControlsEnabled
+                  ? 'Crafting Table · Tap Place to Craft'
+                  : 'Crafting Table · Right-Click to Craft'
+                : hud.targetBlockName}
             </span>
             {hud.targetBreakProgress > 0.02 && (
               <div className="w-20 h-1 rounded-full bg-[#1B1E24] overflow-hidden border border-[#343A46]">

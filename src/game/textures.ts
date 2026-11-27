@@ -27,6 +27,9 @@ export enum TileIndex {
   CRAFTING_SIDE = 18,
   TORCH_HEAD = 19,
   TORCH_SHAFT = 20,
+  CHERRY_LOG_SIDE = 21,
+  CHERRY_LOG_TOP = 22,
+  CHERRY_LEAVES = 23,
 }
 
 export type FaceDir = 'top' | 'bottom' | 'side';
@@ -69,6 +72,10 @@ export function getBlockTile(blockId: BlockId, face: FaceDir): TileIndex {
       return TileIndex.CRAFTING_SIDE;
     case BlockId.TORCH:
       return face === 'top' ? TileIndex.TORCH_HEAD : TileIndex.TORCH_SHAFT;
+    case BlockId.CHERRY_LOG:
+      return face === 'side' ? TileIndex.CHERRY_LOG_SIDE : TileIndex.CHERRY_LOG_TOP;
+    case BlockId.CHERRY_LEAVES:
+      return TileIndex.CHERRY_LEAVES;
     default:
       return TileIndex.STONE;
   }
@@ -297,6 +304,34 @@ export function buildAtlasCanvas(): HTMLCanvasElement {
     return shadeHex('#966838', Math.round((hash2D(x, y, 22) - 0.5) * 14));
   });
 
+  // Cherry Log Side
+  drawTilePixels(ctx, TileIndex.CHERRY_LOG_SIDE, (x, y) => {
+    const lenticel =
+      ((y === 3 || y === 10) && x >= 3 && x <= 7) ||
+      ((y === 6 || y === 13) && x >= 9 && x <= 13);
+    if (lenticel) return '#784A57';
+    const groove = x % 4 === 1;
+    const base = groove ? '#3C2029' : '#532F3A';
+    return shadeHex(base, Math.round((hash2D(x, Math.floor(y / 2), 24) - 0.5) * 14));
+  });
+
+  // Cherry Log Top
+  drawTilePixels(ctx, TileIndex.CHERRY_LOG_TOP, (x, y) => {
+    if (x === 0 || x === 15 || y === 0 || y === 15) return '#3D2129';
+    if (x === 1 || x === 14 || y === 1 || y === 14) return '#56323C';
+    const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
+    return Math.floor(d) % 2 === 0 ? '#E3B4B3' : '#CC9698';
+  });
+
+  // Cherry Blossom Leaves
+  drawTilePixels(ctx, TileIndex.CHERRY_LEAVES, (x, y) => {
+    const r = hash2D(x, y, 25);
+    if (r < 0.2) return '#D96D9C';
+    if (r < 0.52) return '#EE92B9';
+    if (r < 0.82) return '#F9B6D3';
+    return '#FFD9EA';
+  });
+
   return canvas;
 }
 
@@ -455,11 +490,17 @@ export function getItemIconDataUrl(itemId: ItemId): string {
     case 'birch_log':
       drawIsometricBlockIcon(ctx, TileIndex.BIRCH_LOG_TOP, TileIndex.BIRCH_LOG_SIDE, TileIndex.BIRCH_LOG_SIDE);
       break;
+    case 'cherry_log':
+      drawIsometricBlockIcon(ctx, TileIndex.CHERRY_LOG_TOP, TileIndex.CHERRY_LOG_SIDE, TileIndex.CHERRY_LOG_SIDE);
+      break;
     case 'oak_leaves':
       drawIsometricBlockIcon(ctx, TileIndex.OAK_LEAVES, TileIndex.OAK_LEAVES, TileIndex.OAK_LEAVES);
       break;
     case 'birch_leaves':
       drawIsometricBlockIcon(ctx, TileIndex.BIRCH_LEAVES, TileIndex.BIRCH_LEAVES, TileIndex.BIRCH_LEAVES);
+      break;
+    case 'cherry_leaves':
+      drawIsometricBlockIcon(ctx, TileIndex.CHERRY_LEAVES, TileIndex.CHERRY_LEAVES, TileIndex.CHERRY_LEAVES);
       break;
     case 'oak_planks':
       drawIsometricBlockIcon(ctx, TileIndex.OAK_PLANKS, TileIndex.OAK_PLANKS, TileIndex.OAK_PLANKS);

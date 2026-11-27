@@ -54,6 +54,10 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
 
   const cursorDef = hud.cursorSlot ? ITEM_DEFS[hud.cursorSlot.itemId] : null;
   const cursorIcon = hud.cursorSlot ? getItemIconDataUrl(hud.cursorSlot.itemId) : null;
+  const isTable = hud.usingCraftingTable;
+  const visibleCraftIndices = isTable
+    ? [0, 1, 2, 3, 4, 5, 6, 7, 8]
+    : [0, 1, 3, 4];
 
   return (
     <div
@@ -70,13 +74,13 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
           compactHeight ? 'p-2.5' : 'p-3.5 @3xl:p-5'
         }`}
       >
-        {/* Left column: 2x2 Crafting + 27-slot Bag + 9-slot Hotbar */}
+        {/* Left column: 2x2 or 3x3 Crafting + 27-slot Bag + 9-slot Hotbar */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-2 mb-2 @3xl:mb-3">
             <div className="flex items-center gap-2">
               <Hammer className="w-4 h-4 text-[#F2B138]" />
               <h2 className="text-xs @3xl:text-sm font-bold tracking-wide uppercase text-[#F4F1EA]">
-                Minecraft 2 · Crafting &amp; Pack
+                {isTable ? 'Minecraft 2 · Crafting Table' : 'Minecraft 2 · Crafting & Pack'}
               </h2>
             </div>
 
@@ -106,21 +110,31 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
             </div>
           </div>
 
-          {/* 2x2 Crafting Area */}
-          <div className="mb-2 @3xl:mb-3 p-2 @3xl:p-3 rounded-lg bg-[#101318] border border-[#2C323E] flex items-center justify-between gap-3">
+          {/* Crafting Area (2x2 Pack or 3x3 Crafting Table) */}
+          <div
+            className={`mb-2 @3xl:mb-3 p-2 @3xl:p-3 rounded-lg bg-[#101318] border flex items-center justify-between gap-3 ${
+              isTable ? 'border-[#A97843]' : 'border-[#2C323E]'
+            }`}
+          >
             <div>
-              <div className="text-[10px] @3xl:text-[11px] font-mono uppercase tracking-wider text-[#9BA5B4] mb-1">
-                2x2 Crafting Grid
+              <div
+                className={`text-[10px] @3xl:text-[11px] font-mono uppercase tracking-wider mb-1 ${
+                  isTable ? 'text-[#F2B138]' : 'text-[#9BA5B4]'
+                }`}
+              >
+                {isTable ? '3x3 Crafting Table' : '2x2 Crafting Grid'}
               </div>
               <div className="flex items-center gap-2 @3xl:gap-3">
-                <div className="grid grid-cols-2 gap-1">
-                  {hud.craftGrid.map((slot, idx) => (
+                <div
+                  className={`grid gap-1 ${isTable ? 'grid-cols-3' : 'grid-cols-2'}`}
+                >
+                  {visibleCraftIndices.map((slotIdx) => (
                     <SlotCell
-                      key={idx}
-                      slot={slot}
+                      key={slotIdx}
+                      slot={hud.craftGrid[slotIdx] ?? null}
                       size="sm"
-                      onClick={() => onSlotClick('craft', idx, splitTapMode)}
-                      onContextMenu={() => onSlotClick('craft', idx, true)}
+                      onClick={() => onSlotClick('craft', slotIdx, splitTapMode)}
+                      onContextMenu={() => onSlotClick('craft', slotIdx, true)}
                     />
                   ))}
                 </div>
