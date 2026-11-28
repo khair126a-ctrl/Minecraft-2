@@ -21,7 +21,9 @@ import {
   GameModeState,
   HudSnapshot,
   ITEM_DEFS,
+  NullableSlot,
   SHELTER_BLOCK_IDS,
+  TimePhaseLabel,
   ToolKind,
 } from './types';
 import {
@@ -42,14 +44,18 @@ const _cSkyMorning = new THREE.Color(0x88c5e8);
 const _cSkyNoon = new THREE.Color(0x78bce8);
 const _cSkySunset = new THREE.Color(0xe08d58);
 const _cSkyDusk = new THREE.Color(0x1f2a48);
+const _cSkyNight = new THREE.Color(0x0b1224);
 const _cFogTarget = new THREE.Color();
 const _cSunWarm = new THREE.Color(0xfff1d0);
 const _cSunSunset = new THREE.Color(0xff9248);
 const _cSunDusk = new THREE.Color(0x6378b5);
+const _cSunNight = new THREE.Color(0x8aa7de);
 const _cHemiSkyDay = new THREE.Color(0x9bd3f5);
 const _cHemiSkyDusk = new THREE.Color(0x3a4d7a);
+const _cHemiSkyNight = new THREE.Color(0x1e2c4d);
 const _cHemiGndDay = new THREE.Color(0x524535);
 const _cHemiGndDusk = new THREE.Color(0x1a1c24);
+const _cHemiGndNight = new THREE.Color(0x0d1018);
 
 interface ParticleChip {
   mesh: THREE.Mesh;
@@ -89,6 +95,8 @@ export class VoxelGameEngine {
   private sunLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
   private sunDisc!: THREE.Mesh;
+  private moonDisc!: THREE.Mesh;
+  private starField!: THREE.Points;
   private campfireRig!: ReturnType<typeof createOverlookCampfireGroup>;
   private torchLights: THREE.PointLight[] = [];
   private entityManager!: EntityManager;
@@ -119,6 +127,10 @@ export class VoxelGameEngine {
 
   private mode: GameModeState = 'title';
   private usingCraftingTable = false;
+  private activeChestCoords: { x: number; y: number; z: number } | null = null;
+  private activeChestSlots: NullableSlot[] | null = null;
+  private statusToast: string | null = null;
+  private statusToastTimer = 0;
   private commandBarOpen = false;
   private endlessMode = false;
   private dayElapsed = 24;
@@ -348,12 +360,45 @@ export class VoxelGameEngine {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Sun disc in sky
+    // Sun & Moon discs + night starfield
     this.sunDisc = new THREE.Mesh(
       new THREE.BoxGeometry(5.5, 5.5, 5.5),
       new THREE.MeshBasicMaterial({ color: 0xfff5c0, fog: false })
     );
     this.scene.add(this.sunDisc);
+
+    this.moonDisc = new THREE.Mesh(
+      new THREE.BoxGeometry(4.6, 4.6, 4.6),
+      new THREE.MeshBasicMaterial({ color: 0xe6eeff, fog: false })
+    );
+    this.moonDisc.visible = false;
+    this.scene.add(this.moonDisc);
+
+    const starCount = 220;
+    const starPositions = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const theta = ((Math.sin(i * 12.9898) * 43758.5453) % 1 + 1) % 1 * Math.PI * 2;
+      const phi = Math.acos(0.12 + (((Math.sin(i * 78.233) * 43758.5453) % 1 + 1) % 1) * 0.88);
+      const r = 115;
+      starPositions[i * 3] = Math.sin(phi) * Math.cos(theta) * r;
+      starPositions[i * 3 + 1] = Math.cos(phi) * r;
+      starPositions[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * r;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+    this.starField = new THREE.Points(
+      starGeo,
+      new THREE.PointsMaterial({
+        color: 0xf4f8ff,
+        size: 1.4,
+        sizeAttenuation: false,
+        transparent: true,
+        opacity: 0,
+        fog: false,
+        depthWrite: false,
+      })
+    );
+    this.scene.add(this.starField);
 
     // Pooled torch lights (nearest 4 torches illuminate dusk)
     for (let i = 0; i < 4; i++) {
@@ -516,6 +561,10 @@ export class VoxelGameEngine {
     this.worldName = name ?? `World #${seed}`;
     this.lastSavedAt = null;
     this.world = new VoxelWorld(seed);
+    this.activeChestCoords = null;
+    this.activeChestSlots = null;
+    this.statusToast = null;
+    this.statusToastTimer = 0;
 
     this.playerPos.copy(this.world.spawnPoint);
     this.playerVel.set(0, 0, 0);
@@ -563,7 +612,15 @@ export class VoxelGameEngine {
     this.worldId = record.id;
     this.worldName = record.name;
     this.lastSavedAt = record.updatedAt;
-    this.world = new VoxelWorld(record.seed, record.modifiedChunks);
+    this.world = new VoxelWorld(
+      record.seed,
+      record.modifiedChunks,
+      record.chestInventories
+    );
+    this.activeChestCoords = null;
+    this.activeChestSlots = null;
+    this.statusToast = null;
+    this.statusToastTimer = 0;
 
     const safeX = Number.isFinite(record.playerPos?.[0]) ? record.playerPos[0] : this.world.spawnPoint.x;
     const safeY = Number.isFinite(record.playerPos?.[1]) ? record.playerPos[1] : this.world.spawnPoint.y;
@@ -592,6 +649,9 @@ export class VoxelGameEngine {
     this.inventory.bag = Array.from({ length: 27 }, (_, i) =>
       sanitizeSlot(record.bag?.[i] ?? null)
     );
+    this.inventory.armor = Array.from({ length: 4 }, (_, i) =>
+      sanitizeSlot(record.armor?.[i] ?? null)
+    );
     this.inventory.craftGrid = Array(9).fill(null);
     this.inventory.cursor = null;
     this.inventory.selectedHotbarIndex = Math.max(
@@ -600,7 +660,10 @@ export class VoxelGameEngine {
     );
     this.refreshHeldModel();
 
-    this.dayElapsed = Number.isFinite(record.dayElapsed) ? record.dayElapsed : 24;
+    this.dayElapsed = Number.isFinite(record.dayElapsed)
+      ? ((record.dayElapsed % DAY_DURATION_SECONDS) + DAY_DURATION_SECONDS) %
+        DAY_DURATION_SECONDS
+      : 24;
     this.endlessMode = Boolean(record.endlessMode);
     this.goals = { ...record.goals };
     this.miningProgress = 0;
@@ -619,7 +682,7 @@ export class VoxelGameEngine {
       if (finalizeInventory) {
         this.inventory.returnCraftingAndCursorToBag();
       }
-      const inv = this.inventory.cloneState();
+      const inv = this.inventory.cloneState(this.usingCraftingTable);
       const now = Date.now();
       const record: SavedWorldRecord = {
         id: this.worldId,
@@ -635,6 +698,8 @@ export class VoxelGameEngine {
         selectedHotbarIndex: inv.selectedHotbarIndex,
         hotbar: inv.hotbar,
         bag: inv.bag,
+        armor: inv.armor,
+        chestInventories: this.world.exportChestInventories(),
         modifiedChunks: this.world.getModifiedChunks(),
       };
       await saveWorldToDB(record);
@@ -1125,10 +1190,38 @@ export class VoxelGameEngine {
     this.emitHud();
   }
 
+  private showToast(msg: string, duration = 2.6): void {
+    this.statusToast = msg;
+    this.statusToastTimer = duration;
+    this.emitHud();
+  }
+
   public openCraftingTable(): void {
     if (this.mode !== 'playing') return;
     soundEngine.playPlace(BlockId.CRAFTING_TABLE);
     this.setMode('inventory', true);
+  }
+
+  public openChestAt(x: number, y: number, z: number): void {
+    if (this.mode !== 'playing') return;
+    this.activeChestCoords = { x, y, z };
+    this.activeChestSlots = this.world.getOrCreateChestInventory(x, y, z);
+    soundEngine.playChest(true);
+    this.setMode('chest');
+  }
+
+  private sleepInBed(): void {
+    const dayProgress =
+      (this.dayElapsed % DAY_DURATION_SECONDS) / DAY_DURATION_SECONDS;
+    if (dayProgress >= 0.52 && dayProgress <= 0.94) {
+      this.dayElapsed = DAY_DURATION_SECONDS * 0.06;
+      soundEngine.playSleep();
+      this.showToast('Slept until Dawn — Good Morning!', 3.2);
+      void this.saveCurrentWorld(false);
+    } else {
+      soundEngine.playPlace(BlockId.BED);
+      this.showToast('You can only sleep at sunset or night', 2.4);
+    }
   }
 
   public setMode(next: GameModeState, craftingTable = false): void {
@@ -1141,6 +1234,14 @@ export class VoxelGameEngine {
     } else {
       this.usingCraftingTable = false;
     }
+
+    if (prev === 'chest' && next !== 'chest') {
+      this.inventory.returnCraftingAndCursorToBag();
+      soundEngine.playChest(false);
+      this.activeChestCoords = null;
+      this.activeChestSlots = null;
+    }
+
     this.mode = next;
     this.keys.clear();
     this.mouseLeftDown = false;
@@ -1166,7 +1267,7 @@ export class VoxelGameEngine {
       }
     } else {
       this.exitPointerLock();
-      if (prev === 'playing' || prev === 'inventory') {
+      if (prev === 'playing' || prev === 'inventory' || prev === 'chest') {
         void this.saveCurrentWorld();
       }
     }
@@ -1192,17 +1293,32 @@ export class VoxelGameEngine {
   }
 
   public handleInventorySlotClick(
-    zone: 'hotbar' | 'bag' | 'craft',
+    zone: 'hotbar' | 'bag' | 'craft' | 'armor' | 'chest',
     index: number,
     rightClick: boolean
   ): void {
-    this.inventory.clickSlot(zone, index, rightClick);
+    this.inventory.clickSlot(
+      zone,
+      index,
+      rightClick,
+      this.activeChestSlots ?? undefined
+    );
     this.refreshHeldModel();
     this.emitHud();
   }
 
+  public handleTakeAllChest(): void {
+    if (!this.activeChestSlots) return;
+    const moved = this.inventory.transferAllFromChest(this.activeChestSlots);
+    if (moved > 0) {
+      soundEngine.playChest(false);
+      this.refreshHeldModel();
+      this.emitHud();
+    }
+  }
+
   public handleTakeCraftOutput(): void {
-    const recipe = this.inventory.takeCraftOutput();
+    const recipe = this.inventory.takeCraftOutput(this.usingCraftingTable);
     if (recipe) {
       soundEngine.playCraft(ITEM_DEFS[recipe.output.itemId].toolKind ?? 'none');
       this.registerCraftProgress();
@@ -1217,7 +1333,7 @@ export class VoxelGameEngine {
   ): void {
     const recipe = recipeList[recipeIndex];
     if (!recipe) return;
-    if (this.inventory.quickCraft(recipe)) {
+    if (this.inventory.quickCraft(recipe, this.usingCraftingTable)) {
       soundEngine.playCraft(ITEM_DEFS[recipe.output.itemId].toolKind ?? 'none');
       this.registerCraftProgress();
       this.refreshHeldModel();
@@ -1397,20 +1513,23 @@ export class VoxelGameEngine {
       return;
     }
 
+    if (this.statusToastTimer > 0) {
+      this.statusToastTimer -= dt;
+      if (this.statusToastTimer <= 0) {
+        this.statusToast = null;
+        this.emitHud();
+      }
+    }
+
     this.handPivot.visible = true;
 
-    if (this.mode === 'playing' || this.mode === 'inventory') {
-      if (!this.endlessMode) {
-        this.dayElapsed += dt;
-        if (this.dayElapsed >= DAY_DURATION_SECONDS) {
-          this.dayElapsed = DAY_DURATION_SECONDS;
-          soundEngine.playBell(false);
-          this.setMode('dusk');
-          return;
-        }
-      } else {
-        this.dayElapsed = (this.dayElapsed + dt * 0.35) % DAY_DURATION_SECONDS;
-      }
+    if (
+      this.mode === 'playing' ||
+      this.mode === 'inventory' ||
+      this.mode === 'chest'
+    ) {
+      // Continuous day-night cycle loop (Morning -> Day -> Sunset -> Night -> Dawn)
+      this.dayElapsed = (this.dayElapsed + dt) % DAY_DURATION_SECONDS;
 
       this.autoSaveTimer += dt;
       if (this.autoSaveTimer >= 25) {
@@ -1419,7 +1538,8 @@ export class VoxelGameEngine {
       }
     }
 
-    const dayProgress = Math.min(1, this.dayElapsed / DAY_DURATION_SECONDS);
+    const dayProgress =
+      (this.dayElapsed % DAY_DURATION_SECONDS) / DAY_DURATION_SECONDS;
     this.updateDaySky(dayProgress);
 
     const pcx = Math.floor(this.playerPos.x / CHUNK_SIZE);
@@ -1443,49 +1563,117 @@ export class VoxelGameEngine {
     }
   }
 
+  private getTimePhaseLabel(progress: number): TimePhaseLabel {
+    if (progress < 0.16) return 'Morning';
+    if (progress < 0.52) return 'Day';
+    if (progress < 0.64) return 'Sunset';
+    if (progress < 0.92) return 'Night';
+    return 'Dawn';
+  }
+
   private updateDaySky(progress: number): void {
-    const angle = 0.35 + progress * Math.PI * 0.68;
-    const sunX = Math.cos(angle) * 68;
-    const sunY = Math.max(4, Math.sin(angle) * 68);
-    const sunZ = 22;
+    const sunAngle = progress * Math.PI * 2;
+    const sunDirX = Math.cos(sunAngle) * 72;
+    const sunDirY = Math.sin(sunAngle) * 72;
+    const sunDirZ = 22;
 
-    this.sunLight.position.set(
-      this.playerPos.x + sunX * 0.65,
-      sunY,
-      this.playerPos.z + sunZ * 0.65
-    );
-    this.sunLight.target.position.set(this.playerPos.x, 12, this.playerPos.z);
+    const moonAngle = sunAngle + Math.PI;
+    const moonDirX = Math.cos(moonAngle) * 72;
+    const moonDirY = Math.sin(moonAngle) * 72;
+    const moonDirZ = -20;
+
+    const sunUp = sunDirY > 2;
+    this.sunDisc.visible = sunDirY > -14;
+    this.moonDisc.visible = moonDirY > -14;
+
     this.sunDisc.position.set(
-      this.camera.position.x + sunX * 1.4,
-      this.camera.position.y + sunY * 1.2,
-      this.camera.position.z + sunZ * 1.4
+      this.camera.position.x + sunDirX * 1.4,
+      this.camera.position.y + sunDirY * 1.2,
+      this.camera.position.z + sunDirZ * 1.4
     );
+    this.moonDisc.position.set(
+      this.camera.position.x + moonDirX * 1.4,
+      this.camera.position.y + moonDirY * 1.2,
+      this.camera.position.z + moonDirZ * 1.4
+    );
+    this.starField.position.copy(this.camera.position);
 
-    if (progress < 0.45) {
-      const t = progress / 0.45;
+    if (sunUp) {
+      this.sunLight.position.set(
+        this.playerPos.x + sunDirX * 0.65,
+        Math.max(8, sunDirY),
+        this.playerPos.z + sunDirZ * 0.65
+      );
+    } else {
+      this.sunLight.position.set(
+        this.playerPos.x + moonDirX * 0.65,
+        Math.max(12, moonDirY),
+        this.playerPos.z + moonDirZ * 0.65
+      );
+    }
+    this.sunLight.target.position.set(this.playerPos.x, 12, this.playerPos.z);
+
+    let nightStarOpacity = 0;
+    if (progress < 0.16) {
+      // Morning rise
+      const t = progress / 0.16;
+      _cFogTarget.copy(_cSkySunset).lerp(_cSkyMorning, t);
+      this.sunLight.color.copy(_cSunSunset).lerp(_cSunWarm, t);
+      this.sunLight.intensity = 1.15 + t * 0.7;
+      this.hemiLight.color.copy(_cSunSunset).lerp(_cHemiSkyDay, t);
+      this.hemiLight.groundColor.copy(_cHemiGndDusk).lerp(_cHemiGndDay, t);
+      this.hemiLight.intensity = 0.55 + t * 0.18;
+    } else if (progress < 0.48) {
+      // Bright Day
+      const t = (progress - 0.16) / 0.32;
       _cFogTarget.copy(_cSkyMorning).lerp(_cSkyNoon, t);
       this.sunLight.color.copy(_cSunWarm);
       this.sunLight.intensity = 1.85;
       this.hemiLight.color.copy(_cHemiSkyDay);
       this.hemiLight.groundColor.copy(_cHemiGndDay);
-      this.hemiLight.intensity = 0.72;
-    } else if (progress < 0.82) {
-      const t = (progress - 0.45) / 0.37;
-      _cFogTarget.copy(_cSkyNoon).lerp(_cSkySunset, t);
+      this.hemiLight.intensity = 0.74;
+    } else if (progress < 0.62) {
+      // Sunset into twilight
+      const t = (progress - 0.48) / 0.14;
+      _cFogTarget.copy(_cSkyNoon).lerp(_cSkySunset, Math.min(1, t * 1.4));
+      if (t > 0.65) {
+        _cFogTarget.lerp(_cSkyDusk, (t - 0.65) / 0.35);
+      }
       this.sunLight.color.copy(_cSunWarm).lerp(_cSunSunset, t);
-      this.sunLight.intensity = 1.85 - t * 0.65;
-      this.hemiLight.color.copy(_cHemiSkyDay).lerp(_cSunSunset, t * 0.4);
-      this.hemiLight.groundColor.copy(_cHemiGndDay);
-      this.hemiLight.intensity = 0.65 - t * 0.15;
-    } else {
-      const t = (progress - 0.82) / 0.18;
-      _cFogTarget.copy(_cSkySunset).lerp(_cSkyDusk, t);
-      this.sunLight.color.copy(_cSunSunset).lerp(_cSunDusk, t);
-      this.sunLight.intensity = 1.2 - t * 0.8;
-      this.hemiLight.color.copy(_cHemiSkyDay).lerp(_cHemiSkyDusk, t);
+      this.sunLight.intensity = 1.85 - t * 1.05;
+      this.hemiLight.color.copy(_cHemiSkyDay).lerp(_cHemiSkyDusk, t * 0.75);
       this.hemiLight.groundColor.copy(_cHemiGndDay).lerp(_cHemiGndDusk, t);
-      this.hemiLight.intensity = 0.5 - t * 0.18;
+      this.hemiLight.intensity = 0.7 - t * 0.32;
+      nightStarOpacity = Math.max(0, (t - 0.55) / 0.45) * 0.55;
+    } else if (progress < 0.90) {
+      // Full Night (moonlit so terrain & mobs remain readable)
+      const nightMid =
+        progress < 0.70
+          ? (progress - 0.62) / 0.08
+          : progress > 0.84
+            ? 1 - (progress - 0.84) / 0.06
+            : 1;
+      _cFogTarget.copy(_cSkyDusk).lerp(_cSkyNight, nightMid);
+      this.sunLight.color.copy(_cSunNight);
+      this.sunLight.intensity = 0.42;
+      this.hemiLight.color.copy(_cHemiSkyDusk).lerp(_cHemiSkyNight, nightMid);
+      this.hemiLight.groundColor.copy(_cHemiGndNight);
+      this.hemiLight.intensity = 0.34;
+      nightStarOpacity = 0.55 + nightMid * 0.4;
+    } else {
+      // Dawn
+      const t = (progress - 0.90) / 0.10;
+      _cFogTarget.copy(_cSkyDusk).lerp(_cSkySunset, t);
+      this.sunLight.color.copy(_cSunDusk).lerp(_cSunSunset, t);
+      this.sunLight.intensity = 0.45 + t * 0.7;
+      this.hemiLight.color.copy(_cHemiSkyDusk).lerp(_cSunSunset, t * 0.5);
+      this.hemiLight.groundColor.copy(_cHemiGndNight).lerp(_cHemiGndDusk, t);
+      this.hemiLight.intensity = 0.34 + t * 0.2;
+      nightStarOpacity = Math.max(0, (1 - t) * 0.55);
     }
+
+    (this.starField.material as THREE.PointsMaterial).opacity = nightStarOpacity;
+    this.starField.visible = nightStarOpacity > 0.02;
 
     (this.scene.background as THREE.Color).copy(_cFogTarget);
     if (this.scene.fog instanceof THREE.Fog) {
@@ -1728,10 +1916,18 @@ export class VoxelGameEngine {
     }
 
     if (this.mouseLeftDown || this.touchMineDown) {
-      if (this.hitSoundCooldown <= 0 && this.entityManager.pokeMobAtRay(this.camera.position, _vRayDir)) {
-        this.swingTimer = 0.85;
-        this.hitSoundCooldown = 0.35;
-        return;
+      if (this.hitSoundCooldown <= 0) {
+        const poke = this.entityManager.pokeMobAtRay(this.camera.position, _vRayDir);
+        if (poke.hit) {
+          this.swingTimer = 0.85;
+          this.hitSoundCooldown = 0.35;
+          if (poke.woolDropped > 0) {
+            this.inventory.addItem('white_wool', poke.woolDropped);
+            this.refreshHeldModel();
+            this.showToast(`Collected +${poke.woolDropped} White Wool`, 2.0);
+          }
+          return;
+        }
       }
     }
 
@@ -1796,6 +1992,10 @@ export class VoxelGameEngine {
       this.mouseRightJustPressed = false;
       if (hit.blockId === BlockId.CRAFTING_TABLE) {
         this.openCraftingTable();
+      } else if (hit.blockId === BlockId.CHEST) {
+        this.openChestAt(hit.bx, hit.by, hit.bz);
+      } else if (hit.blockId === BlockId.BED) {
+        this.sleepInBed();
       } else {
         this.tryPlaceBlockAt(hit);
       }
@@ -1805,6 +2005,13 @@ export class VoxelGameEngine {
   private breakBlockAt(hit: VoxelHit): void {
     const brokenId = hit.blockId;
     if (hit.by <= 0) return;
+
+    if (brokenId === BlockId.CHEST) {
+      const contents = this.world.removeChestInventory(hit.bx, hit.by, hit.bz);
+      for (const slot of contents) {
+        if (slot) this.inventory.addItem(slot.itemId, slot.count);
+      }
+    }
 
     this.world.setBlock(hit.bx, hit.by, hit.bz, BlockId.AIR, true);
     soundEngine.playBreak(brokenId);
@@ -1828,7 +2035,8 @@ export class VoxelGameEngine {
       brokenId === BlockId.STONE ||
       brokenId === BlockId.COBBLESTONE ||
       brokenId === BlockId.COAL_ORE ||
-      brokenId === BlockId.IRON_ORE
+      brokenId === BlockId.IRON_ORE ||
+      brokenId === BlockId.DIAMOND_ORE
     ) {
       this.goals.stoneMined += 1;
     }
@@ -1863,6 +2071,10 @@ export class VoxelGameEngine {
       if (overlapsPlayer) return;
     }
 
+    if (placeId === BlockId.CHEST) {
+      this.world.initEmptyChest(px, py, pz);
+    }
+
     this.world.setBlock(px, py, pz, placeId, true);
     this.inventory.consumeHeldItem(1);
     this.swingTimer = 0.9;
@@ -1891,21 +2103,28 @@ export class VoxelGameEngine {
   }
 
   public getSnapshot(): HudSnapshot {
-    const inv = this.inventory.cloneState();
-    const dayProgress = Math.min(1, this.dayElapsed / DAY_DURATION_SECONDS);
+    const inv = this.inventory.cloneState(this.usingCraftingTable);
+    const dayProgress =
+      (this.dayElapsed % DAY_DURATION_SECONDS) / DAY_DURATION_SECONDS;
     return {
       worldId: this.worldId,
       worldName: this.worldName,
       mode: this.mode,
       dayProgress,
+      timePhaseLabel: this.getTimePhaseLabel(dayProgress),
       secondsRemaining: Math.max(0, Math.ceil(DAY_DURATION_SECONDS - this.dayElapsed)),
       endlessMode: this.endlessMode,
       selectedHotbarIndex: inv.selectedHotbarIndex,
       hotbar: inv.hotbar,
       bag: inv.bag,
+      armor: inv.armor,
+      armorDefense: inv.armorDefense,
       craftGrid: inv.craftGrid,
       craftOutput: inv.craftOutput,
       cursorSlot: inv.cursorSlot,
+      activeChestSlots: this.activeChestSlots
+        ? this.activeChestSlots.map((s) => (s ? { ...s } : null))
+        : null,
       targetBlockName: this.currentHit
         ? BLOCK_DEFS[this.currentHit.blockId]?.name ?? null
         : null,
@@ -1921,6 +2140,7 @@ export class VoxelGameEngine {
       seed: this.world.seed,
       lastSavedAt: this.lastSavedAt,
       usingCraftingTable: this.usingCraftingTable,
+      statusToast: this.statusToast,
     };
   }
 
@@ -1965,6 +2185,10 @@ export class VoxelGameEngine {
       p.mesh.geometry.dispose();
       (p.mesh.material as THREE.Material).dispose();
     });
+    this.moonDisc?.geometry.dispose();
+    (this.moonDisc?.material as THREE.Material)?.dispose();
+    this.starField?.geometry.dispose();
+    (this.starField?.material as THREE.Material)?.dispose();
     this.atlasTexture.dispose();
     this.crackTextures.forEach((t) => t.dispose());
     this.opaqueMaterial.dispose();

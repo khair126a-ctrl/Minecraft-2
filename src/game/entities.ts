@@ -3,7 +3,7 @@ import { soundEngine } from './audio';
 import { BLOCK_DEFS, BlockId } from './types';
 import { CHUNK_SIZE, chunkKey, VoxelWorld, WATER_Y } from './world';
 
-export type AnimalKind = 'pig' | 'cow';
+export type AnimalKind = 'pig' | 'cow' | 'sheep';
 export type MobAIState = 'idle' | 'wander' | 'flee';
 
 export interface AnimalMobEntity {
@@ -16,6 +16,9 @@ export interface AnimalMobEntity {
   root: THREE.Group;
   head: THREE.Group;
   legs: THREE.Mesh[];
+  woolGroup: THREE.Group | null;
+  sheared: boolean;
+  regrowTimer: number;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   yaw: number;
@@ -53,6 +56,7 @@ export class EntityManager {
   private readonly pool: Record<AnimalKind, AnimalMobEntity[]> = {
     pig: [],
     cow: [],
+    sheep: [],
   };
   private readonly spawnedChunkKeys = new Set<string>();
   private shadowsEnabled = false;
@@ -95,6 +99,21 @@ export class EntityManager {
     roughness: 0.58,
     metalness: 0.05,
   });
+  private readonly matSheepWool = new THREE.MeshStandardMaterial({
+    color: 0xf3f2ec,
+    roughness: 0.94,
+    metalness: 0.01,
+  });
+  private readonly matSheepSkin = new THREE.MeshStandardMaterial({
+    color: 0xdfc1ad,
+    roughness: 0.82,
+    metalness: 0.02,
+  });
+  private readonly matSheepHoof = new THREE.MeshStandardMaterial({
+    color: 0x5c4f47,
+    roughness: 0.9,
+    metalness: 0.02,
+  });
   private readonly matEye = new THREE.MeshStandardMaterial({
     color: 0x16181d,
     roughness: 0.35,
@@ -127,6 +146,7 @@ export class EntityManager {
     for (const e of this.entities) apply(e);
     for (const e of this.pool.pig) apply(e);
     for (const e of this.pool.cow) apply(e);
+    for (const e of this.pool.sheep) apply(e);
   }
 
   private box(
@@ -150,6 +170,7 @@ export class EntityManager {
     const root = new THREE.Group();
     const head = new THREE.Group();
     const legs: THREE.Mesh[] = [];
+    let woolGroup: THREE.Group | null = null;
 
     if (kind === 'pig') {
       // Body + curly tail accent
@@ -181,7 +202,7 @@ export class EntityManager {
         root.add(leg);
         legs.push(leg);
       }
-    } else {
+    } else if (kind === 'cow') {
       // Cow body + spots + pink udder accent
       root.add(this.box(this.matCowHide, 0.68, 0.62, 1.08, 0, 0.78, 0));
       root.add(this.box(this.matCowPatch, 0.7, 0.24, 0.36, 0, 0.86, 0.14));
@@ -212,6 +233,36 @@ export class EntityManager {
         root.add(leg);
         legs.push(leg);
       }
+    } else {
+      // Sheep: inner sheared body + toggleable fluffy wool coat
+      root.add(this.box(this.matSheepSkin, 0.48, 0.42, 0.86, 0, 0.64, 0));
+      woolGroup = new THREE.Group();
+      woolGroup.add(this.box(this.matSheepWool, 0.68, 0.56, 0.98, 0, 0.66, 0));
+      root.add(woolGroup);
+
+      // Head + fluffy brow + ears + eyes + muzzle
+      head.position.set(0, 0.82, 0.48);
+      head.add(this.box(this.matSheepSkin, 0.36, 0.36, 0.38, 0, 0, 0.14));
+      head.add(this.box(this.matSheepWool, 0.42, 0.16, 0.34, 0, 0.15, 0.1));
+      head.add(this.box(this.matSheepSkin, 0.1, 0.1, 0.06, -0.22, 0.06, 0.08));
+      head.add(this.box(this.matSheepSkin, 0.1, 0.1, 0.06, 0.22, 0.06, 0.08));
+      head.add(this.box(this.matEyeWhite, 0.08, 0.06, 0.02, -0.11, 0.04, 0.335));
+      head.add(this.box(this.matEyeWhite, 0.08, 0.06, 0.02, 0.11, 0.04, 0.335));
+      head.add(this.box(this.matEye, 0.045, 0.05, 0.025, -0.1, 0.04, 0.34));
+      head.add(this.box(this.matEye, 0.045, 0.05, 0.025, 0.1, 0.04, 0.34));
+      root.add(head);
+
+      const legOffsets: Array<[number, number]> = [
+        [-0.17, 0.28],
+        [0.17, 0.28],
+        [-0.17, -0.28],
+        [0.17, -0.28],
+      ];
+      for (const [lx, lz] of legOffsets) {
+        const leg = this.box(this.matSheepHoof, 0.16, 0.42, 0.16, lx, 0.21, lz);
+        root.add(leg);
+        legs.push(leg);
+      }
     }
 
     return {
@@ -224,6 +275,9 @@ export class EntityManager {
       root,
       head,
       legs,
+      woolGroup,
+      sheared: false,
+      regrowTimer: 0,
       pos: new THREE.Vector3(),
       vel: new THREE.Vector3(),
       yaw: 0,
@@ -241,6 +295,9 @@ export class EntityManager {
     const reused = this.pool[kind].pop();
     const entity = reused ?? this.createAnimalRig(kind);
     entity.active = true;
+    entity.sheared = false;
+    entity.regrowTimer = 0;
+    if (entity.woolGroup) entity.woolGroup.visible = true;
     entity.root.scale.set(1, 1, 1);
     this.scene.add(entity.root);
     return entity;
@@ -297,7 +354,14 @@ export class EntityManager {
       if (sy <= WATER_Y + 1 || sy >= 44) continue;
 
       const groundBlock = world.getBlock(wx, sy - 1, wz);
-      if (!BLOCK_DEFS[groundBlock]?.solid || isLeafOrWater(groundBlock)) {
+      if (
+        !BLOCK_DEFS[groundBlock]?.solid ||
+        isLeafOrWater(groundBlock) ||
+        groundBlock === BlockId.BED ||
+        groundBlock === BlockId.CHEST ||
+        groundBlock === BlockId.OAK_PLANKS ||
+        groundBlock === BlockId.CRAFTING_TABLE
+      ) {
         continue;
       }
       if (
@@ -324,32 +388,38 @@ export class EntityManager {
     const spawnChanceHash = seededHash(world.seed, cx, cz, 101);
     const isNearOrigin = Math.abs(cx) <= 1 && Math.abs(cz) <= 1;
 
-    let spawnProbability = 0.22;
+    let spawnProbability = 0.24;
     if (biome === 'Oak Forest' || biome === 'Cherry Blossom') {
-      spawnProbability = 0.34;
+      spawnProbability = 0.36;
     } else if (biome === 'Herobrine') {
       spawnProbability = 0.14;
     } else if (biome === 'Sandy Cove') {
       spawnProbability = 0.16;
     } else if (biome === 'Mountain') {
-      spawnProbability = 0.08;
+      spawnProbability = 0.14;
     }
 
     if (isNearOrigin && (cx !== 0 || cz !== 0)) {
-      spawnProbability = Math.max(spawnProbability, 0.55);
+      spawnProbability = Math.max(spawnProbability, 0.58);
     }
 
     if (spawnChanceHash > spawnProbability) return;
 
     const herdRoll = seededHash(world.seed, cx, cz, 202);
-    const count = herdRoll > 0.62 ? 2 : 1;
+    const count = herdRoll > 0.58 ? 2 : 1;
     const speciesRoll = seededHash(world.seed, cx, cz, 303);
     const herdKind: AnimalKind =
       biome === 'Sandy Cove'
         ? 'pig'
-        : speciesRoll < 0.5
-          ? 'pig'
-          : 'cow';
+        : biome === 'Mountain'
+          ? speciesRoll < 0.7
+            ? 'sheep'
+            : 'cow'
+          : speciesRoll < 0.34
+            ? 'pig'
+            : speciesRoll < 0.67
+              ? 'cow'
+              : 'sheep';
 
     for (let i = 0; i < count; i++) {
       if (this.entities.length >= MAX_ACTIVE_MOBS) break;
@@ -358,9 +428,9 @@ export class EntityManager {
 
       const kind: AnimalKind =
         i === 1 && seededHash(world.seed, cx, cz, 505) > 0.72
-          ? herdKind === 'pig'
+          ? herdKind === 'sheep'
             ? 'cow'
-            : 'pig'
+            : 'sheep'
           : herdKind;
 
       const entity = this.acquireEntity(kind);
@@ -398,7 +468,7 @@ export class EntityManager {
     origin: THREE.Vector3,
     dir: THREE.Vector3,
     maxDist = 3.8
-  ): boolean {
+  ): { hit: boolean; woolDropped: number; kind?: AnimalKind } {
     let closest: AnimalMobEntity | null = null;
     let bestDist = maxDist;
 
@@ -413,7 +483,7 @@ export class EntityManager {
       }
     }
 
-    if (!closest) return false;
+    if (!closest) return { hit: false, woolDropped: 0 };
     closest.vel.x = dir.x * 5.0;
     closest.vel.z = dir.z * 5.0;
     closest.vel.y = 4.4;
@@ -422,8 +492,17 @@ export class EntityManager {
     closest.hurtTimer = 0.28;
     closest.stateTimer = 3.2;
     closest.targetYaw = Math.atan2(dir.x, dir.z);
+
+    let woolDropped = 0;
+    if (closest.kind === 'sheep' && !closest.sheared) {
+      closest.sheared = true;
+      closest.regrowTimer = 35;
+      if (closest.woolGroup) closest.woolGroup.visible = false;
+      woolDropped = Math.random() < 0.45 ? 2 : 1;
+    }
+
     soundEngine.playMobSound(closest.kind);
-    return true;
+    return { hit: true, woolDropped, kind: closest.kind };
   }
 
   public update(dt: number, world: VoxelWorld, playerPos: THREE.Vector3): void {
@@ -440,6 +519,14 @@ export class EntityManager {
         continue;
       }
       mob.chunkKey = chunkKey(curCx, curCz);
+
+      if (mob.kind === 'sheep' && mob.sheared) {
+        mob.regrowTimer -= dt;
+        if (mob.regrowTimer <= 0) {
+          mob.sheared = false;
+          if (mob.woolGroup) mob.woolGroup.visible = true;
+        }
+      }
 
       const dxPlayer = mob.pos.x - playerPos.x;
       const dzPlayer = mob.pos.z - playerPos.z;
@@ -613,6 +700,7 @@ export class EntityManager {
     this.clearAll();
     this.pool.pig.length = 0;
     this.pool.cow.length = 0;
+    this.pool.sheep.length = 0;
     this.unitBox.dispose();
     this.matPigBody.dispose();
     this.matPigSnout.dispose();
@@ -621,6 +709,9 @@ export class EntityManager {
     this.matCowPatch.dispose();
     this.matCowMuzzle.dispose();
     this.matCowHorn.dispose();
+    this.matSheepWool.dispose();
+    this.matSheepSkin.dispose();
+    this.matSheepHoof.dispose();
     this.matEye.dispose();
     this.matEyeWhite.dispose();
   }

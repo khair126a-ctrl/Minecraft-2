@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ATLAS_TILES_PER_ROW, FaceDir, getBlockTile, TileIndex } from './textures';
-import { BiomeType, BLOCK_DEFS, BlockId } from './types';
+import { BiomeType, BLOCK_DEFS, BlockId, NullableSlot } from './types';
 
 export const CHUNK_SIZE = 16;
 export const WORLD_Y = 48;
@@ -75,6 +75,12 @@ function floorMod(n: number, m: number): number {
   return ((n % m) + m) % m;
 }
 
+export const BIOME_CELL_SIZE = 512;
+
+export function chestKey(x: number, y: number, z: number): string {
+  return `${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`;
+}
+
 export class VoxelWorld {
   public readonly seed: number;
   public readonly spawnPoint = new THREE.Vector3(8.5, 20, 8.5);
@@ -83,6 +89,7 @@ export class VoxelWorld {
   private readonly chunks = new Map<string, Uint8Array>();
   private readonly modifiedKeys = new Set<string>();
   private readonly dirtyChunks = new Set<string>();
+  private readonly chestInventories = new Map<string, NullableSlot[]>();
 
   private readonly nHeight: SeededNoise;
   private readonly nBiome: SeededNoise;
@@ -91,7 +98,8 @@ export class VoxelWorld {
 
   constructor(
     seed = 4219,
-    restoredChunks?: Array<{ key: string; data: Uint8Array }>
+    restoredChunks?: Array<{ key: string; data: Uint8Array }>,
+    restoredChests?: Array<{ key: string; slots: NullableSlot[] }>
   ) {
     this.seed = seed;
     this.nHeight = new SeededNoise(seed);
@@ -104,6 +112,15 @@ export class VoxelWorld {
         this.chunks.set(entry.key, new Uint8Array(entry.data));
         this.modifiedKeys.add(entry.key);
         this.dirtyChunks.add(entry.key);
+      }
+    }
+
+    if (restoredChests) {
+      for (const entry of restoredChests) {
+        const cloned = Array.from({ length: 27 }, (_, i) =>
+          entry.slots?.[i] ? { ...entry.slots[i]! } : null
+        );
+        this.chestInventories.set(entry.key, cloned);
       }
     }
 
@@ -127,6 +144,95 @@ export class VoxelWorld {
       }
     }
     return out;
+  }
+
+  public exportChestInventories(): Array<{ key: string; slots: NullableSlot[] }> {
+    const out: Array<{ key: string; slots: NullableSlot[] }> = [];
+    for (const [key, slots] of this.chestInventories.entries()) {
+      out.push({
+        key,
+        slots: slots.map((s) => (s ? { ...s } : null)),
+      });
+    }
+    return out;
+  }
+
+  private generateLootForChest(x: number, y: number, z: number): NullableSlot[] {
+    const slots: NullableSlot[] = Array(27).fill(null);
+    const roll = (offset: number) => {
+      const n =
+        Math.sin(x * 12.9898 + y * 78.233 + z * 37.719 + this.seed * 0.71 + offset * 41.3) *
+        43758.5453;
+      return n - Math.floor(n);
+    };
+
+    const pool: Array<{ itemId: NonNullable<NullableSlot>['itemId']; min: number; max: number; weight: number }> = [
+      { itemId: 'oak_planks', min: 6, max: 18, weight: 0.9 },
+      { itemId: 'coal', min: 3, max: 10, weight: 0.85 },
+      { itemId: 'raw_iron', min: 2, max: 7, weight: 0.75 },
+      { itemId: 'torch', min: 3, max: 8, weight: 0.85 },
+      { itemId: 'white_wool', min: 2, max: 5, weight: 0.65 },
+      { itemId: 'cobblestone', min: 8, max: 20, weight: 0.75 },
+      { itemId: 'stone_pickaxe', min: 1, max: 1, weight: 0.35 },
+      { itemId: 'diamond', min: 1, max: 3, weight: 0.24 },
+      { itemId: 'diamond_ore', min: 1, max: 2, weight: 0.16 },
+    ];
+
+    const used = new Set<number>();
+    const itemCount = 5 + Math.floor(roll(1) * 4);
+    for (let i = 0; i < itemCount; i++) {
+      let idx = Math.floor(roll(10 + i * 3) * 27);
+      while (used.has(idx)) idx = (idx + 1) % 27;
+      used.add(idx);
+
+      // Pick weighted entry
+      const pickRoll = roll(20 + i * 5);
+      let chosen = pool[i % pool.length];
+      for (let attempt = 0; attempt < pool.length; attempt++) {
+        const candidate = pool[Math.floor(roll(30 + i * 7 + attempt) * pool.length)];
+        if (pickRoll <= candidate.weight) {
+          chosen = candidate;
+          break;
+        }
+      }
+      const count =
+        chosen.min === chosen.max
+          ? chosen.min
+          : chosen.min + Math.floor(roll(50 + i * 11) * (chosen.max - chosen.min + 1));
+      slots[idx] = { itemId: chosen.itemId, count };
+    }
+
+    // Rare bonus diamond armor piece (~12% per generated structure chest)
+    if (roll(99) < 0.12) {
+      let idx = Math.floor(roll(105) * 27);
+      while (used.has(idx)) idx = (idx + 1) % 27;
+      slots[idx] = {
+        itemId: roll(111) < 0.5 ? 'diamond_boots' : 'diamond_helmet',
+        count: 1,
+      };
+    }
+
+    return slots;
+  }
+
+  public getOrCreateChestInventory(x: number, y: number, z: number): NullableSlot[] {
+    const key = chestKey(x, y, z);
+    const existing = this.chestInventories.get(key);
+    if (existing) return existing;
+    const created = this.generateLootForChest(x, y, z);
+    this.chestInventories.set(key, created);
+    return created;
+  }
+
+  public initEmptyChest(x: number, y: number, z: number): void {
+    this.chestInventories.set(chestKey(x, y, z), Array(27).fill(null));
+  }
+
+  public removeChestInventory(x: number, y: number, z: number): NullableSlot[] {
+    const key = chestKey(x, y, z);
+    const slots = this.chestInventories.get(key) ?? this.generateLootForChest(x, y, z);
+    this.chestInventories.delete(key);
+    return slots;
   }
 
   public hasChunk(cx: number, cz: number): boolean {
@@ -191,22 +297,22 @@ export class VoxelWorld {
     biome: number;
     surfaceY: number;
   } {
-    // Smooth organic domain-warped biome zones (~96-block regions)
-    const warpX = (this.nBiome.fbm(x * 0.014 + 3.1, z * 0.014 - 1.7, 2) - 0.5) * 34;
-    const warpZ = (this.nBiome.fbm(x * 0.014 - 5.2, z * 0.014 + 2.4, 2) - 0.5) * 34;
-    const cellX = Math.floor((x + warpX) / 96);
-    const cellZ = Math.floor((z + warpZ) / 96);
+    // Huge organic domain-warped biome zones (~512-block regions)
+    const warpX = (this.nBiome.fbm(x * 0.0032 + 3.1, z * 0.0032 - 1.7, 2) - 0.5) * 135;
+    const warpZ = (this.nBiome.fbm(x * 0.0032 - 5.2, z * 0.0032 + 2.4, 2) - 0.5) * 135;
+    const cellX = Math.floor((x + warpX) / BIOME_CELL_SIZE);
+    const cellZ = Math.floor((z + warpZ) / BIOME_CELL_SIZE);
 
     let biome = 0; // 0: Oak Forest, 1: Mountain, 2: Sandy Cove, 3: Herobrine, 4: Cherry Blossom
     const distToSpawn = Math.hypot(x - 8, z - 8);
-    if (distToSpawn < 22 || (cellX === 0 && cellZ === 0)) {
+    if (distToSpawn < 36 || (cellX === 0 && cellZ === 0)) {
       biome = 0;
     } else {
       const h = this.nBiome.hash(cellX, cellZ);
-      if (h < 0.24) biome = 0; // Oak Forest
-      else if (h < 0.46) biome = 4; // Cherry Blossom
-      else if (h < 0.66) biome = 1; // Mountain
-      else if (h < 0.84) biome = 3; // Herobrine
+      if (h < 0.02) biome = 3; // Herobrine (~2% ultra-rare)
+      else if (h < 0.34) biome = 0; // Oak Forest
+      else if (h < 0.60) biome = 4; // Cherry Blossom
+      else if (h < 0.82) biome = 1; // Mountain
       else biome = 2; // Sandy Cove
     }
 
@@ -257,36 +363,42 @@ export class VoxelWorld {
     const startZ = Math.round(fromZ);
     const isInteriorMatch = (tx: number, tz: number) =>
       this.getBiomeAt(tx, tz) === target &&
-      this.getBiomeAt(tx + 8, tz) === target &&
-      this.getBiomeAt(tx - 8, tz) === target &&
-      this.getBiomeAt(tx, tz + 8) === target &&
-      this.getBiomeAt(tx, tz - 8) === target;
+      this.getBiomeAt(tx + 12, tz) === target &&
+      this.getBiomeAt(tx - 12, tz) === target &&
+      this.getBiomeAt(tx, tz + 12) === target &&
+      this.getBiomeAt(tx, tz - 12) === target;
 
     if (isInteriorMatch(startX, startZ)) {
       const sy = this.getSurfaceY(startX, startZ);
       return { x: startX + 0.5, y: sy + 0.2, z: startZ + 0.5 };
     }
 
-    for (let r = 32; r <= 1800; r += 28) {
-      const steps = Math.max(12, Math.floor((Math.PI * 2 * r) / 28));
-      for (let i = 0; i < steps; i++) {
-        const ang = (i / steps) * Math.PI * 2;
-        const tx = Math.round(startX + Math.cos(ang) * r);
-        const tz = Math.round(startZ + Math.sin(ang) * r);
-        if (isInteriorMatch(tx, tz)) {
-          this.ensureChunk(Math.floor(tx / CHUNK_SIZE), Math.floor(tz / CHUNK_SIZE));
-          const sy = this.getSurfaceY(tx, tz);
-          return { x: tx + 0.5, y: sy + 0.2, z: tz + 0.5 };
+    // Fast macro-cell center search outward (handles huge ~512-block biomes & 2% ultra-rare Herobrine)
+    const originCellX = Math.floor(startX / BIOME_CELL_SIZE);
+    const originCellZ = Math.floor(startZ / BIOME_CELL_SIZE);
+    for (let ring = 0; ring <= 24; ring++) {
+      for (let dz = -ring; dz <= ring; dz++) {
+        for (let dx = -ring; dx <= ring; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
+          const cx = originCellX + dx;
+          const cz = originCellZ + dz;
+          const tx = cx * BIOME_CELL_SIZE + Math.floor(BIOME_CELL_SIZE * 0.5);
+          const tz = cz * BIOME_CELL_SIZE + Math.floor(BIOME_CELL_SIZE * 0.5);
+          if (isInteriorMatch(tx, tz)) {
+            this.ensureChunk(Math.floor(tx / CHUNK_SIZE), Math.floor(tz / CHUNK_SIZE));
+            const sy = this.getSurfaceY(tx, tz);
+            return { x: tx + 0.5, y: sy + 0.2, z: tz + 0.5 };
+          }
         }
       }
     }
 
-    // Fallback scan from world origin
-    for (let r = 32; r <= 2400; r += 32) {
+    // Fallback spiral scan
+    for (let r = 64; r <= 4000; r += 64) {
       for (let i = 0; i < 24; i++) {
         const ang = (i / 24) * Math.PI * 2;
-        const tx = Math.round(Math.cos(ang) * r);
-        const tz = Math.round(Math.sin(ang) * r);
+        const tx = Math.round(startX + Math.cos(ang) * r);
+        const tz = Math.round(startZ + Math.sin(ang) * r);
         if (this.getBiomeAt(tx, tz) === target) {
           this.ensureChunk(Math.floor(tx / CHUNK_SIZE), Math.floor(tz / CHUNK_SIZE));
           const sy = this.getSurfaceY(tx, tz);
@@ -356,7 +468,10 @@ export class VoxelWorld {
             block = BlockId.STONE;
           } else if (biome === 1) {
             const oreVal = this.nOre.value2D(x * 0.45 + y * 0.7, z * 0.45 - y * 0.3);
-            if (y < surfaceY - 1 && oreVal > 0.80) {
+            const diaVal = this.nOre.value2D(x * 0.71 - y * 0.4, z * 0.71 + y * 0.5);
+            if (y >= 2 && y <= 14 && y < surfaceY - 2 && diaVal > 0.915) {
+              block = BlockId.DIAMOND_ORE;
+            } else if (y < surfaceY - 1 && oreVal > 0.80) {
               block = y > 16 && oreVal > 0.90 ? BlockId.IRON_ORE : BlockId.COAL_ORE;
             } else if (
               y === surfaceY &&
@@ -370,7 +485,10 @@ export class VoxelWorld {
           } else if (biome === 2) {
             if (y >= surfaceY - 2) block = BlockId.SAND;
             else if (y >= surfaceY - 4) block = BlockId.DIRT;
-            else block = BlockId.STONE;
+            else {
+              const diaVal = this.nOre.value2D(x * 0.71 - y * 0.4, z * 0.71 + y * 0.5);
+              block = y >= 2 && y <= 12 && diaVal > 0.92 ? BlockId.DIAMOND_ORE : BlockId.STONE;
+            }
           } else if (biome === 3) {
             // Herobrine biome: grass/dirt with occasional cobble & coal patches
             if (y === surfaceY) {
@@ -385,7 +503,9 @@ export class VoxelWorld {
               block = BlockId.DIRT;
             } else {
               const oreVal = this.nOre.value2D(x * 0.5 + y * 0.6, z * 0.5 + y * 0.4);
-              block = oreVal > 0.83 ? BlockId.COAL_ORE : BlockId.STONE;
+              const diaVal = this.nOre.value2D(x * 0.71 - y * 0.4, z * 0.71 + y * 0.5);
+              if (y >= 2 && y <= 14 && diaVal > 0.915) block = BlockId.DIAMOND_ORE;
+              else block = oreVal > 0.83 ? BlockId.COAL_ORE : BlockId.STONE;
             }
           } else {
             if (y === surfaceY) {
@@ -394,7 +514,10 @@ export class VoxelWorld {
               block = surfaceY <= WATER_Y + 1 ? BlockId.SAND : BlockId.DIRT;
             } else {
               const oreVal = this.nOre.value2D(x * 0.5 + y * 0.6, z * 0.5 + y * 0.4);
-              if (oreVal > 0.84) {
+              const diaVal = this.nOre.value2D(x * 0.71 - y * 0.4, z * 0.71 + y * 0.5);
+              if (y >= 2 && y <= 14 && diaVal > 0.918) {
+                block = BlockId.DIAMOND_ORE;
+              } else if (oreVal > 0.84) {
                 block = y < 10 ? BlockId.IRON_ORE : BlockId.COAL_ORE;
               } else {
                 block = BlockId.STONE;
@@ -522,7 +645,108 @@ export class VoxelWorld {
       }
     }
 
+    // 3. Deterministic single-chunk Structures with Loot Chests
+    this.tryStampChunkStructure(data, cx, cz, startX, startZ);
+
     return data;
+  }
+
+  private tryStampChunkStructure(
+    data: Uint8Array,
+    cx: number,
+    cz: number,
+    startX: number,
+    startZ: number
+  ): void {
+    if (cx === 0 && cz === 0) return;
+
+    const structRoll = this.nTree.hash(cx * 31 + 7, cz * 31 - 13);
+    const nearStarterLandmark = Math.abs(cx) <= 1 && Math.abs(cz) <= 1 && cx === 1 && cz === 0;
+    if (!nearStarterLandmark && structRoll > 0.085) return;
+
+    const centerX = startX + 8;
+    const centerZ = startZ + 8;
+    const { biome, surfaceY } = this.getColumnProfile(centerX, centerZ);
+    if (surfaceY <= WATER_Y + 1 || surfaceY >= WORLD_Y - 10) return;
+
+    const floorY = surfaceY;
+    const setLocal = (lx: number, y: number, lz: number, id: BlockId) => {
+      if (lx < 0 || lx >= CHUNK_SIZE || lz < 0 || lz >= CHUNK_SIZE || y < 1 || y >= WORLD_Y) {
+        return;
+      }
+      data[this.localIdx(lx, y, lz)] = id;
+    };
+
+    // Foundation pad + clear headroom inside [5..10]
+    for (let lz = 5; lz <= 10; lz++) {
+      for (let lx = 5; lx <= 10; lx++) {
+        for (let y = floorY - 2; y < floorY; y++) {
+          setLocal(lx, y, lz, BlockId.COBBLESTONE);
+        }
+        setLocal(lx, floorY, lz, biome === 1 ? BlockId.COBBLESTONE : BlockId.OAK_PLANKS);
+        for (let y = floorY + 1; y <= floorY + 5; y++) {
+          setLocal(lx, y, lz, BlockId.AIR);
+        }
+      }
+    }
+
+    const kind = Math.floor(this.nOre.hash(cx + 19, cz - 23) * 3);
+    if (biome === 1 || kind === 1) {
+      // Stone Shrine / Mountain Watchpost
+      const pillars: Array<[number, number]> = [
+        [5, 5],
+        [10, 5],
+        [5, 10],
+        [10, 10],
+      ];
+      for (const [px, pz] of pillars) {
+        for (let h = 1; h <= 4; h++) {
+          setLocal(px, floorY + h, pz, BlockId.COBBLESTONE);
+        }
+      }
+      for (let lz = 5; lz <= 10; lz++) {
+        for (let lx = 5; lx <= 10; lx++) {
+          if (lx === 5 || lx === 10 || lz === 5 || lz === 10) {
+            setLocal(lx, floorY + 4, lz, BlockId.COBBLESTONE);
+          } else {
+            setLocal(lx, floorY + 4, lz, BlockId.OAK_PLANKS);
+          }
+        }
+      }
+      setLocal(7, floorY + 1, 7, BlockId.CHEST);
+      setLocal(8, floorY + 1, 7, BlockId.CRAFTING_TABLE);
+      setLocal(6, floorY + 1, 8, BlockId.TORCH);
+      setLocal(9, floorY + 1, 8, BlockId.TORCH);
+    } else {
+      // Oak Timber Cabin with doorway on +Z (lz=10, lx=7..8)
+      for (let h = 1; h <= 3; h++) {
+        for (let lz = 5; lz <= 10; lz++) {
+          for (let lx = 5; lx <= 10; lx++) {
+            const isCorner = (lx === 5 || lx === 10) && (lz === 5 || lz === 10);
+            const isWall = lx === 5 || lx === 10 || lz === 5 || lz === 10;
+            if (!isWall) continue;
+            // Doorway opening facing +Z
+            if (lz === 10 && (lx === 7 || lx === 8) && h <= 2) continue;
+            // Windows on side walls at eye height
+            if (h === 2 && (lx === 5 || lx === 10) && (lz === 7 || lz === 8)) {
+              setLocal(lx, floorY + h, lz, BlockId.GLASS);
+            } else {
+              setLocal(lx, floorY + h, lz, isCorner ? BlockId.OAK_LOG : BlockId.OAK_PLANKS);
+            }
+          }
+        }
+      }
+      // Roof
+      for (let lz = 5; lz <= 10; lz++) {
+        for (let lx = 5; lx <= 10; lx++) {
+          setLocal(lx, floorY + 4, lz, BlockId.OAK_PLANKS);
+        }
+      }
+      // Interior chest, crafting table & torch
+      setLocal(6, floorY + 1, 6, BlockId.CHEST);
+      setLocal(9, floorY + 1, 6, BlockId.CRAFTING_TABLE);
+      setLocal(7, floorY + 1, 6, BlockId.TORCH);
+    }
   }
 
   public unloadUnmodifiedChunk(cx: number, cz: number): void {
@@ -761,6 +985,38 @@ export class VoxelWorld {
             pushFace(false, x, y, z, [[x1, 0, z0], [x0, 0, z0], [x0, h, z0], [x1, h, z0]], [0, 0, -1], TileIndex.TORCH_SHAFT, [1, 1, 1, 1], 1.05);
             pushFace(false, x, y, z, [[x1, 0, z1], [x1, 0, z0], [x1, h, z0], [x1, h, z1]], [1, 0, 0], TileIndex.TORCH_SHAFT, [1, 1, 1, 1], 1.0);
             pushFace(false, x, y, z, [[x0, 0, z0], [x0, 0, z1], [x0, h, z1], [x0, h, z0]], [-1, 0, 0], TileIndex.TORCH_SHAFT, [1, 1, 1, 1], 1.0);
+            continue;
+          }
+
+          if (blockId === BlockId.BED) {
+            const h = 0.56;
+            const pad = 0.02;
+            const x0 = pad;
+            const x1 = 1 - pad;
+            const z0 = pad;
+            const z1 = 1 - pad;
+            pushFace(false, x, y, z, [[x0, h, z1], [x1, h, z1], [x1, h, z0], [x0, h, z0]], [0, 1, 0], TileIndex.BED_TOP, [1, 1, 1, 1], 1.0);
+            pushFace(false, x, y, z, [[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]], [0, -1, 0], TileIndex.OAK_PLANKS, [1, 1, 1, 1], 0.65);
+            pushFace(false, x, y, z, [[x0, 0, z1], [x1, 0, z1], [x1, h, z1], [x0, h, z1]], [0, 0, 1], TileIndex.BED_END, [1, 1, 1, 1], 0.92);
+            pushFace(false, x, y, z, [[x1, 0, z0], [x0, 0, z0], [x0, h, z0], [x1, h, z0]], [0, 0, -1], TileIndex.BED_END, [1, 1, 1, 1], 0.92);
+            pushFace(false, x, y, z, [[x1, 0, z1], [x1, 0, z0], [x1, h, z0], [x1, h, z1]], [1, 0, 0], TileIndex.BED_SIDE, [1, 1, 1, 1], 0.86);
+            pushFace(false, x, y, z, [[x0, 0, z0], [x0, 0, z1], [x0, h, z1], [x0, h, z0]], [-1, 0, 0], TileIndex.BED_SIDE, [1, 1, 1, 1], 0.86);
+            continue;
+          }
+
+          if (blockId === BlockId.CHEST) {
+            const m = 0.06;
+            const x0 = m;
+            const x1 = 1 - m;
+            const z0 = m;
+            const z1 = 1 - m;
+            const h = 0.88;
+            pushFace(false, x, y, z, [[x0, h, z1], [x1, h, z1], [x1, h, z0], [x0, h, z0]], [0, 1, 0], TileIndex.CHEST_TOP, [1, 1, 1, 1], 1.0);
+            pushFace(false, x, y, z, [[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]], [0, -1, 0], TileIndex.CHEST_TOP, [1, 1, 1, 1], 0.65);
+            pushFace(false, x, y, z, [[x0, 0, z1], [x1, 0, z1], [x1, h, z1], [x0, h, z1]], [0, 0, 1], TileIndex.CHEST_FRONT, [1, 1, 1, 1], 0.96);
+            pushFace(false, x, y, z, [[x1, 0, z0], [x0, 0, z0], [x0, h, z0], [x1, h, z0]], [0, 0, -1], TileIndex.CHEST_SIDE, [1, 1, 1, 1], 0.88);
+            pushFace(false, x, y, z, [[x1, 0, z1], [x1, 0, z0], [x1, h, z0], [x1, h, z1]], [1, 0, 0], TileIndex.CHEST_SIDE, [1, 1, 1, 1], 0.86);
+            pushFace(false, x, y, z, [[x0, 0, z0], [x0, 0, z1], [x0, h, z1], [x0, h, z0]], [-1, 0, 0], TileIndex.CHEST_SIDE, [1, 1, 1, 1], 0.86);
             continue;
           }
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, Hammer, SplitSquareHorizontal, X } from 'lucide-react';
+import { ArrowRight, Hammer, Shield, SplitSquareHorizontal, X } from 'lucide-react';
 import { getItemIconDataUrl } from '../game/textures';
 import {
   CRAFTING_RECIPES,
@@ -9,6 +9,8 @@ import {
 } from '../game/types';
 import { SlotCell } from './SlotCell';
 
+const ARMOR_LABELS = ['Helm', 'Chest', 'Legs', 'Boots'];
+
 interface InventoryModalProps {
   hud: HudSnapshot;
   touchMode: boolean;
@@ -16,7 +18,11 @@ interface InventoryModalProps {
   viewportWidth: number;
   compactHeight: boolean;
   canQuickCraft: (recipe: CraftingRecipe) => boolean;
-  onSlotClick: (zone: 'hotbar' | 'bag' | 'craft', index: number, rightClick: boolean) => void;
+  onSlotClick: (
+    zone: 'hotbar' | 'bag' | 'craft' | 'armor',
+    index: number,
+    rightClick: boolean
+  ) => void;
   onTakeCraftOutput: () => void;
   onQuickCraft: (recipeIndex: number) => void;
   onClose: () => void;
@@ -110,12 +116,37 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
             </div>
           </div>
 
-          {/* Crafting Area (2x2 Pack or 3x3 Crafting Table) */}
+          {/* Armor Equipment + Crafting Area (2x2 Pack or 3x3 Crafting Table) */}
           <div
-            className={`mb-2 @3xl:mb-3 p-2 @3xl:p-3 rounded-lg bg-[#101318] border flex items-center justify-between gap-3 ${
+            className={`mb-2 @3xl:mb-3 p-2 @3xl:p-3 rounded-lg bg-[#101318] border flex flex-wrap items-center justify-between gap-3 ${
               isTable ? 'border-[#A97843]' : 'border-[#2C323E]'
             }`}
           >
+            {/* 4-Slot Armor Column */}
+            <div>
+              <div className="flex items-center gap-1.5 text-[10px] @3xl:text-[11px] font-mono uppercase tracking-wider text-[#4CE0D2] mb-1 tabular-nums">
+                <Shield className="w-3 h-3" />
+                <span>Armor {hud.armorDefense}/20</span>
+              </div>
+              <div className="flex items-center gap-1">
+                {hud.armor.map((slot, idx) => (
+                  <SlotCell
+                    key={idx}
+                    slot={slot}
+                    size="xs"
+                    hotkeyLabel={slot ? undefined : ARMOR_LABELS[idx].slice(0, 1)}
+                    onClick={() => onSlotClick('armor', idx, splitTapMode)}
+                    onContextMenu={() => onSlotClick('armor', idx, true)}
+                    titleOverride={
+                      slot
+                        ? `${ITEM_DEFS[slot.itemId].name} — Equipped`
+                        : `${ARMOR_LABELS[idx]} Slot`
+                    }
+                  />
+                ))}
+              </div>
+            </div>
+
             <div>
               <div
                 className={`text-[10px] @3xl:text-[11px] font-mono uppercase tracking-wider mb-1 ${
@@ -155,18 +186,12 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
               </div>
             </div>
 
-            {hud.cursorSlot && cursorIcon ? (
+            {hud.cursorSlot && cursorIcon && (
               <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#1B2029] border border-[#F2B138]/60">
                 <img src={cursorIcon} alt="" className="w-6 h-6 pixelated" />
                 <div className="text-[11px] font-mono text-[#F4F1EA] tabular-nums">
                   Holding x{hud.cursorSlot.count}
                 </div>
-              </div>
-            ) : (
-              <div className="hidden @3xl:block text-right text-[11px] text-[#8B95A6] max-w-[165px] leading-relaxed">
-                {touchMode
-                  ? 'Tap a slot to pick up, or switch to Split / 1 mode.'
-                  : 'Left-click to move stack. Right-click to split or place one item.'}
               </div>
             )}
           </div>

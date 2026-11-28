@@ -18,6 +18,11 @@ export enum BlockId {
   TORCH = 16,
   CHERRY_LOG = 17,
   CHERRY_LEAVES = 18,
+  WHITE_WOOL = 19,
+  BED = 20,
+  CHEST = 21,
+  DIAMOND_ORE = 22,
+  DIAMOND_BLOCK = 23,
 }
 
 export type BiomeType =
@@ -35,6 +40,8 @@ export const ALL_BIOMES: BiomeType[] = [
   'Sandy Cove',
 ];
 
+export type ArmorSlotKind = 'helmet' | 'chestplate' | 'leggings' | 'boots';
+
 export type ItemId =
   | 'grass'
   | 'dirt'
@@ -42,6 +49,8 @@ export type ItemId =
   | 'cobblestone'
   | 'coal_ore'
   | 'iron_ore'
+  | 'diamond_ore'
+  | 'diamond_block'
   | 'oak_log'
   | 'birch_log'
   | 'cherry_log'
@@ -49,6 +58,9 @@ export type ItemId =
   | 'birch_leaves'
   | 'cherry_leaves'
   | 'oak_planks'
+  | 'white_wool'
+  | 'bed'
+  | 'chest'
   | 'sand'
   | 'glass'
   | 'crafting_table'
@@ -56,10 +68,17 @@ export type ItemId =
   | 'stick'
   | 'coal'
   | 'raw_iron'
+  | 'diamond'
   | 'wood_axe'
   | 'wood_pickaxe'
   | 'stone_axe'
-  | 'stone_pickaxe';
+  | 'stone_pickaxe'
+  | 'diamond_axe'
+  | 'diamond_pickaxe'
+  | 'diamond_helmet'
+  | 'diamond_chestplate'
+  | 'diamond_leggings'
+  | 'diamond_boots';
 
 export type ToolKind = 'axe' | 'pickaxe' | 'shovel' | 'none';
 
@@ -80,12 +99,14 @@ export interface BlockDefinition {
 export interface ItemDefinition {
   id: ItemId;
   name: string;
-  category: 'block' | 'material' | 'tool';
+  category: 'block' | 'material' | 'tool' | 'armor';
   maxStack: number;
   placeBlock?: BlockId;
   toolKind?: ToolKind;
   toolTier?: number;
   speedMultiplier?: number;
+  armorSlot?: ArmorSlotKind;
+  armorPoints?: number;
   accentColor: string;
   description: string;
 }
@@ -101,9 +122,10 @@ export interface CraftingRecipe {
   id: string;
   name: string;
   output: InventorySlot;
-  // 2x2 grid flattened [topLeft, topRight, bottomLeft, bottomRight]
+  // 2x2 (length 4) or 3x3 (length 9) flattened row-major grid
   // If shapeless is true, ingredients can appear in any cells
   shapeless?: boolean;
+  requiresTable?: boolean;
   pattern: (ItemId | null)[];
   hint: string;
 }
@@ -112,6 +134,7 @@ export type GameModeState =
   | 'title'
   | 'playing'
   | 'inventory'
+  | 'chest'
   | 'paused'
   | 'victory'
   | 'dusk';
@@ -127,19 +150,25 @@ export interface ChallengeGoals {
   shelterTarget: number;
 }
 
+export type TimePhaseLabel = 'Morning' | 'Day' | 'Sunset' | 'Night' | 'Dawn';
+
 export interface HudSnapshot {
   worldId: string;
   worldName: string;
   mode: GameModeState;
-  dayProgress: number; // 0.0 (morning) -> 1.0 (dusk)
+  dayProgress: number; // 0.0 -> 1.0 full continuous day-night cycle
+  timePhaseLabel: TimePhaseLabel;
   secondsRemaining: number;
   endlessMode: boolean;
   selectedHotbarIndex: number;
   hotbar: NullableSlot[];
   bag: NullableSlot[];
+  armor: NullableSlot[];
+  armorDefense: number;
   craftGrid: NullableSlot[];
   craftOutput: NullableSlot;
   cursorSlot: NullableSlot;
+  activeChestSlots: NullableSlot[] | null;
   targetBlockName: string | null;
   targetBreakProgress: number; // 0..1
   biomeName: string;
@@ -149,9 +178,10 @@ export interface HudSnapshot {
   seed: number;
   lastSavedAt: number | null;
   usingCraftingTable: boolean;
+  statusToast: string | null;
 }
 
-export const DAY_DURATION_SECONDS = 300; // 5-minute daylight challenge
+export const DAY_DURATION_SECONDS = 480; // 8-minute continuous full day-night cycle
 
 export const BLOCK_DEFS: Record<BlockId, BlockDefinition> = {
   [BlockId.AIR]: {
@@ -383,6 +413,66 @@ export const BLOCK_DEFS: Record<BlockId, BlockDefinition> = {
     dropCount: 1,
     particleColor: '#F59CC2',
   },
+  [BlockId.WHITE_WOOL]: {
+    id: BlockId.WHITE_WOOL,
+    name: 'White Wool',
+    solid: true,
+    transparent: false,
+    liquid: false,
+    hardness: 0.5,
+    preferredTool: 'none',
+    dropItem: 'white_wool',
+    dropCount: 1,
+    particleColor: '#F3F2EE',
+  },
+  [BlockId.BED]: {
+    id: BlockId.BED,
+    name: 'Wool Bed',
+    solid: true,
+    transparent: true,
+    liquid: false,
+    hardness: 0.45,
+    preferredTool: 'axe',
+    dropItem: 'bed',
+    dropCount: 1,
+    particleColor: '#C8433E',
+  },
+  [BlockId.CHEST]: {
+    id: BlockId.CHEST,
+    name: 'Storage Chest',
+    solid: true,
+    transparent: true,
+    liquid: false,
+    hardness: 1.1,
+    preferredTool: 'axe',
+    dropItem: 'chest',
+    dropCount: 1,
+    particleColor: '#B37F43',
+  },
+  [BlockId.DIAMOND_ORE]: {
+    id: BlockId.DIAMOND_ORE,
+    name: 'Diamond Ore',
+    solid: true,
+    transparent: false,
+    liquid: false,
+    hardness: 3.0,
+    preferredTool: 'pickaxe',
+    dropItem: 'diamond',
+    dropCount: 1,
+    particleColor: '#4CE0D2',
+  },
+  [BlockId.DIAMOND_BLOCK]: {
+    id: BlockId.DIAMOND_BLOCK,
+    name: 'Block of Diamond',
+    solid: true,
+    transparent: false,
+    liquid: false,
+    hardness: 3.2,
+    preferredTool: 'pickaxe',
+    dropItem: 'diamond_block',
+    dropCount: 1,
+    particleColor: '#5AF2E5',
+  },
 };
 
 export const ITEM_DEFS: Record<ItemId, ItemDefinition> = {
@@ -607,6 +697,121 @@ export const ITEM_DEFS: Record<ItemId, ItemDefinition> = {
     accentColor: '#8B939D',
     description: 'Carves cliffs and ore veins with ease.',
   },
+  diamond_ore: {
+    id: 'diamond_ore',
+    name: 'Diamond Ore',
+    category: 'block',
+    maxStack: 64,
+    placeBlock: BlockId.DIAMOND_ORE,
+    accentColor: '#4CE0D2',
+    description: 'Deep stone veined with luminous cyan crystals.',
+  },
+  diamond_block: {
+    id: 'diamond_block',
+    name: 'Block of Diamond',
+    category: 'block',
+    maxStack: 64,
+    placeBlock: BlockId.DIAMOND_BLOCK,
+    accentColor: '#5AF2E5',
+    description: 'Solid forged prism of nine pure diamonds.',
+  },
+  white_wool: {
+    id: 'white_wool',
+    name: 'White Wool',
+    category: 'block',
+    maxStack: 64,
+    placeBlock: BlockId.WHITE_WOOL,
+    accentColor: '#F3F2EE',
+    description: 'Soft fleece sheared or collected from sheep.',
+  },
+  bed: {
+    id: 'bed',
+    name: 'Wool Bed',
+    category: 'block',
+    maxStack: 1,
+    placeBlock: BlockId.BED,
+    accentColor: '#C8433E',
+    description: 'Sleep at sunset or night to rest until dawn.',
+  },
+  chest: {
+    id: 'chest',
+    name: 'Storage Chest',
+    category: 'block',
+    maxStack: 16,
+    placeBlock: BlockId.CHEST,
+    accentColor: '#B37F43',
+    description: 'Stores up to 27 stacks of gear and loot.',
+  },
+  diamond: {
+    id: 'diamond',
+    name: 'Diamond',
+    category: 'material',
+    maxStack: 64,
+    accentColor: '#4CE0D2',
+    description: 'Rare crystalline gem found deep underground or in chests.',
+  },
+  diamond_axe: {
+    id: 'diamond_axe',
+    name: 'Diamond Axe',
+    category: 'tool',
+    maxStack: 1,
+    toolKind: 'axe',
+    toolTier: 4,
+    speedMultiplier: 9.0,
+    accentColor: '#4CE0D2',
+    description: 'Masterwork cyan blade that fells timber in an instant.',
+  },
+  diamond_pickaxe: {
+    id: 'diamond_pickaxe',
+    name: 'Diamond Pickaxe',
+    category: 'tool',
+    maxStack: 1,
+    toolKind: 'pickaxe',
+    toolTier: 4,
+    speedMultiplier: 9.5,
+    accentColor: '#4CE0D2',
+    description: 'Supreme crystalline pickaxe for deep ore veins.',
+  },
+  diamond_helmet: {
+    id: 'diamond_helmet',
+    name: 'Diamond Helmet',
+    category: 'armor',
+    maxStack: 1,
+    armorSlot: 'helmet',
+    armorPoints: 3,
+    accentColor: '#4CE0D2',
+    description: 'Forged diamond helm (+3 Defense).',
+  },
+  diamond_chestplate: {
+    id: 'diamond_chestplate',
+    name: 'Diamond Chestplate',
+    category: 'armor',
+    maxStack: 1,
+    armorSlot: 'chestplate',
+    armorPoints: 8,
+    accentColor: '#4CE0D2',
+    description: 'Heavy diamond cuirass (+8 Defense).',
+  },
+  diamond_leggings: {
+    id: 'diamond_leggings',
+    name: 'Diamond Leggings',
+    category: 'armor',
+    maxStack: 1,
+    armorSlot: 'leggings',
+    armorPoints: 6,
+    accentColor: '#4CE0D2',
+    description: 'Reinforced diamond greaves (+6 Defense).',
+  },
+  diamond_boots: {
+    id: 'diamond_boots',
+    name: 'Diamond Boots',
+    category: 'armor',
+    maxStack: 1,
+    armorSlot: 'boots',
+    armorPoints: 3,
+    accentColor: '#4CE0D2',
+    description: 'Sturdy diamond boots (+3 Defense).',
+  },
 };
 
 export const CRAFTING_RECIPES: CraftingRecipe[] = [
@@ -706,15 +911,145 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     pattern: ['sand', 'coal', null, null],
     hint: 'Sand + Coal anywhere',
   },
+  {
+    id: 'bed_from_wool',
+    name: 'Wool Bed',
+    output: { itemId: 'bed', count: 1 },
+    shapeless: false,
+    requiresTable: true,
+    pattern: [
+      'white_wool', 'white_wool', 'white_wool',
+      'oak_planks', 'oak_planks', 'oak_planks',
+      null, null, null,
+    ],
+    hint: 'Table: 3 Wool over 3 Oak Planks',
+  },
+  {
+    id: 'chest_from_planks',
+    name: 'Storage Chest',
+    output: { itemId: 'chest', count: 1 },
+    shapeless: false,
+    requiresTable: true,
+    pattern: [
+      'oak_planks', 'oak_planks', 'oak_planks',
+      'oak_planks', null, 'oak_planks',
+      'oak_planks', 'oak_planks', 'oak_planks',
+    ],
+    hint: 'Table: 8 Planks ring around center',
+  },
+  {
+    id: 'diamond_block',
+    name: 'Diamond Block',
+    output: { itemId: 'diamond_block', count: 1 },
+    shapeless: false,
+    requiresTable: true,
+    pattern: [
+      'diamond', 'diamond', 'diamond',
+      'diamond', 'diamond', 'diamond',
+      'diamond', 'diamond', 'diamond',
+    ],
+    hint: 'Table: 9 Diamonds filling 3x3',
+  },
+  {
+    id: 'diamonds_from_block',
+    name: 'Diamonds (x9)',
+    output: { itemId: 'diamond', count: 9 },
+    shapeless: true,
+    pattern: ['diamond_block', null, null, null],
+    hint: '1 Diamond Block anywhere',
+  },
+  {
+    id: 'diamond_pickaxe',
+    name: 'Diamond Pickaxe',
+    output: { itemId: 'diamond_pickaxe', count: 1 },
+    shapeless: false,
+    requiresTable: true,
+    pattern: [
+      'diamond', 'diamond', 'diamond',
+      null, 'stick', null,
+      null, 'stick', null,
+    ],
+    hint: 'Table: 3 Diamonds + 2 Sticks',
+  },
+  {
+    id: 'diamond_axe',
+    name: 'Diamond Axe',
+    output: { itemId: 'diamond_axe', count: 1 },
+    shapeless: false,
+    requiresTable: true,
+    pattern: [
+      'diamond', 'diamond', null,
+      'diamond', 'stick', null,
+      null, 'stick', null,
+    ],
+    hint: 'Table: 3 Diamonds + 2 Sticks',
+  },
+  {
+    id: 'diamond_helmet',
+    name: 'Diamond Helmet',
+    output: { itemId: 'diamond_helmet', count: 1 },
+    shapeless: false,
+    requiresTable: true,
+    pattern: [
+      'diamond', 'diamond', 'diamond',
+      'diamond', null, 'diamond',
+      null, null, null,
+    ],
+    hint: 'Table: 5 Diamonds arch',
+  },
+  {
+    id: 'diamond_chestplate',
+    name: 'Diamond Chestplate',
+    output: { itemId: 'diamond_chestplate', count: 1 },
+    shapeless: false,
+    requiresTable: true,
+    pattern: [
+      'diamond', null, 'diamond',
+      'diamond', 'diamond', 'diamond',
+      'diamond', 'diamond', 'diamond',
+    ],
+    hint: 'Table: 8 Diamonds tunic',
+  },
+  {
+    id: 'diamond_leggings',
+    name: 'Diamond Leggings',
+    output: { itemId: 'diamond_leggings', count: 1 },
+    shapeless: false,
+    requiresTable: true,
+    pattern: [
+      'diamond', 'diamond', 'diamond',
+      'diamond', null, 'diamond',
+      'diamond', null, 'diamond',
+    ],
+    hint: 'Table: 7 Diamonds pants',
+  },
+  {
+    id: 'diamond_boots',
+    name: 'Diamond Boots',
+    output: { itemId: 'diamond_boots', count: 1 },
+    shapeless: false,
+    requiresTable: true,
+    pattern: [
+      'diamond', null, 'diamond',
+      'diamond', null, 'diamond',
+      null, null, null,
+    ],
+    hint: 'Table: 4 Diamonds',
+  },
 ];
 
 export const SHELTER_BLOCK_IDS = new Set<BlockId>([
   BlockId.OAK_PLANKS,
   BlockId.OAK_LOG,
   BlockId.BIRCH_LOG,
+  BlockId.CHERRY_LOG,
   BlockId.COBBLESTONE,
   BlockId.STONE,
   BlockId.GLASS,
   BlockId.CRAFTING_TABLE,
   BlockId.TORCH,
+  BlockId.WHITE_WOOL,
+  BlockId.BED,
+  BlockId.CHEST,
+  BlockId.DIAMOND_BLOCK,
 ]);

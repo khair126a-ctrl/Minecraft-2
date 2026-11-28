@@ -30,6 +30,15 @@ export enum TileIndex {
   CHERRY_LOG_SIDE = 21,
   CHERRY_LOG_TOP = 22,
   CHERRY_LEAVES = 23,
+  WHITE_WOOL = 24,
+  BED_TOP = 25,
+  BED_SIDE = 26,
+  BED_END = 27,
+  CHEST_TOP = 28,
+  CHEST_FRONT = 29,
+  CHEST_SIDE = 30,
+  DIAMOND_ORE = 31,
+  DIAMOND_BLOCK = 32,
 }
 
 export type FaceDir = 'top' | 'bottom' | 'side';
@@ -76,6 +85,19 @@ export function getBlockTile(blockId: BlockId, face: FaceDir): TileIndex {
       return face === 'side' ? TileIndex.CHERRY_LOG_SIDE : TileIndex.CHERRY_LOG_TOP;
     case BlockId.CHERRY_LEAVES:
       return TileIndex.CHERRY_LEAVES;
+    case BlockId.WHITE_WOOL:
+      return TileIndex.WHITE_WOOL;
+    case BlockId.BED:
+      if (face === 'top') return TileIndex.BED_TOP;
+      if (face === 'bottom') return TileIndex.OAK_PLANKS;
+      return TileIndex.BED_SIDE;
+    case BlockId.CHEST:
+      if (face === 'top' || face === 'bottom') return TileIndex.CHEST_TOP;
+      return TileIndex.CHEST_FRONT;
+    case BlockId.DIAMOND_ORE:
+      return TileIndex.DIAMOND_ORE;
+    case BlockId.DIAMOND_BLOCK:
+      return TileIndex.DIAMOND_BLOCK;
     default:
       return TileIndex.STONE;
   }
@@ -332,6 +354,92 @@ export function buildAtlasCanvas(): HTMLCanvasElement {
     return '#FFD9EA';
   });
 
+  // White Wool
+  drawTilePixels(ctx, TileIndex.WHITE_WOOL, (x, y) => {
+    const r = hash2D(x, y, 26);
+    if (r < 0.16) return '#DAD7CF';
+    if (r < 0.5) return '#ECEAE3';
+    if (r < 0.85) return '#F5F4F0';
+    return '#FFFFFF';
+  });
+
+  // Bed Top (pillow on y=0..4, red blanket on y=5..15)
+  drawTilePixels(ctx, TileIndex.BED_TOP, (x, y) => {
+    if (y === 0 || y === 15 || x === 0 || x === 15) return '#8B352D';
+    if (y <= 4) {
+      return y === 4 ? '#D6D2C9' : shadeHex('#F4F2ED', Math.round((hash2D(x, y, 27) - 0.5) * 12));
+    }
+    if (y === 5) return '#EDEDEA';
+    const r = hash2D(x, y, 28);
+    return r < 0.25 ? '#B63733' : r < 0.72 ? '#C8433E' : '#DA554F';
+  });
+
+  // Bed Side (blanket trim + oak frame + corner legs)
+  drawTilePixels(ctx, TileIndex.BED_SIDE, (x, y) => {
+    if (y <= 6) {
+      if (x <= 4) return y === 6 ? '#D6D2C9' : '#ECEAE4';
+      return y === 6 ? '#A6322E' : '#C8433E';
+    }
+    if (y <= 11) {
+      return x === 0 || x === 15 ? '#7E542D' : '#AD7B48';
+    }
+    if (x <= 2 || x >= 13) return '#6F4824';
+    return '#3F2814';
+  });
+
+  // Bed End (headboard / footboard wood & blanket)
+  drawTilePixels(ctx, TileIndex.BED_END, (x, y) => {
+    if (y <= 5) return y === 5 ? '#9E312D' : '#C8433E';
+    if (y <= 11) return '#9A6C3D';
+    if (x <= 2 || x >= 13) return '#6F4824';
+    return '#3F2814';
+  });
+
+  // Chest Top
+  drawTilePixels(ctx, TileIndex.CHEST_TOP, (x, y) => {
+    if (x === 0 || x === 15 || y === 0 || y === 15) return '#5A3A1B';
+    if (x === 1 || x === 14 || y === 1 || y === 14) return '#8B5E30';
+    return shadeHex('#B37F43', Math.round((hash2D(x, Math.floor(y / 3), 29) - 0.5) * 16));
+  });
+
+  // Chest Front (dark lid seam + silver latch)
+  drawTilePixels(ctx, TileIndex.CHEST_FRONT, (x, y) => {
+    if (x === 0 || x === 15 || y === 0 || y === 15) return '#5A3A1B';
+    if (x >= 7 && x <= 8 && y >= 4 && y <= 8) {
+      return y === 5 || y === 6 ? '#F2F4F8' : '#A9B2BD';
+    }
+    if (y === 5) return '#3E2712';
+    return shadeHex('#B37F43', Math.round((hash2D(x, Math.floor(y / 3), 30) - 0.5) * 16));
+  });
+
+  // Chest Side
+  drawTilePixels(ctx, TileIndex.CHEST_SIDE, (x, y) => {
+    if (x === 0 || x === 15 || y === 0 || y === 15) return '#5A3A1B';
+    if (y === 5) return '#3E2712';
+    return shadeHex('#AC793E', Math.round((hash2D(x, Math.floor(y / 3), 31) - 0.5) * 16));
+  });
+
+  // Diamond Ore
+  drawTilePixels(ctx, TileIndex.DIAMOND_ORE, (x, y) => {
+    const speck =
+      (x >= 2 && x <= 5 && y >= 3 && y <= 5) ||
+      (x >= 10 && x <= 13 && y >= 4 && y <= 7) ||
+      (x >= 4 && x <= 7 && y >= 10 && y <= 13) ||
+      (x >= 10 && x <= 12 && y >= 10 && y <= 12);
+    if (speck && hash2D(x, y, 32) > 0.22) {
+      return hash2D(x, y, 33) > 0.55 ? '#9BFBF1' : '#35C9BC';
+    }
+    return shadeHex('#78808A', Math.round((hash2D(x, y, 6) - 0.5) * 24));
+  });
+
+  // Diamond Block
+  drawTilePixels(ctx, TileIndex.DIAMOND_BLOCK, (x, y) => {
+    if (x === 0 || x === 15 || y === 0 || y === 15) return '#2CA69B';
+    if (x === 1 || x === 14 || y === 1 || y === 14) return '#67EDE0';
+    if ((x >= 3 && x <= 6 && y >= 3 && y <= 5) || (x === 7 && y === 4)) return '#C4FFFA';
+    return shadeHex('#4CE0D2', Math.round((hash2D(x, y, 34) - 0.5) * 18));
+  });
+
   return canvas;
 }
 
@@ -514,6 +622,66 @@ export function getItemIconDataUrl(itemId: ItemId): string {
     case 'crafting_table':
       drawIsometricBlockIcon(ctx, TileIndex.CRAFTING_TOP, TileIndex.CRAFTING_SIDE, TileIndex.CRAFTING_SIDE);
       break;
+    case 'white_wool':
+      drawIsometricBlockIcon(ctx, TileIndex.WHITE_WOOL, TileIndex.WHITE_WOOL, TileIndex.WHITE_WOOL);
+      break;
+    case 'diamond_ore':
+      drawIsometricBlockIcon(ctx, TileIndex.DIAMOND_ORE, TileIndex.DIAMOND_ORE, TileIndex.DIAMOND_ORE);
+      break;
+    case 'diamond_block':
+      drawIsometricBlockIcon(ctx, TileIndex.DIAMOND_BLOCK, TileIndex.DIAMOND_BLOCK, TileIndex.DIAMOND_BLOCK);
+      break;
+    case 'chest':
+      drawIsometricBlockIcon(ctx, TileIndex.CHEST_TOP, TileIndex.CHEST_FRONT, TileIndex.CHEST_SIDE);
+      break;
+    case 'bed':
+      drawPixelGrid(
+        ctx,
+        [
+          '................',
+          '................',
+          '................',
+          '...WWWW.........',
+          '..WWWWWWWRRRRR..',
+          '..WWWWWWWRRRRRR.',
+          '..WWWRRRRRRRRRR.',
+          '..BBBBBBBBBBBBB.',
+          '..BBOOOOOOOOOBB.',
+          '..BB.........BB.',
+          '..BB.........BB.',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+        ],
+        { W: '#F5F4EE', R: '#C8433E', O: '#B58148', B: '#6E4823' }
+      );
+      break;
+    case 'diamond':
+      drawPixelGrid(
+        ctx,
+        [
+          '................',
+          '................',
+          '.....CCCCCC.....',
+          '....CHHHHMMC....',
+          '...CHHHHMMMMC...',
+          '...CHHHMMMMMC...',
+          '...CHMMMMMMMC...',
+          '....CMMMMMMC....',
+          '....CMMMSSSC....',
+          '.....CSSSSC.....',
+          '......CCCC......',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+        ],
+        { C: '#228F85', M: '#45D9CB', H: '#AEFFF7', S: '#2EB3A7' }
+      );
+      break;
     case 'torch':
       drawPixelGrid(
         ctx,
@@ -611,7 +779,9 @@ export function getItemIconDataUrl(itemId: ItemId): string {
       );
       break;
     case 'wood_pickaxe':
-    case 'stone_pickaxe': {
+    case 'stone_pickaxe':
+    case 'diamond_pickaxe': {
+      const isDiamond = itemId === 'diamond_pickaxe';
       const isStone = itemId === 'stone_pickaxe';
       drawPixelGrid(
         ctx,
@@ -634,9 +804,9 @@ export function getItemIconDataUrl(itemId: ItemId): string {
           '................',
         ],
         {
-          H: isStone ? '#AEB6BF' : '#D4A56A',
-          M: isStone ? '#7D8590' : '#B5844A',
-          S: isStone ? '#565D66' : '#855C30',
+          H: isDiamond ? '#9BFBF1' : isStone ? '#AEB6BF' : '#D4A56A',
+          M: isDiamond ? '#45D9CB' : isStone ? '#7D8590' : '#B5844A',
+          S: isDiamond ? '#229A8F' : isStone ? '#565D66' : '#855C30',
           W: '#B8844C',
           B: '#744D26',
         }
@@ -644,7 +814,9 @@ export function getItemIconDataUrl(itemId: ItemId): string {
       break;
     }
     case 'wood_axe':
-    case 'stone_axe': {
+    case 'stone_axe':
+    case 'diamond_axe': {
+      const isDiamond = itemId === 'diamond_axe';
       const isStone = itemId === 'stone_axe';
       drawPixelGrid(
         ctx,
@@ -667,15 +839,111 @@ export function getItemIconDataUrl(itemId: ItemId): string {
           '................',
         ],
         {
-          H: isStone ? '#B4BCC4' : '#D4A56A',
-          M: isStone ? '#7D8590' : '#B5844A',
-          S: isStone ? '#565D66' : '#855C30',
+          H: isDiamond ? '#9BFBF1' : isStone ? '#B4BCC4' : '#D4A56A',
+          M: isDiamond ? '#45D9CB' : isStone ? '#7D8590' : '#B5844A',
+          S: isDiamond ? '#229A8F' : isStone ? '#565D66' : '#855C30',
           W: '#B8844C',
           B: '#744D26',
         }
       );
       break;
     }
+    case 'diamond_helmet':
+      drawPixelGrid(
+        ctx,
+        [
+          '................',
+          '................',
+          '....HHHHHHHH....',
+          '...HHMMMMMMMH...',
+          '..HMMMHMMMMMMH..',
+          '..HMM......MMH..',
+          '..HMS......SMH..',
+          '..HSS......SSH..',
+          '..H..........H..',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+        ],
+        { H: '#9BFBF1', M: '#45D9CB', S: '#229A8F' }
+      );
+      break;
+    case 'diamond_chestplate':
+      drawPixelGrid(
+        ctx,
+        [
+          '................',
+          '..HHH......HHH..',
+          '.HMMMH....HMMMH.',
+          '.HMMHHHHHHHHMMH.',
+          '.HMMHHHHHHHHMMH.',
+          '.HSMMMMMMMMMMSH.',
+          '...HMMMMMMMMH...',
+          '...HMMMMSSMMH...',
+          '...HMMMMSSMMH...',
+          '...HMMMMMMMMH...',
+          '...HSSSSSSSSSH..',
+          '....HHHHHHHHH...',
+          '................',
+          '................',
+          '................',
+          '................',
+        ],
+        { H: '#9BFBF1', M: '#45D9CB', S: '#229A8F' }
+      );
+      break;
+    case 'diamond_leggings':
+      drawPixelGrid(
+        ctx,
+        [
+          '................',
+          '...HHHHHHHHHH...',
+          '...HMMMMMMMMH...',
+          '...HMMSSSSMMH...',
+          '...HMMH..HMMH...',
+          '...HMMH..HMMH...',
+          '...HMMH..HMMH...',
+          '...HMMH..HMMH...',
+          '...HMSH..HSMH...',
+          '...HSSH..HSSH...',
+          '...HSSH..HSSH...',
+          '....HH....HH....',
+          '................',
+          '................',
+          '................',
+          '................',
+        ],
+        { H: '#9BFBF1', M: '#45D9CB', S: '#229A8F' }
+      );
+      break;
+    case 'diamond_boots':
+      drawPixelGrid(
+        ctx,
+        [
+          '................',
+          '................',
+          '................',
+          '................',
+          '..HHHH....HHHH..',
+          '..HMMH....HMMH..',
+          '..HMMH....HMMH..',
+          '..HMSH....HSMH..',
+          '.HHSSH....HSSHH.',
+          '.HSSSH....HSSSH.',
+          '.HHHHH....HHHHH.',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+        ],
+        { H: '#9BFBF1', M: '#45D9CB', S: '#229A8F' }
+      );
+      break;
   }
 
   const url = canvas.toDataURL('image/png');

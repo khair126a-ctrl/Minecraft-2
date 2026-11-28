@@ -251,17 +251,24 @@ export function buildHeldItemMesh(
     return group;
   }
 
-  // Pickaxes & Axes (4-5 part composite tool rig)
+  // Pickaxes & Axes (4-5 part composite tool rig, including Diamond tier)
   if (def.toolKind === 'pickaxe' || def.toolKind === 'axe') {
+    const isDiamond = def.toolTier === 4;
     const isStone = def.toolTier === 2;
     const headMat = new THREE.MeshStandardMaterial({
-      color: isStone ? 0x87909b : 0xb8844c,
-      roughness: isStone ? 0.55 : 0.78,
-      metalness: isStone ? 0.22 : 0.04,
+      color: isDiamond ? 0x45d9cb : isStone ? 0x87909b : 0xb8844c,
+      roughness: isDiamond ? 0.22 : isStone ? 0.55 : 0.78,
+      metalness: isDiamond ? 0.45 : isStone ? 0.22 : 0.04,
+      emissive: isDiamond ? 0x104f4a : 0x000000,
+      emissiveIntensity: isDiamond ? 0.45 : 0,
     });
     const shaftMat = new THREE.MeshStandardMaterial({ color: 0x7e532b, roughness: 0.86 });
     const wrapMat = new THREE.MeshStandardMaterial({ color: 0x3f2e21, roughness: 0.92 });
-    const collarMat = new THREE.MeshStandardMaterial({ color: 0x4f5660, roughness: 0.45, metalness: 0.5 });
+    const collarMat = new THREE.MeshStandardMaterial({
+      color: isDiamond ? 0x9bfbf1 : 0x4f5660,
+      roughness: 0.35,
+      metalness: 0.55,
+    });
 
     const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.46, 0.042), shaftMat);
     const gripWrap = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.12, 0.052), wrapMat);
@@ -288,9 +295,9 @@ export function buildHeldItemMesh(
       const edge = new THREE.Mesh(
         new THREE.BoxGeometry(0.022, 0.16, 0.04),
         new THREE.MeshStandardMaterial({
-          color: isStone ? 0xb4bdc7 : 0xd4a56a,
-          roughness: 0.35,
-          metalness: isStone ? 0.35 : 0.08,
+          color: isDiamond ? 0xb5fff7 : isStone ? 0xb4bdc7 : 0xd4a56a,
+          roughness: isDiamond ? 0.18 : 0.35,
+          metalness: isDiamond ? 0.55 : isStone ? 0.35 : 0.08,
         })
       );
       edge.position.set(0, 0.19, -0.17);
@@ -301,11 +308,41 @@ export function buildHeldItemMesh(
     return group;
   }
 
-  // Materials (stick, coal, raw_iron) -> 3-part sculpted item
+  // Armor pieces held in hand (stylized diamond plate + grip)
+  if (def.category === 'armor') {
+    const armorMat = new THREE.MeshStandardMaterial({
+      color: 0x45d9cb,
+      roughness: 0.24,
+      metalness: 0.45,
+      emissive: 0x104f4a,
+      emissiveIntensity: 0.35,
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: 0xa6fff6,
+      roughness: 0.2,
+      metalness: 0.6,
+    });
+    const bodyPlate = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.08), armorMat);
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.09), trimMat);
+    trim.position.y = 0.06;
+    const hand = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 0.08, 0.15),
+      new THREE.MeshStandardMaterial({ color: 0xd9a782, roughness: 0.75 })
+    );
+    hand.position.set(0, -0.11, 0.05);
+    group.add(bodyPlate, trim, hand);
+    group.rotation.set(0.15, -0.35, 0.08);
+    return group;
+  }
+
+  // Materials (stick, coal, raw_iron, diamond) -> 3-part sculpted item
+  const isDiamondGem = itemId === 'diamond';
   const mat = new THREE.MeshStandardMaterial({
     color: def.accentColor,
-    roughness: itemId === 'raw_iron' ? 0.45 : 0.8,
-    metalness: itemId === 'raw_iron' ? 0.65 : 0.05,
+    roughness: isDiamondGem ? 0.15 : itemId === 'raw_iron' ? 0.45 : 0.8,
+    metalness: isDiamondGem ? 0.5 : itemId === 'raw_iron' ? 0.65 : 0.05,
+    emissive: isDiamondGem ? 0x176e66 : 0x000000,
+    emissiveIntensity: isDiamondGem ? 0.45 : 0,
   });
   if (itemId === 'stick') {
     const s1 = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.34, 6), mat);
@@ -319,6 +356,17 @@ export function buildHeldItemMesh(
     grip.position.set(0, -0.1, 0.04);
     group.add(s1, s2, grip);
     group.rotation.set(0.32, -0.2, 0.18);
+  } else if (isDiamondGem) {
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 0), mat);
+    const facet = new THREE.Mesh(new THREE.OctahedronGeometry(0.05, 0), mat);
+    facet.position.set(0.05, 0.04, -0.02);
+    const grip = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 0.08, 0.14),
+      new THREE.MeshStandardMaterial({ color: 0xd9a782, roughness: 0.75 })
+    );
+    grip.position.set(0, -0.1, 0.04);
+    group.add(gem, facet, grip);
+    group.rotation.set(0.2, -0.35, 0.1);
   } else {
     const core = new THREE.Mesh(new THREE.DodecahedronGeometry(0.09, 0), mat);
     const chipA = new THREE.Mesh(new THREE.DodecahedronGeometry(0.055, 0), mat);

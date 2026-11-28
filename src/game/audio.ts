@@ -63,12 +63,17 @@ class SoundEngine {
         blockId === BlockId.STONE ||
         blockId === BlockId.COBBLESTONE ||
         blockId === BlockId.COAL_ORE ||
-        blockId === BlockId.IRON_ORE;
+        blockId === BlockId.IRON_ORE ||
+        blockId === BlockId.DIAMOND_ORE ||
+        blockId === BlockId.DIAMOND_BLOCK;
       const isWood =
         blockId === BlockId.OAK_LOG ||
         blockId === BlockId.BIRCH_LOG ||
+        blockId === BlockId.CHERRY_LOG ||
         blockId === BlockId.OAK_PLANKS ||
-        blockId === BlockId.CRAFTING_TABLE;
+        blockId === BlockId.CRAFTING_TABLE ||
+        blockId === BlockId.CHEST ||
+        blockId === BlockId.BED;
 
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -119,6 +124,8 @@ class SoundEngine {
           blockId === BlockId.COBBLESTONE ||
           blockId === BlockId.COAL_ORE ||
           blockId === BlockId.IRON_ORE ||
+          blockId === BlockId.DIAMOND_ORE ||
+          blockId === BlockId.DIAMOND_BLOCK ||
           blockId === BlockId.GLASS;
         filter.frequency.setValueAtTime(isStone ? 1400 : 680, now);
         filter.Q.setValueAtTime(1.2, now);
@@ -137,8 +144,14 @@ class SoundEngine {
       const pop = ctx.createOscillator();
       const pGain = ctx.createGain();
       pop.type = 'sine';
-      pop.frequency.setValueAtTime(340, now + 0.03);
-      pop.frequency.exponentialRampToValueAtTime(640, now + 0.11);
+      pop.frequency.setValueAtTime(
+        blockId === BlockId.DIAMOND_ORE || blockId === BlockId.DIAMOND_BLOCK ? 520 : 340,
+        now + 0.03
+      );
+      pop.frequency.exponentialRampToValueAtTime(
+        blockId === BlockId.DIAMOND_ORE ? 960 : 640,
+        now + 0.11
+      );
       pGain.gain.setValueAtTime(0.08, now + 0.03);
       pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
       pop.connect(pGain);
@@ -161,6 +174,8 @@ class SoundEngine {
       const isStone =
         blockId === BlockId.STONE ||
         blockId === BlockId.COBBLESTONE ||
+        blockId === BlockId.DIAMOND_ORE ||
+        blockId === BlockId.DIAMOND_BLOCK ||
         blockId === BlockId.GLASS;
 
       osc.type = isStone ? 'triangle' : 'sine';
@@ -207,6 +222,7 @@ class SoundEngine {
       const isHard =
         surface === BlockId.STONE ||
         surface === BlockId.COBBLESTONE ||
+        surface === BlockId.DIAMOND_BLOCK ||
         surface === BlockId.OAK_PLANKS;
       osc.type = 'sine';
       osc.frequency.setValueAtTime((isHard ? 140 : 95) + Math.random() * 18, now);
@@ -270,7 +286,52 @@ class SoundEngine {
     }
   }
 
-  public playMobSound(kind: 'pig' | 'cow'): void {
+  public playSleep(): void {
+    try {
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const notes = [392, 493.88, 587.33, 783.99];
+      notes.forEach((f, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        const t = now + i * 0.14;
+        osc.frequency.setValueAtTime(f, t);
+        gain.gain.setValueAtTime(0.1, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.65);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.68);
+      });
+    } catch {
+      // Ignore audio failures
+    }
+  }
+
+  public playChest(open: boolean): void {
+    try {
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(open ? 175 : 250, now);
+      osc.frequency.exponentialRampToValueAtTime(open ? 290 : 140, now + 0.14);
+      gain.gain.setValueAtTime(0.12, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.17);
+    } catch {
+      // Ignore audio failures
+    }
+  }
+
+  public playMobSound(kind: 'pig' | 'cow' | 'sheep'): void {
     try {
       const ctx = this.ensureContext();
       if (!ctx) return;
@@ -291,6 +352,34 @@ class SoundEngine {
           osc.start(t);
           osc.stop(t + 0.12);
         }
+      } else if (kind === 'sheep') {
+        const osc = ctx.createOscillator();
+        const lfo = ctx.createOscillator();
+        const lfoGain = ctx.createGain();
+        const filter = ctx.createBiquadFilter();
+        const gain = ctx.createGain();
+
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(255, now);
+        osc.frequency.linearRampToValueAtTime(220, now + 0.38);
+
+        lfo.frequency.setValueAtTime(22, now);
+        lfoGain.gain.setValueAtTime(16, now);
+        lfo.connect(lfoGain);
+        lfoGain.connect(osc.frequency);
+
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(920, now);
+        gain.gain.setValueAtTime(0.085, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+        lfo.start(now);
+        osc.start(now);
+        lfo.stop(now + 0.44);
+        osc.stop(now + 0.44);
       } else {
         const osc = ctx.createOscillator();
         const filter = ctx.createBiquadFilter();

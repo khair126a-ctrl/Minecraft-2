@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { ChestModal } from './components/ChestModal';
 import { CommandBar } from './components/CommandBar';
 import { GameHud } from './components/GameHud';
 import { GameModals } from './components/GameModals';
@@ -116,6 +117,8 @@ function GameShell() {
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const hudModeRef = useRef<GameModeState | null>(null);
   hudModeRef.current = hud?.mode ?? null;
+  const usingTableRef = useRef<boolean>(false);
+  usingTableRef.current = hud?.usingCraftingTable ?? false;
 
   const [touchControlsEnabled, setTouchControlsEnabled] = useState<boolean>(() =>
     detectInitialTouch()
@@ -239,7 +242,7 @@ function GameShell() {
         e.preventDefault();
         if (mode === 'playing') {
           engine.setMode('inventory');
-        } else if (mode === 'inventory') {
+        } else if (mode === 'inventory' || mode === 'chest') {
           engine.setMode('playing');
         }
         return;
@@ -247,7 +250,7 @@ function GameShell() {
 
       if (e.code === 'Escape') {
         e.preventDefault();
-        if (mode === 'inventory') {
+        if (mode === 'inventory' || mode === 'chest') {
           engine.setMode('playing');
         } else if (mode === 'playing') {
           engine.setMode('paused');
@@ -267,7 +270,9 @@ function GameShell() {
   }, [settingsOpen, commandOpen]);
 
   const canQuickCraft = useCallback((recipe: CraftingRecipe): boolean => {
-    return engineRef.current ? engineRef.current.inventory.canQuickCraft(recipe) : false;
+    return engineRef.current
+      ? engineRef.current.inventory.canQuickCraft(recipe, usingTableRef.current)
+      : false;
   }, []);
 
   const handleTouchMove = useCallback((x: number, y: number, sprint: boolean) => {
@@ -431,6 +436,21 @@ function GameShell() {
             onQuickCraft={(recipeIndex) =>
               engineRef.current?.handleQuickCraft(recipeIndex, CRAFTING_RECIPES)
             }
+            onClose={() => engineRef.current?.setMode('playing')}
+          />
+        )}
+
+        {hud && hud.mode === 'chest' && (
+          <ChestModal
+            hud={hud}
+            touchMode={touchControlsEnabled}
+            rotatedLandscape={isRotatedLandscape}
+            viewportWidth={winSize.w}
+            compactHeight={compactHeight}
+            onSlotClick={(zone, idx, rightClick) =>
+              engineRef.current?.handleInventorySlotClick(zone, idx, rightClick)
+            }
+            onTakeAll={() => engineRef.current?.handleTakeAllChest()}
             onClose={() => engineRef.current?.setMode('playing')}
           />
         )}

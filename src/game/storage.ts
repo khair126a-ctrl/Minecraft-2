@@ -24,6 +24,8 @@ export interface SavedWorldRecord {
   selectedHotbarIndex: number;
   hotbar: NullableSlot[];
   bag: NullableSlot[];
+  armor?: NullableSlot[];
+  chestInventories?: Array<{ key: string; slots: NullableSlot[] }>;
   modifiedChunks: Array<{ key: string; data: Uint8Array }>;
 }
 

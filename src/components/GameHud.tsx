@@ -5,7 +5,9 @@ import {
   ChevronDown,
   ChevronUp,
   Gamepad2,
+  Moon,
   Pause,
+  Shield,
   SlidersHorizontal,
   Sun,
   Terminal,
@@ -28,12 +30,6 @@ interface GameHudProps {
   onToggleMute: () => void;
 }
 
-function formatTime(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${m}:${s.toString().padStart(2, '0')}`;
-}
-
 export const GameHud: React.FC<GameHudProps> = ({
   hud,
   touchControlsEnabled,
@@ -53,13 +49,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   const heldDef = heldSlot ? ITEM_DEFS[heldSlot.itemId] : null;
   const g = hud.goals;
 
-  const phaseLabel = hud.endlessMode
-    ? 'Endless'
-    : hud.dayProgress < 0.45
-      ? 'Morning'
-      : hud.dayProgress < 0.78
-        ? 'Afternoon'
-        : 'Sunset';
+  const isNightPhase =
+    hud.timePhaseLabel === 'Night' || hud.timePhaseLabel === 'Sunset';
 
   const goalItems = [
     {
@@ -106,17 +97,18 @@ export const GameHud: React.FC<GameHudProps> = ({
             className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
           >
             <div className="flex items-center gap-1.5 text-[11px] @3xl:text-xs font-semibold text-[#F4F1EA]">
-              <Sun className="w-3.5 h-3.5 text-[#F2B138]" />
-              <span>{phaseLabel}</span>
+              {isNightPhase ? (
+                <Moon className="w-3.5 h-3.5 text-[#9DB8F2]" />
+              ) : (
+                <Sun className="w-3.5 h-3.5 text-[#F2B138]" />
+              )}
+              <span>{hud.timePhaseLabel}</span>
             </div>
             <div className="flex items-center gap-1.5">
-              {!hud.endlessMode && (
-                <span
-                  className={`text-[11px] @3xl:text-xs font-mono font-bold tabular-nums ${
-                    hud.secondsRemaining <= 45 ? 'text-[#FF8552]' : 'text-[#F2B138]'
-                  }`}
-                >
-                  {formatTime(hud.secondsRemaining)}
+              {hud.armorDefense > 0 && (
+                <span className="inline-flex items-center gap-0.5 text-[10px] @3xl:text-[11px] font-mono font-bold text-[#4CE0D2] tabular-nums">
+                  <Shield className="w-3 h-3" />
+                  {hud.armorDefense}
                 </span>
               )}
               {!hud.endlessMode && (
@@ -247,6 +239,13 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       </div>
 
+      {/* Top-center Toast Banner */}
+      {hud.statusToast && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 pointer-events-none z-20 px-3 py-1.5 rounded-lg bg-[#121418]/92 border border-[#F2B138]/60 text-xs font-medium text-[#F4F1EA] shadow-lg whitespace-nowrap">
+          {hud.statusToast}
+        </div>
+      )}
+
       {/* Center Crosshair + Target Block Tooltip */}
       <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center">
         <div className="relative w-5 h-5 flex items-center justify-center">
@@ -261,7 +260,15 @@ export const GameHud: React.FC<GameHudProps> = ({
                 ? touchControlsEnabled
                   ? 'Crafting Table · Tap Place to Craft'
                   : 'Crafting Table · Right-Click to Craft'
-                : hud.targetBlockName}
+                : hud.targetBlockName === 'Storage Chest'
+                  ? touchControlsEnabled
+                    ? 'Chest · Tap Place to Open'
+                    : 'Chest · Right-Click to Open'
+                  : hud.targetBlockName === 'Wool Bed'
+                    ? touchControlsEnabled
+                      ? 'Bed · Tap Place to Sleep'
+                      : 'Bed · Right-Click to Sleep'
+                    : hud.targetBlockName}
             </span>
             {hud.targetBreakProgress > 0.02 && (
               <div className="w-20 h-1 rounded-full bg-[#1B1E24] overflow-hidden border border-[#343A46]">

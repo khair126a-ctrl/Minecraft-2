@@ -1,4 +1,5 @@
 import {
+  ArmorSlotKind,
   CRAFTING_RECIPES,
   CraftingRecipe,
   ITEM_DEFS,
@@ -9,10 +10,18 @@ import {
 export const HOTBAR_SIZE = 9;
 export const BAG_SIZE = 27;
 export const CRAFT_SIZE = 9;
+export const ARMOR_SIZE = 4;
+export const ARMOR_SLOT_ORDER: ArmorSlotKind[] = [
+  'helmet',
+  'chestplate',
+  'leggings',
+  'boots',
+];
 
 export class InventoryManager {
   public hotbar: NullableSlot[] = Array(HOTBAR_SIZE).fill(null);
   public bag: NullableSlot[] = Array(BAG_SIZE).fill(null);
+  public armor: NullableSlot[] = Array(ARMOR_SIZE).fill(null);
   public craftGrid: NullableSlot[] = Array(CRAFT_SIZE).fill(null);
   public cursor: NullableSlot = null;
   public selectedHotbarIndex = 0;
@@ -24,6 +33,7 @@ export class InventoryManager {
   public reset(): void {
     this.hotbar = Array(HOTBAR_SIZE).fill(null);
     this.bag = Array(BAG_SIZE).fill(null);
+    this.armor = Array(ARMOR_SIZE).fill(null);
     this.craftGrid = Array(CRAFT_SIZE).fill(null);
     this.cursor = null;
     this.selectedHotbarIndex = 0;
@@ -33,6 +43,14 @@ export class InventoryManager {
 
   public getHeldItem(): NullableSlot {
     return this.hotbar[this.selectedHotbarIndex];
+  }
+
+  public getArmorDefense(): number {
+    let total = 0;
+    for (const s of this.armor) {
+      if (s) total += ITEM_DEFS[s.itemId]?.armorPoints ?? 0;
+    }
+    return total;
   }
 
   public addItem(itemId: ItemId, amount: number): number {
@@ -91,13 +109,16 @@ export class InventoryManager {
     let total = 0;
     for (const s of this.hotbar) if (s && s.itemId === itemId) total += s.count;
     for (const s of this.bag) if (s && s.itemId === itemId) total += s.count;
+    for (const s of this.armor) if (s && s.itemId === itemId) total += s.count;
     for (const s of this.craftGrid) if (s && s.itemId === itemId) total += s.count;
     if (this.cursor && this.cursor.itemId === itemId) total += this.cursor.count;
     return total;
   }
 
-  public matchRecipe(): CraftingRecipe | null {
+  public matchRecipe(usingCraftingTable = true): CraftingRecipe | null {
     for (const recipe of CRAFTING_RECIPES) {
+      if (recipe.requiresTable && !usingCraftingTable) continue;
+
       if (recipe.shapeless) {
         const needed = new Map<ItemId, number>();
         for (const req of recipe.pattern) {
@@ -118,6 +139,8 @@ export class InventoryManager {
           }
         }
         if (valid) return recipe;
+      } else if (recipe.pattern.length === 9) {
+        if (this.matches3x3WithVariants(recipe.pattern)) return recipe;
       } else {
         // Match 2x2 pattern at any 2x2 sub-window inside the 3x3 crafting grid
         if (this.matchesShaped2x2In3x3(recipe.pattern)) return recipe;
@@ -132,7 +155,7 @@ export class InventoryManager {
           if (this.matchesShaped2x2In3x3(shifted)) return recipe;
         }
         // Also support classic 3x3 tool patterns on the Crafting Table
-        if (this.matchesClassic3x3Recipe(recipe.id)) return recipe;
+        if (usingCraftingTable && this.matchesClassic3x3Recipe(recipe.id)) return recipe;
       }
     }
     return null;
@@ -149,6 +172,32 @@ export class InventoryManager {
       }
     }
     return true;
+  }
+
+  private matches3x3WithVariants(pattern: (ItemId | null)[]): boolean {
+    if (this.matchesExact3x3(pattern)) return true;
+
+    // Allow shifting a 3x2 recipe (bottom row empty) down by 1 row
+    const bottomEmpty =
+      pattern[6] === null && pattern[7] === null && pattern[8] === null;
+    if (bottomEmpty) {
+      const shiftedDown: (ItemId | null)[] = [
+        null, null, null,
+        pattern[0], pattern[1], pattern[2],
+        pattern[3], pattern[4], pattern[5],
+      ];
+      if (this.matchesExact3x3(shiftedDown)) return true;
+    }
+
+    // Allow horizontally mirrored 3x3 recipes (e.g. Diamond Axe facing right or left)
+    const mirrored: (ItemId | null)[] = [
+      pattern[2], pattern[1], pattern[0],
+      pattern[5], pattern[4], pattern[3],
+      pattern[8], pattern[7], pattern[6],
+    ];
+    if (this.matchesExact3x3(mirrored)) return true;
+
+    return false;
   }
 
   private matchesClassic3x3Recipe(recipeId: string): boolean {
@@ -204,13 +253,13 @@ export class InventoryManager {
     return false;
   }
 
-  public craftOutputPreview(): NullableSlot {
-    const match = this.matchRecipe();
+  public craftOutputPreview(usingCraftingTable = true): NullableSlot {
+    const match = this.matchRecipe(usingCraftingTable);
     return match ? { ...match.output } : null;
   }
 
-  public takeCraftOutput(): CraftingRecipe | null {
-    const match = this.matchRecipe();
+  public takeCraftOutput(usingCraftingTable = true): CraftingRecipe | null {
+    const match = this.matchRecipe(usingCraftingTable);
     if (!match) return null;
 
     const maxStack = ITEM_DEFS[match.output.itemId].maxStack;
@@ -232,13 +281,16 @@ export class InventoryManager {
     return match;
   }
 
-  public canQuickCraft(recipe: CraftingRecipe): boolean {
+  public canQuickCraft(
+    recipe: CraftingRecipe,
+    usingCraftingTable = false
+  ): boolean {
+    if (recipe.requiresTable && !usingCraftingTable) return false;
     const needed = new Map<ItemId, number>();
     for (const req of recipe.pattern) {
       if (req) needed.set(req, (needed.get(req) ?? 0) + 1);
     }
     for (const [itemId, qty] of needed.entries()) {
-      // Check hotbar + bag only (return craftGrid items first if needed)
       let have = 0;
       for (const s of this.hotbar) if (s && s.itemId === itemId) have += s.count;
       for (const s of this.bag) if (s && s.itemId === itemId) have += s.count;
@@ -247,8 +299,11 @@ export class InventoryManager {
     return true;
   }
 
-  public quickCraft(recipe: CraftingRecipe): boolean {
-    if (!this.canQuickCraft(recipe)) return false;
+  public quickCraft(
+    recipe: CraftingRecipe,
+    usingCraftingTable = false
+  ): boolean {
+    if (!this.canQuickCraft(recipe, usingCraftingTable)) return false;
 
     const needed = new Map<ItemId, number>();
     for (const req of recipe.pattern) {
@@ -283,12 +338,33 @@ export class InventoryManager {
   }
 
   public clickSlot(
-    zone: 'hotbar' | 'bag' | 'craft',
+    zone: 'hotbar' | 'bag' | 'craft' | 'armor' | 'chest',
     index: number,
-    rightClick: boolean
+    rightClick: boolean,
+    chestSlots?: NullableSlot[]
   ): void {
     const arr =
-      zone === 'hotbar' ? this.hotbar : zone === 'bag' ? this.bag : this.craftGrid;
+      zone === 'hotbar'
+        ? this.hotbar
+        : zone === 'bag'
+          ? this.bag
+          : zone === 'armor'
+            ? this.armor
+            : zone === 'chest'
+              ? chestSlots
+              : this.craftGrid;
+    if (!arr || index < 0 || index >= arr.length) return;
+
+    const expectedArmorSlot =
+      zone === 'armor' ? ARMOR_SLOT_ORDER[index] : undefined;
+
+    if (expectedArmorSlot && this.cursor) {
+      const def = ITEM_DEFS[this.cursor.itemId];
+      if (def.armorSlot !== expectedArmorSlot) {
+        return;
+      }
+    }
+
     const current = arr[index];
 
     if (!rightClick) {
@@ -296,8 +372,14 @@ export class InventoryManager {
         this.cursor = { ...current };
         arr[index] = null;
       } else if (this.cursor && !current) {
-        arr[index] = { ...this.cursor };
-        this.cursor = null;
+        if (expectedArmorSlot) {
+          arr[index] = { itemId: this.cursor.itemId, count: 1 };
+          this.cursor.count -= 1;
+          if (this.cursor.count <= 0) this.cursor = null;
+        } else {
+          arr[index] = { ...this.cursor };
+          this.cursor = null;
+        }
       } else if (this.cursor && current) {
         if (this.cursor.itemId === current.itemId) {
           const maxStack = ITEM_DEFS[current.itemId].maxStack;
@@ -339,26 +421,51 @@ export class InventoryManager {
     }
   }
 
+  public transferAllFromChest(chestSlots: NullableSlot[]): number {
+    let moved = 0;
+    for (let i = 0; i < chestSlots.length; i++) {
+      const slot = chestSlots[i];
+      if (!slot) continue;
+      const added = this.addItem(slot.itemId, slot.count);
+      if (added > 0) {
+        moved += added;
+        slot.count -= added;
+        if (slot.count <= 0) chestSlots[i] = null;
+      }
+    }
+    return moved;
+  }
+
   public returnCraftingAndCursorToBag(): void {
     if (this.cursor) {
-      this.addItem(this.cursor.itemId, this.cursor.count);
-      this.cursor = null;
+      const added = this.addItem(this.cursor.itemId, this.cursor.count);
+      if (added >= this.cursor.count) {
+        this.cursor = null;
+      } else {
+        this.cursor.count -= added;
+      }
     }
     for (let i = 0; i < CRAFT_SIZE; i++) {
       const cell = this.craftGrid[i];
       if (cell) {
-        this.addItem(cell.itemId, cell.count);
-        this.craftGrid[i] = null;
+        const added = this.addItem(cell.itemId, cell.count);
+        if (added >= cell.count) {
+          this.craftGrid[i] = null;
+        } else {
+          cell.count -= added;
+        }
       }
     }
   }
 
-  public cloneState() {
+  public cloneState(usingCraftingTable = true) {
     return {
       hotbar: this.hotbar.map((s) => (s ? { ...s } : null)),
       bag: this.bag.map((s) => (s ? { ...s } : null)),
+      armor: this.armor.map((s) => (s ? { ...s } : null)),
+      armorDefense: this.getArmorDefense(),
       craftGrid: this.craftGrid.map((s) => (s ? { ...s } : null)),
-      craftOutput: this.craftOutputPreview(),
+      craftOutput: this.craftOutputPreview(usingCraftingTable),
       cursorSlot: this.cursor ? { ...this.cursor } : null,
       selectedHotbarIndex: this.selectedHotbarIndex,
     };
