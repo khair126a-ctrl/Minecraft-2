@@ -941,7 +941,7 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                           <option value="">Replay: None</option>
                           {project.replays.map((r) => (
                             <option key={r.id} value={r.id}>
-                              {r.name} ({r.duration.toFixed(1)}s)
+                              {r.name} ({r.duration.toFixed(1)}s{r.blockEvents?.length ? ` · ${r.blockEvents.length} blk` : ''})
                             </option>
                           ))}
                         </select>
@@ -994,7 +994,9 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                           key={r.id}
                           className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#1D222B] border border-[#343A46] text-[10px] text-[#D7DDE6]"
                         >
-                          <span className="font-mono">{r.name} ({r.duration.toFixed(1)}s)</span>
+                          <span className="font-mono">
+                            {r.name} ({r.duration.toFixed(1)}s{r.blockEvents?.length ? ` · ${r.blockEvents.length} blk` : ''})
+                          </span>
                           <button
                             type="button"
                             onClick={() => actions.onDeleteReplay(r.id)}

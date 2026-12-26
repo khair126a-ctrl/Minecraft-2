@@ -1,4 +1,4 @@
-import { ItemId } from './types';
+import { BlockId, ItemId } from './types';
 
 export type BbsSkinPreset = 'steve' | 'herobrine' | 'builder' | 'shadow' | 'crimson' | 'custom';
 
@@ -57,8 +57,19 @@ export interface BbsReplayFrame {
   inWater: boolean;
   sprinting: boolean;
   crouching: boolean;
+  flying?: boolean;
   swinging: boolean;
   heldItemId: ItemId | null;
+}
+
+export interface BbsBlockEvent {
+  t: number; // seconds from start of clip
+  action: 'break' | 'place';
+  x: number;
+  y: number;
+  z: number;
+  prevBlockId: BlockId;
+  nextBlockId: BlockId;
 }
 
 export interface BbsReplayClip {
@@ -67,6 +78,7 @@ export interface BbsReplayClip {
   duration: number;
   createdAt: number;
   frames: BbsReplayFrame[];
+  blockEvents?: BbsBlockEvent[];
 }
 
 export interface BbsActor {

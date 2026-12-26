@@ -10,6 +10,7 @@ import {
   BBS_POSE_PRESETS,
   BbsActor,
   BbsAspectGuide,
+  BbsBlockEvent,
   BbsBonePose,
   BbsCameraInterp,
   BbsCameraKeyframe,
@@ -27,7 +28,7 @@ import {
   samplePoseKeyframes,
 } from './bbsTypes';
 import { SteveCharacterRig } from './steve';
-import { ItemId } from './types';
+import { BlockId, ItemId } from './types';
 
 export interface SampledCameraState {
   x: number;
@@ -50,8 +51,19 @@ export interface PlayerRecordSample {
   inWater: boolean;
   sprinting: boolean;
   crouching: boolean;
+  flying?: boolean;
   swinging: boolean;
   heldItemId: ItemId | null;
+}
+
+export interface ReplayBlockChangeEvent {
+  x: number;
+  y: number;
+  z: number;
+  blockId: BlockId;
+  prevBlockId: BlockId;
+  action: 'break' | 'place';
+  withFx: boolean;
 }
 
 function catmullRom(p0: number, p1: number, p2: number, p3: number, t: number): number {
@@ -98,6 +110,7 @@ function sampleReplayFrame(clip: BbsReplayClip, time: number): BbsReplayFrame | 
     inWater: u < 0.5 ? a.inWater : b.inWater,
     sprinting: u < 0.5 ? a.sprinting : b.sprinting,
     crouching: u < 0.5 ? a.crouching : b.crouching,
+    flying: u < 0.5 ? a.flying : b.flying,
     swinging: a.swinging || (u > 0.5 && b.swinging),
     heldItemId: u < 0.5 ? a.heldItemId : b.heldItemId,
   };
@@ -108,6 +121,7 @@ export class BbsStudioManager {
   private readonly getAtlasTexture: () => THREE.Texture;
   private readonly getShadowsEnabled: () => boolean;
   private readonly onSnapshot: (snapshot: BbsStudioSnapshot) => void;
+  private readonly onReplayBlockChange?: (ev: ReplayBlockChangeEvent) => void;
 
   private allProjects: BbsProject[] = [];
   private projects: BbsProject[] = [];
@@ -146,6 +160,9 @@ export class BbsStudioManager {
   public recordingReplay = false;
   public recordingActorId: string | null = null;
   private recordingFrames: BbsReplayFrame[] = [];
+  private recordingBlockEvents: BbsBlockEvent[] = [];
+  private actorAppliedBlockStep = new Map<string, number>();
+  private replayBlocksActive = false;
   private recordingElapsed = 0;
   private recordSampleAccum = 0;
   private saveDebounceTimer: number | null = null;
@@ -160,13 +177,15 @@ export class BbsStudioManager {
     getAtlasTexture: () => THREE.Texture,
     getShadowsEnabled: () => boolean,
     initialSeed: number,
-    onSnapshot: (snapshot: BbsStudioSnapshot) => void
+    onSnapshot: (snapshot: BbsStudioSnapshot) => void,
+    onReplayBlockChange?: (ev: ReplayBlockChangeEvent) => void
   ) {
     this.scene = scene;
     this.getAtlasTexture = getAtlasTexture;
     this.getShadowsEnabled = getShadowsEnabled;
     this.currentWorldSeed = initialSeed;
     this.onSnapshot = onSnapshot;
+    this.onReplayBlockChange = onReplayBlockChange;
 
     // Keep an unsaved in-memory placeholder until the user names their first project
     this.activeProject = createEmptyProject('', initialSeed, this.currentWorldId);
@@ -216,6 +235,9 @@ export class BbsStudioManager {
     this.recordingReplay = false;
     this.recordingActorId = null;
     this.recordingFrames = [];
+    this.recordingBlockEvents = [];
+    this.actorAppliedBlockStep.clear();
+    this.replayBlocksActive = false;
     this.recordingElapsed = 0;
     this.syncActiveProjectForCurrentWorld();
     this.emit();
@@ -301,6 +323,9 @@ export class BbsStudioManager {
       this.rebuildActorRigs();
       this.rebuildPathPreview();
     } else {
+      if (!this.playing) {
+        this.restoreAllReplayBlocksToEnd();
+      }
       this.freeCam = false;
       this.hideUi = false;
       this.cameraRoll = 0;
@@ -365,12 +390,17 @@ export class BbsStudioManager {
     if (playing && this.playhead >= this.activeProject.duration) {
       this.playhead = 0;
     }
+    if (playing) {
+      this.replayBlocksActive = true;
+    }
     this.playing = playing;
     this.emit();
   }
 
   public setPlayhead(time: number): void {
     this.playhead = THREE.MathUtils.clamp(time, 0, Math.max(1, this.activeProject.duration));
+    this.replayBlocksActive = true;
+    this.syncReplayBlocks(false);
     this.emit();
   }
 
@@ -395,11 +425,13 @@ export class BbsStudioManager {
   public selectProject(id: string): void {
     const found = this.projects.find((p) => p.id === id);
     if (!found) return;
+    this.restoreAllReplayBlocksToEnd();
     this.activeProject = found;
     this.selectedActorId = found.actors[0]?.id ?? null;
     this.selectedKeyframeId = found.cameraKeyframes[0]?.id ?? null;
     this.playhead = 0;
     this.playing = false;
+    this.actorAppliedBlockStep.clear();
     setActiveBbsProjectId(found.id, this.currentWorldId);
     this.rebuildActorRigs();
     this.rebuildPathPreview();
@@ -810,15 +842,39 @@ export class BbsStudioManager {
 
   // ---- Replay Recording ----
   public startReplayRecording(targetActorId: string | null): void {
+    this.restoreAllReplayBlocksToEnd();
     this.playing = false;
     this.freeCam = false;
     this.recordingReplay = true;
     this.recordingActorId = targetActorId;
     this.recordingFrames = [];
+    this.recordingBlockEvents = [];
+    this.replayBlocksActive = false;
+    this.actorAppliedBlockStep.clear();
     this.recordingElapsed = 0;
     this.recordSampleAccum = 0.05; // record first frame immediately
     this.drawerExpanded = false;
     this.emit();
+  }
+
+  public recordBlockEvent(
+    action: 'break' | 'place',
+    x: number,
+    y: number,
+    z: number,
+    prevBlockId: BlockId,
+    nextBlockId: BlockId
+  ): void {
+    if (!this.recordingReplay) return;
+    this.recordingBlockEvents.push({
+      t: Math.round(this.recordingElapsed * 1000) / 1000,
+      action,
+      x,
+      y,
+      z,
+      prevBlockId,
+      nextBlockId,
+    });
   }
 
   public samplePlayerForRecording(dt: number, sample: PlayerRecordSample): void {
@@ -837,7 +893,9 @@ export class BbsStudioManager {
     if (!this.recordingReplay) return null;
     this.recordingReplay = false;
     const frames = this.recordingFrames;
+    const blockEvents = this.recordingBlockEvents;
     this.recordingFrames = [];
+    this.recordingBlockEvents = [];
     const duration = Math.max(0.5, this.recordingElapsed);
     this.recordingElapsed = 0;
     this.drawerExpanded = true;
@@ -854,6 +912,7 @@ export class BbsStudioManager {
       duration,
       createdAt: Date.now(),
       frames,
+      blockEvents: blockEvents.length > 0 ? blockEvents : undefined,
     };
     this.activeProject.replays.unshift(clip);
 
@@ -863,17 +922,26 @@ export class BbsStudioManager {
 
     // Bind to target actor or create a new Classic Steve actor automatically
     const target = this.activeProject.actors.find((a) => a.id === this.recordingActorId);
+    let boundActor: BbsActor;
     if (target) {
       target.replayId = clip.id;
       target.replayOffset = 0;
       target.useCustomPose = false;
       this.selectedActorId = target.id;
+      boundActor = target;
     } else {
       const f0 = frames[0];
       const actor = this.spawnActor(f0.x, f0.y, f0.z, f0.yaw, 'steve', `Steve Take ${this.activeProject.replays.length}`);
       actor.replayId = clip.id;
       actor.replayLoop = true;
+      boundActor = actor;
     }
+
+    // Live world already holds all edits from this recording take
+    if (clip.blockEvents && clip.blockEvents.length > 0) {
+      this.actorAppliedBlockStep.set(boundActor.id, clip.blockEvents.length - 1);
+    }
+    this.replayBlocksActive = false;
 
     this.recordingActorId = null;
     this.playhead = 0;
@@ -881,6 +949,97 @@ export class BbsStudioManager {
     this.scheduleSave();
     this.emit();
     return clip;
+  }
+
+  private getActorLocalTime(actor: BbsActor, clip: BbsReplayClip): number {
+    let localT = this.playhead - actor.replayOffset;
+    if (localT < 0) return 0;
+    if (actor.replayLoop && clip.duration > 0.05) {
+      return localT % clip.duration;
+    }
+    return Math.min(localT, clip.duration);
+  }
+
+  private syncReplayBlocks(withFx: boolean): void {
+    if (!this.onReplayBlockChange || !this.replayBlocksActive || this.recordingReplay) return;
+    for (const actor of this.activeProject.actors) {
+      if (!actor.visible || !actor.replayId) continue;
+      const clip = this.activeProject.replays.find((r) => r.id === actor.replayId);
+      const events = clip?.blockEvents;
+      if (!clip || !events || events.length === 0) continue;
+
+      const localT = this.getActorLocalTime(actor, clip);
+      // Assume freshly loaded worlds start with all recorded edits already applied
+      let applied = this.actorAppliedBlockStep.has(actor.id)
+        ? this.actorAppliedBlockStep.get(actor.id)!
+        : events.length - 1;
+
+      let target = -1;
+      for (let i = 0; i < events.length; i++) {
+        if (events[i].t <= localT) {
+          target = i;
+        } else {
+          break;
+        }
+      }
+
+      if (target < applied) {
+        for (let i = applied; i > target; i--) {
+          const ev = events[i];
+          this.onReplayBlockChange({
+            x: ev.x,
+            y: ev.y,
+            z: ev.z,
+            blockId: ev.prevBlockId,
+            prevBlockId: ev.nextBlockId,
+            action: ev.action === 'break' ? 'place' : 'break',
+            withFx: false,
+          });
+        }
+        applied = target;
+      } else if (target > applied) {
+        for (let i = applied + 1; i <= target; i++) {
+          const ev = events[i];
+          this.onReplayBlockChange({
+            x: ev.x,
+            y: ev.y,
+            z: ev.z,
+            blockId: ev.nextBlockId,
+            prevBlockId: ev.prevBlockId,
+            action: ev.action,
+            withFx,
+          });
+        }
+        applied = target;
+      }
+      this.actorAppliedBlockStep.set(actor.id, applied);
+    }
+  }
+
+  private restoreAllReplayBlocksToEnd(): void {
+    if (!this.onReplayBlockChange || !this.replayBlocksActive) return;
+    for (const actor of this.activeProject.actors) {
+      if (!actor.replayId) continue;
+      const clip = this.activeProject.replays.find((r) => r.id === actor.replayId);
+      const events = clip?.blockEvents;
+      if (!events || events.length === 0) continue;
+      const applied = this.actorAppliedBlockStep.get(actor.id);
+      if (applied === undefined || applied >= events.length - 1) continue;
+      for (let i = applied + 1; i < events.length; i++) {
+        const ev = events[i];
+        this.onReplayBlockChange({
+          x: ev.x,
+          y: ev.y,
+          z: ev.z,
+          blockId: ev.nextBlockId,
+          prevBlockId: ev.prevBlockId,
+          action: ev.action,
+          withFx: false,
+        });
+      }
+      this.actorAppliedBlockStep.set(actor.id, events.length - 1);
+    }
+    this.replayBlocksActive = false;
   }
 
   public deleteReplay(id: string): void {
@@ -1223,14 +1382,7 @@ export class BbsStudioManager {
         : null;
 
       if (clip && clip.frames.length > 0) {
-        let localT = this.playhead - actor.replayOffset;
-        if (localT < 0) {
-          localT = 0;
-        } else if (actor.replayLoop && clip.duration > 0.05) {
-          localT = localT % clip.duration;
-        } else {
-          localT = Math.min(localT, clip.duration);
-        }
+        const localT = this.getActorLocalTime(actor, clip);
         const f = sampleReplayFrame(clip, localT);
         if (f) {
           rig.setHeldItem(f.heldItemId ? { itemId: f.heldItemId, count: 1 } : null, atlas);
@@ -1245,6 +1397,7 @@ export class BbsStudioManager {
             inWater: f.inWater,
             sprinting: f.sprinting,
             crouching: f.crouching,
+            flying: f.flying,
             swingTimer: f.swinging ? 0.5 : 0,
             elapsedSec,
             poseOverride: actor.poseKeyframes.length > 0
@@ -1278,6 +1431,10 @@ export class BbsStudioManager {
         elapsedSec,
         poseOverride: pose,
       });
+    }
+
+    if (playheadMoved && this.replayBlocksActive) {
+      this.syncReplayBlocks(true);
     }
 
     return playheadMoved;

@@ -655,6 +655,19 @@ export class VoxelGameEngine {
       4219,
       (snap) => {
         this.onBbsUpdate?.(snap);
+      },
+      (ev) => {
+        const cur = this.world.getBlock(ev.x, ev.y, ev.z);
+        if (cur === ev.blockId) return;
+        this.world.setBlock(ev.x, ev.y, ev.z, ev.blockId, true);
+        if (ev.withFx) {
+          if (ev.action === 'break') {
+            soundEngine.playBreak(ev.prevBlockId);
+            this.spawnBlockParticles(ev.x, ev.y, ev.z, ev.prevBlockId, 9);
+          } else {
+            soundEngine.playPlace(ev.blockId);
+          }
+        }
       }
     );
 
@@ -2095,6 +2108,7 @@ export class VoxelGameEngine {
           inWater: this.isInWater,
           sprinting: this.isSprinting,
           crouching: this.isCrouching,
+          flying: this.isFlying,
           swinging: this.swingTimer > 0.15,
           heldItemId: held?.itemId ?? null,
         });
@@ -2987,8 +3001,10 @@ export class VoxelGameEngine {
 
     if (brokenId === BlockId.BED || brokenId === BlockId.BED_HEAD) {
       this.world.breakBedPair(hit.bx, hit.by, hit.bz, brokenId);
+      this.bbs?.recordBlockEvent('break', hit.bx, hit.by, hit.bz, brokenId, BlockId.AIR);
     } else {
       this.world.setBlock(hit.bx, hit.by, hit.bz, BlockId.AIR, true);
+      this.bbs?.recordBlockEvent('break', hit.bx, hit.by, hit.bz, brokenId, BlockId.AIR);
     }
     soundEngine.playBreak(brokenId);
     this.spawnBlockParticles(hit.bx, hit.by, hit.bz, brokenId, 11);
@@ -3065,11 +3081,14 @@ export class VoxelGameEngine {
         return;
       }
       this.world.placeBedPair(px, py, pz, dir);
+      this.bbs?.recordBlockEvent('place', px, py, pz, targetExisting, BlockId.BED);
+      this.bbs?.recordBlockEvent('place', hx, py, hz, headExisting, BlockId.BED_HEAD);
     } else {
       if (placeId === BlockId.CHEST) {
         this.world.initEmptyChest(px, py, pz);
       }
       this.world.setBlock(px, py, pz, placeId, true);
+      this.bbs?.recordBlockEvent('place', px, py, pz, targetExisting, placeId);
     }
 
     this.inventory.consumeHeldItem(1);
@@ -3343,7 +3362,9 @@ export class VoxelGameEngine {
     if (!this.bbs) return;
     const clip = this.bbs.stopReplayRecording();
     if (clip) {
-      this.showToast(`Saved "${clip.name}" (${clip.duration.toFixed(1)}s)`, 2.5);
+      const blockCount = clip.blockEvents?.length ?? 0;
+      const suffix = blockCount > 0 ? ` · ${blockCount} block ${blockCount === 1 ? 'edit' : 'edits'}` : '';
+      this.showToast(`Saved "${clip.name}" (${clip.duration.toFixed(1)}s${suffix})`, 2.6);
     } else {
       this.showToast('Take too short to save', 1.8);
     }
