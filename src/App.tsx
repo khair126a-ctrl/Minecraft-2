@@ -24,7 +24,7 @@ import { MobileControls } from './components/MobileControls';
 import { SettingsModal } from './components/SettingsModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { soundEngine } from './game/audio';
-import { BbsStudioSnapshot } from './game/bbsTypes';
+import { BbsStudioSnapshot, RenderedVideoResult } from './game/bbsTypes';
 import { VoxelGameEngine } from './game/engine';
 import {
   deleteSavedWorld,
@@ -136,6 +136,7 @@ function GameShell() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [animateLookMode, setAnimateLookMode] = useState(false);
   const [bbs, setBbs] = useState<BbsStudioSnapshot | null>(null);
+  const [renderedVideo, setRenderedVideo] = useState<RenderedVideoResult | null>(null);
   const bbsOpenRef = useRef<boolean>(false);
   bbsOpenRef.current = Boolean(bbs?.open);
   const [savedWorlds, setSavedWorlds] = useState<SavedWorldSummary[]>([]);
@@ -175,10 +176,14 @@ function GameShell() {
     engine.setBbsListener((snap) => {
       setBbs(snap);
     });
+    engine.setRenderReadyListener((result) => {
+      setRenderedVideo(result);
+    });
     engineRef.current = engine;
     void refreshSavedWorlds();
     return () => {
       engine.setBbsListener(null);
+      engine.setRenderReadyListener(null);
       engine.dispose();
       engineRef.current = null;
     };
@@ -570,6 +575,8 @@ function GameShell() {
             onToggleAnimateLookMode={() => setAnimateLookMode((v) => !v)}
             onSelectHotbar={(idx) => engineRef.current?.selectHotbarSlot(idx)}
             onDropItem={(entireStack) => engineRef.current?.dropHeldItem(entireStack)}
+            renderedVideo={renderedVideo}
+            onDismissRenderedVideo={() => setRenderedVideo(null)}
             actions={bbsActions}
           />
         )}

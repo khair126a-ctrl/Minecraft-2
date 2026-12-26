@@ -28,6 +28,7 @@ import {
   Plus,
   RotateCcw,
   RotateCw,
+  Share2,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -59,6 +60,7 @@ import {
   BbsStudioSnapshot,
   BbsTab,
   formatTimecode,
+  RenderedVideoResult,
 } from '../game/bbsTypes';
 import { ITEM_DEFS, ItemId, NullableSlot } from '../game/types';
 import { SlotCell } from './SlotCell';
@@ -152,6 +154,8 @@ interface BbsStudioOverlayProps {
   onToggleAnimateLookMode?: () => void;
   onSelectHotbar?: (idx: number) => void;
   onDropItem?: (entireStack?: boolean) => void;
+  renderedVideo?: RenderedVideoResult | null;
+  onDismissRenderedVideo?: () => void;
   actions: BbsStudioActions;
 }
 
@@ -242,6 +246,8 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
   onToggleAnimateLookMode,
   onSelectHotbar,
   onDropItem,
+  renderedVideo = null,
+  onDismissRenderedVideo,
   actions,
 }) => {
   const project = bbs.activeProject;
@@ -262,7 +268,121 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
   const [renderFormat, setRenderFormat] = useState<'mp4' | 'webm'>('mp4');
   const [renderRes, setRenderRes] = useState<'720p' | '1080p'>('1080p');
   const [renderFps, setRenderFps] = useState<30 | 60>(60);
+  const [recConfirmOpen, setRecConfirmOpen] = useState(false);
+  const [recConfirmActorId, setRecConfirmActorId] = useState<string | null>(null);
+  const [recConfirmText, setRecConfirmText] = useState('');
   const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const requestStartReplayRecording = (actorId: string | null) => {
+    setRecConfirmActorId(actorId);
+    setRecConfirmText('');
+    setRecConfirmOpen(true);
+  };
+
+  const isRecConfirmed = recConfirmText.trim().toLowerCase() === 'confirm';
+
+  const confirmAndStartReplayRecording = () => {
+    if (!isRecConfirmed) return;
+    const targetId = recConfirmActorId;
+    setRecConfirmOpen(false);
+    setRecConfirmText('');
+    actions.onStartReplayRecording(targetId);
+  };
+
+  const handleShareRenderedVideo = async () => {
+    if (!renderedVideo) return;
+    try {
+      const file = new File([renderedVideo.blob], renderedVideo.filename, {
+        type: renderedVideo.mimeType,
+      });
+      const nav = navigator as Navigator & {
+        canShare?: (data?: ShareData) => boolean;
+      };
+      if (typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [file] }))) {
+        await nav.share({
+          files: [file],
+          title: 'Minecraft 2 Studio Render',
+        });
+        actions.onNotifyToast('Video shared / saved!');
+      } else {
+        actions.onNotifyToast('Tap Save / Download to store the video');
+      }
+    } catch {
+      // User canceled share dialog
+    }
+  };
+
+  const renderedVideoModal = renderedVideo ? (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 pointer-events-auto"
+      onClick={() => onDismissRenderedVideo?.()}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-xl bg-[#14171D] border-2 border-[#F2B138]/80 p-4 text-[#F4F1EA] shadow-2xl space-y-3"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Film className="w-4 h-4 text-[#F2B138] shrink-0" />
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-[#F4F1EA] truncate">
+                Render Ready!
+              </div>
+              <div className="text-[10px] font-mono text-[#9BA5B4] truncate">
+                {renderedVideo.label} · {(renderedVideo.sizeBytes / (1024 * 1024)).toFixed(2)} MB
+                {renderedVideo.isFallbackWebm ? ' · WebM fallback' : ''}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onDismissRenderedVideo?.()}
+            className="p-1.5 rounded-lg bg-[#1E232D] hover:bg-[#2A313E] text-[#9BA5B4] hover:text-white cursor-pointer shrink-0"
+            title="Close"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <video
+          src={renderedVideo.url}
+          controls
+          playsInline
+          className="w-full max-h-52 rounded-lg bg-black border border-[#2C3340]"
+        />
+
+        {renderedVideo.isFallbackWebm && (
+          <div className="text-[10px] text-[#F2B138] bg-[#2D2415] border border-[#6E5324] rounded-md px-2.5 py-1.5">
+            This browser cannot encode MP4 directly, so it rendered as a playable HD WebM file.
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-2">
+          <a
+            href={renderedVideo.url}
+            download={renderedVideo.filename}
+            onClick={() => actions.onNotifyToast('Saving video file...')}
+            className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg bg-[#F2B138] hover:bg-[#F7C35C] text-[#121418] text-xs font-extrabold cursor-pointer text-center"
+          >
+            <Download className="w-4 h-4" />
+            <span>Save / Download</span>
+          </a>
+          <button
+            type="button"
+            onClick={() => void handleShareRenderedVideo()}
+            className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg bg-[#17303A] hover:bg-[#1E404D] border border-[#56D8FF]/80 text-[#8EE6FF] text-xs font-bold cursor-pointer"
+          >
+            <Share2 className="w-4 h-4" />
+            <span>Share / Gallery</span>
+          </button>
+        </div>
+
+        <div className="text-[10px] text-[#8B95A5] text-center">
+          Tip: If auto-download was blocked, tap Save / Download or long-press the video above.
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   const triggerRender = (autoPlay: boolean) => {
     setRenderMenuOpen(false);
@@ -564,6 +684,7 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
             </button>
           </div>
         </div>
+        {renderedVideoModal}
       </>
     );
   }
@@ -698,7 +819,7 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
         <div className="pointer-events-auto flex items-center gap-1 px-1.5 py-1 rounded-lg bg-[#121418]/95 border border-[#343A46] shadow-lg overflow-x-auto max-w-full">
           <button
             type="button"
-            onClick={() => actions.onStartReplayRecording(bbs.selectedActorId)}
+            onClick={() => requestStartReplayRecording(bbs.selectedActorId)}
             className="inline-flex items-center gap-1 px-2 py-1.5 rounded bg-[#3A1619] hover:bg-[#4E1D21] border border-[#E45252]/80 text-[11px] font-bold text-[#FFD5D5] cursor-pointer shrink-0"
             title="Record live player movement replay"
           >
@@ -1431,7 +1552,7 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                         />
                         <button
                           type="button"
-                          onClick={() => actions.onStartReplayRecording(selectedActor.id)}
+                          onClick={() => requestStartReplayRecording(selectedActor.id)}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#3A1619] border border-[#E45252] text-[10px] font-bold text-[#FFD5D5] cursor-pointer shrink-0"
                         >
                           <Circle className="w-2.5 h-2.5 fill-[#E45252] text-[#E45252]" />
@@ -2864,6 +2985,99 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
           </div>
         </div>
       )}
+
+      {/* Actor Recording Type-to-Confirm Dialog */}
+      {recConfirmOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 pointer-events-auto"
+          onClick={() => {
+            setRecConfirmOpen(false);
+            setRecConfirmText('');
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-xl bg-[#14171D] border-2 border-[#E45252]/80 p-4 text-[#F4F1EA] shadow-2xl space-y-3"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-8 h-8 rounded-lg bg-[#3A1619] border border-[#E45252] flex items-center justify-center shrink-0">
+                  <Circle className="w-3.5 h-3.5 fill-[#E45252] text-[#E45252]" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-bold text-[#F4F1EA]">
+                    Confirm Actor Recording
+                  </h3>
+                  <p className="text-[11px] text-[#9BA5B4]">
+                    {(() => {
+                      const target = project.actors.find((a) => a.id === recConfirmActorId);
+                      return target ? `Actor: ${target.name}` : 'Record a new replay take';
+                    })()}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setRecConfirmOpen(false);
+                  setRecConfirmText('');
+                }}
+                className="p-1 rounded hover:bg-[#272D38] text-[#9BA5B4] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-[#C7CED8] leading-snug">
+              Type <strong className="font-mono text-[#F2B138]">confirm</strong> below to start recording this actor take.
+            </p>
+
+            <input
+              type="text"
+              value={recConfirmText}
+              autoFocus
+              onChange={(e) => setRecConfirmText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && isRecConfirmed) confirmAndStartReplayRecording();
+                if (e.key === 'Escape') {
+                  setRecConfirmOpen(false);
+                  setRecConfirmText('');
+                }
+              }}
+              placeholder="Type confirm"
+              className="w-full px-3 py-2 rounded-lg bg-[#0E1116] border border-[#3A4250] focus:border-[#E45252] text-sm font-mono text-[#F4F1EA] placeholder-[#6B7586] focus:outline-none"
+            />
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setRecConfirmOpen(false);
+                  setRecConfirmText('');
+                }}
+                className="px-3.5 py-2 rounded-lg bg-[#1E232D] hover:bg-[#2A313E] border border-[#343A46] text-xs font-semibold text-[#C7CED8] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!isRecConfirmed}
+                onClick={confirmAndStartReplayRecording}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition-colors ${
+                  isRecConfirmed
+                    ? 'bg-[#E45252] hover:bg-[#EF6666] text-[#140B0C] cursor-pointer'
+                    : 'bg-[#2C1A1D] border border-[#4A282D] text-[#7D575C] cursor-not-allowed'
+                }`}
+              >
+                <Circle className="w-2.5 h-2.5 fill-current" />
+                <span>Start Recording</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {renderedVideoModal}
     </>
   );
 };

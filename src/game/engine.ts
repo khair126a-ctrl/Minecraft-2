@@ -15,6 +15,7 @@ import {
   BbsSkinPreset,
   BbsStudioSnapshot,
   BbsTab,
+  RenderedVideoResult,
 } from './bbsTypes';
 import { InventoryManager } from './inventory';
 import { buildHeldItemMesh, createOverlookCampfireGroup } from './models';
@@ -290,13 +291,17 @@ export class VoxelGameEngine {
   private freeCamVertBtn = 0; // -1 down, 0 neutral, +1 up (from HUD/mobile buttons)
   private bbsUiSyncTimer = 0;
   private videoRecorder: MediaRecorder | null = null;
+  private videoStream: MediaStream | null = null;
   private videoChunks: Blob[] = [];
   private renderAutoStopActive = false;
   private renderSavedLoop: boolean | null = null;
   private renderSavedHideUi: boolean | null = null;
-  private renderMimeExt = 'webm';
+  private renderMimeExt = 'mp4';
   private renderLabel = '';
   private renderSizeRestore = false;
+  private renderProgressEmitAccum = 0;
+  private lastRenderBlobUrl: string | null = null;
+  private onRenderReady: ((result: RenderedVideoResult) => void) | null = null;
   private boneGizmo!: TransformControls;
   private boneGizmoDragging = false;
   private lastGizmoMode: BbsGizmoMode | null = null;
@@ -2672,8 +2677,20 @@ export class VoxelGameEngine {
         const dur = Math.max(0.5, this.bbs.activeProject.duration);
         const prog = Math.min(1, this.bbs.playhead / dur);
         this.bbs.renderProgress = prog;
+        this.renderProgressEmitAccum += dt;
+        if (this.renderProgressEmitAccum >= 0.14) {
+          this.renderProgressEmitAccum = 0;
+          this.bbs.setRecordingVideo(true, prog, this.renderLabel);
+        }
         if (!this.bbs.playing || this.bbs.playhead >= dur - 0.04) {
           this.renderAutoStopActive = false;
+          try {
+            if (typeof this.videoRecorder.requestData === 'function') {
+              this.videoRecorder.requestData();
+            }
+          } catch {
+            // ignore flush failure
+          }
           try {
             this.videoRecorder.stop();
           } catch {
@@ -4350,6 +4367,49 @@ export class VoxelGameEngine {
     }
   }
 
+  public setRenderReadyListener(cb: ((result: RenderedVideoResult) => void) | null): void {
+    this.onRenderReady = cb;
+  }
+
+  private stopActiveMediaStream(): void {
+    if (this.videoStream) {
+      this.videoStream.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // ignore track stop error
+        }
+      });
+      this.videoStream = null;
+    }
+  }
+
+  private restoreViewportAfterRender(): void {
+    if (!this.renderSizeRestore) return;
+    this.renderSizeRestore = false;
+    const rw = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const rh = Math.max(1, this.container.clientHeight || window.innerHeight);
+    this.renderer.setPixelRatio(this.resolvePixelRatio());
+    this.renderer.setSize(rw, rh, false);
+    this.camera.aspect = rw / rh;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private triggerSafeDownload(url: string, filename: string): void {
+    try {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.rel = 'noopener';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      window.setTimeout(() => a.remove(), 250);
+    } catch {
+      // Preview modal provides direct user-gesture download/share fallback
+    }
+  }
+
   public bbsStartRenderExport(opts: {
     format: 'mp4' | 'webm';
     res: '720p' | '1080p';
@@ -4358,9 +4418,19 @@ export class VoxelGameEngine {
   }): void {
     if (!this.bbs) return;
     if (this.videoRecorder && this.videoRecorder.state !== 'inactive') {
+      this.renderAutoStopActive = false;
+      try {
+        if (typeof this.videoRecorder.requestData === 'function') {
+          this.videoRecorder.requestData();
+        }
+      } catch {
+        // ignore flush error
+      }
       try {
         this.videoRecorder.stop();
       } catch {
+        this.stopActiveMediaStream();
+        this.restoreViewportAfterRender();
         this.bbs.setRecordingVideo(false, 0, '');
         this.videoRecorder = null;
       }
@@ -4378,6 +4448,7 @@ export class VoxelGameEngine {
     const mp4Types = [
       'video/mp4;codecs=avc1.42E01E',
       'video/mp4;codecs=avc1.4D4028',
+      'video/mp4;codecs=avc1.640028',
       'video/mp4;codecs=avc1',
       'video/mp4',
     ];
@@ -4386,23 +4457,17 @@ export class VoxelGameEngine {
       'video/webm;codecs=vp8',
       'video/webm',
     ];
-    const candidates = opts.format === 'mp4' ? [...mp4Types, ...webmTypes] : [...webmTypes, ...mp4Types];
-
-    let mimeType = '';
-    for (const t of candidates) {
+    const orderedCandidates =
+      opts.format === 'mp4' ? [...mp4Types, ...webmTypes] : [...webmTypes, ...mp4Types];
+    const supportedCandidates: string[] = [];
+    for (const t of orderedCandidates) {
       try {
-        if (MediaRecorder.isTypeSupported(t)) {
-          mimeType = t;
-          break;
-        }
+        if (MediaRecorder.isTypeSupported(t)) supportedCandidates.push(t);
       } catch {
-        // ignore unsupported probe
+        // ignore probe error
       }
     }
-
-    const isMp4 = mimeType.includes('mp4');
-    this.renderMimeExt = isMp4 ? 'mp4' : 'webm';
-    this.renderLabel = `${isMp4 ? 'MP4' : 'WebM'} · ${opts.res.toUpperCase()} ${opts.fps}fps`;
+    if (supportedCandidates.length === 0) supportedCandidates.push('');
 
     // Temporarily render at true HD (1280x720) or Full HD (1920x1080)
     const targetW = opts.res === '1080p' ? 1920 : 1280;
@@ -4412,41 +4477,83 @@ export class VoxelGameEngine {
     this.renderer.setSize(targetW, targetH, false);
     this.camera.aspect = targetW / targetH;
     this.camera.updateProjectionMatrix();
+    // Draw one crisp frame at the target resolution before starting captureStream
+    this.renderer.render(this.scene, this.camera);
 
-    const bitrate =
+    const safeBitrate =
       opts.res === '1080p'
         ? opts.fps === 60
-          ? 12_000_000
-          : 7_000_000
-        : opts.fps === 60
           ? 8_000_000
-          : 5_000_000;
+          : 5_000_000
+        : opts.fps === 60
+          ? 5_500_000
+          : 3_500_000;
 
     try {
       const stream = canvas.captureStream(opts.fps);
-      const recOptions: MediaRecorderOptions = mimeType
-        ? { mimeType, videoBitsPerSecond: bitrate }
-        : { videoBitsPerSecond: bitrate };
-      const recorder = new MediaRecorder(stream, recOptions);
+      this.videoStream = stream;
+
+      let chosenMime = '';
+      let recorder: MediaRecorder | null = null;
+      for (const candidate of supportedCandidates) {
+        const attempts: MediaRecorderOptions[] = candidate
+          ? [{ mimeType: candidate, videoBitsPerSecond: safeBitrate }, { mimeType: candidate }]
+          : [{ videoBitsPerSecond: safeBitrate }, {}];
+        for (const recOptions of attempts) {
+          try {
+            recorder = new MediaRecorder(stream, recOptions);
+            chosenMime = recorder.mimeType || candidate;
+            break;
+          } catch {
+            recorder = null;
+          }
+        }
+        if (recorder) break;
+      }
+
+      if (!recorder) {
+        throw new Error('No compatible MediaRecorder codec available');
+      }
+
+      const finalMime = chosenMime || (opts.format === 'mp4' ? 'video/mp4' : 'video/webm');
+      const isMp4 = finalMime.toLowerCase().includes('mp4');
+      this.renderMimeExt = isMp4 ? 'mp4' : 'webm';
+      this.renderLabel = `${isMp4 ? 'MP4' : 'WebM'} · ${opts.res.toUpperCase()} ${opts.fps}fps`;
       this.videoChunks = [];
+      this.renderProgressEmitAccum = 0;
+
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) this.videoChunks.push(ev.data);
       };
+
+      recorder.onerror = () => {
+        this.stopActiveMediaStream();
+        this.restoreViewportAfterRender();
+        this.videoRecorder = null;
+        this.videoChunks = [];
+        this.renderAutoStopActive = false;
+        if (this.bbs) {
+          if (this.renderSavedLoop !== null) {
+            this.bbs.activeProject.loop = this.renderSavedLoop;
+            this.renderSavedLoop = null;
+          }
+          if (this.renderSavedHideUi !== null) {
+            this.bbs.hideUi = this.renderSavedHideUi;
+            this.renderSavedHideUi = null;
+          }
+          this.bbs.setRecordingVideo(false, 0, '');
+        }
+        this.showToast('Render failed — try WebM or 720p', 3.0);
+      };
+
       recorder.onstop = () => {
-        const blob = new Blob(this.videoChunks, { type: mimeType || (isMp4 ? 'video/mp4' : 'video/webm') });
+        const blobType = this.videoChunks[0]?.type || finalMime || (isMp4 ? 'video/mp4' : 'video/webm');
+        const blob = new Blob(this.videoChunks, { type: blobType });
         this.videoChunks = [];
         this.videoRecorder = null;
         this.renderAutoStopActive = false;
-
-        if (this.renderSizeRestore) {
-          this.renderSizeRestore = false;
-          const rw = Math.max(1, this.container.clientWidth || window.innerWidth);
-          const rh = Math.max(1, this.container.clientHeight || window.innerHeight);
-          this.renderer.setPixelRatio(this.resolvePixelRatio());
-          this.renderer.setSize(rw, rh, false);
-          this.camera.aspect = rw / rh;
-          this.camera.updateProjectionMatrix();
-        }
+        this.stopActiveMediaStream();
+        this.restoreViewportAfterRender();
 
         if (this.bbs) {
           if (this.renderSavedLoop !== null) {
@@ -4461,16 +4568,36 @@ export class VoxelGameEngine {
         }
 
         if (blob.size > 0) {
+          if (this.lastRenderBlobUrl) {
+            try {
+              URL.revokeObjectURL(this.lastRenderBlobUrl);
+            } catch {
+              // ignore revoke error
+            }
+          }
           const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `minecraft2-${opts.res}-${opts.fps}fps-${Date.now()}.${this.renderMimeExt}`;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          window.setTimeout(() => URL.revokeObjectURL(url), 2000);
-          const fallbackNote = opts.format === 'mp4' && !isMp4 ? ' (WebM fallback)' : '';
-          this.showToast(`Rendered ${this.renderLabel}${fallbackNote}`, 3.0);
+          this.lastRenderBlobUrl = url;
+          const actualExt = blobType.toLowerCase().includes('mp4') ? 'mp4' : 'webm';
+          const filename = `minecraft2-${opts.res}-${opts.fps}fps-${Date.now()}.${actualExt}`;
+          const isFallbackWebm = opts.format === 'mp4' && actualExt !== 'mp4';
+
+          // Notify UI to display Save/Preview/Share dialog (guaranteed user-gesture save)
+          this.onRenderReady?.({
+            url,
+            filename,
+            mimeType: blobType,
+            sizeBytes: blob.size,
+            label: this.renderLabel,
+            isFallbackWebm,
+            blob,
+          });
+
+          // Also attempt immediate browser auto-download (without early revoke!)
+          this.triggerSafeDownload(url, filename);
+          const fallbackNote = isFallbackWebm ? ' (WebM fallback)' : '';
+          this.showToast(`Saved ready: ${this.renderLabel}${fallbackNote}`, 3.0);
+        } else {
+          this.showToast('Render was empty — try WebM or 720p', 3.2);
         }
       };
 
@@ -4489,7 +4616,7 @@ export class VoxelGameEngine {
       }
 
       this.videoRecorder = recorder;
-      recorder.start(250);
+      recorder.start(500);
       this.bbs.setRecordingVideo(true, 0, this.renderLabel);
       this.showToast(
         opts.autoPlay
@@ -4498,19 +4625,12 @@ export class VoxelGameEngine {
         2.6
       );
     } catch {
-      if (this.renderSizeRestore) {
-        this.renderSizeRestore = false;
-        const rw = Math.max(1, this.container.clientWidth || window.innerWidth);
-        const rh = Math.max(1, this.container.clientHeight || window.innerHeight);
-        this.renderer.setPixelRatio(this.resolvePixelRatio());
-        this.renderer.setSize(rw, rh, false);
-        this.camera.aspect = rw / rh;
-        this.camera.updateProjectionMatrix();
-      }
+      this.stopActiveMediaStream();
+      this.restoreViewportAfterRender();
       this.bbs.setRecordingVideo(false, 0, '');
       this.videoRecorder = null;
       this.renderAutoStopActive = false;
-      this.showToast('Could not start video render', 2.4);
+      this.showToast('Could not start video render — try WebM 720p', 2.8);
     }
   }
 
@@ -4518,8 +4638,17 @@ export class VoxelGameEngine {
     if (this.videoRecorder && this.videoRecorder.state !== 'inactive') {
       this.renderAutoStopActive = false;
       try {
+        if (typeof this.videoRecorder.requestData === 'function') {
+          this.videoRecorder.requestData();
+        }
+      } catch {
+        // ignore flush error
+      }
+      try {
         this.videoRecorder.stop();
       } catch {
+        this.stopActiveMediaStream();
+        this.restoreViewportAfterRender();
         this.bbs?.setRecordingVideo(false, 0, '');
         this.videoRecorder = null;
       }
@@ -4624,6 +4753,15 @@ export class VoxelGameEngine {
         // Ignore stop errors on unmount
       }
       this.videoRecorder = null;
+    }
+    this.stopActiveMediaStream();
+    if (this.lastRenderBlobUrl) {
+      try {
+        URL.revokeObjectURL(this.lastRenderBlobUrl);
+      } catch {
+        // ignore revoke errors
+      }
+      this.lastRenderBlobUrl = null;
     }
     if (this.heldMesh) {
       this.disposeObject3D(this.heldMesh);

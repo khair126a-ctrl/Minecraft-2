@@ -147,6 +147,17 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             </div>
           </div>
 
+          {/* Animated Creator Credit */}
+          <div className={compactHeight ? 'mb-2' : 'mb-3'}>
+            <div className="gtx-credit-badge inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0E1117]/95 border border-[#F2B138]/55">
+              <span className="gtx-credit-spark inline-block w-2 h-2 rotate-45 bg-[#F2B138] shrink-0" />
+              <span className="text-[11px] @3xl:text-xs font-extrabold tracking-[0.12em] uppercase gtx-credit-text">
+                Made by ForGTXgaming
+              </span>
+              <span className="gtx-credit-spark inline-block w-2 h-2 rotate-45 bg-[#56D8FF] shrink-0" />
+            </div>
+          </div>
+
           <p
             className={`text-[#C7CED8] leading-snug ${
               compactHeight ? 'text-[11px] mb-2.5' : 'text-xs @3xl:text-sm mb-3.5'

@@ -29,3 +29,70 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+@keyframes gtxShimmer {
+  0% {
+    background-position: 200% 50%;
+  }
+  100% {
+    background-position: -200% 50%;
+  }
+}
+
+@keyframes gtxFloatIn {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes gtxGlowPulse {
+  0%, 100% {
+    box-shadow: 0 0 10px rgba(242, 177, 56, 0.22), inset 0 0 10px rgba(86, 216, 255, 0.08);
+    border-color: rgba(242, 177, 56, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 18px rgba(86, 216, 255, 0.35), inset 0 0 12px rgba(242, 177, 56, 0.14);
+    border-color: rgba(86, 216, 255, 0.72);
+  }
+}
+
+@keyframes gtxSpinSlow {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(180deg) scale(1.18);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
+}
+
+.gtx-credit-badge {
+  animation: gtxFloatIn 0.65s cubic-bezier(0.22, 1, 0.36, 1) both, gtxGlowPulse 3.4s ease-in-out infinite 0.65s;
+}
+
+.gtx-credit-text {
+  background: linear-gradient(
+    90deg,
+    #f2b138 0%,
+    #fff4cf 22%,
+    #56d8ff 48%,
+    #9af082 72%,
+    #f2b138 100%
+  );
+  background-size: 220% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: gtxShimmer 3.8s linear infinite;
+}
+
+.gtx-credit-spark {
+  animation: gtxSpinSlow 4.5s linear infinite;
+}

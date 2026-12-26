@@ -208,6 +208,16 @@ export interface BbsProject {
   cameraKeyframes: BbsCameraKeyframe[];
 }
 
+export interface RenderedVideoResult {
+  url: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  label: string;
+  isFallbackWebm: boolean;
+  blob: Blob;
+}
+
 export interface BbsStudioSnapshot {
   open: boolean;
   activeTab: BbsTab;
