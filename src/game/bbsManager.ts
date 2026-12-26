@@ -19,6 +19,8 @@ import {
   BbsEmotePreset,
   BbsGizmoMode,
   BbsProject,
+  BbsProp,
+  BbsPropKind,
   BbsReplayClip,
   BbsReplayFrame,
   BbsSkinPreset,
@@ -29,9 +31,49 @@ import {
   lerpAngleRad,
   makeBbsId,
   samplePoseKeyframes,
+  samplePropKeyframes,
 } from './bbsTypes';
 import { SteveCharacterRig } from './steve';
+import { ATLAS_TILES_PER_ROW, FaceDir, getBlockTile } from './textures';
 import { BlockId, ItemId } from './types';
+
+function applyCubeBlockUVs(geo: THREE.BoxGeometry, blockId: BlockId): void {
+  const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
+  const faces: FaceDir[] = ['side', 'side', 'top', 'bottom', 'side', 'side'];
+  const eps = 0.001;
+  for (let f = 0; f < 6; f++) {
+    const tile = getBlockTile(blockId, faces[f]);
+    const col = tile % ATLAS_TILES_PER_ROW;
+    const row = Math.floor(tile / ATLAS_TILES_PER_ROW);
+    const u0 = col / ATLAS_TILES_PER_ROW + eps;
+    const u1 = (col + 1) / ATLAS_TILES_PER_ROW - eps;
+    const v1 = 1 - row / ATLAS_TILES_PER_ROW - eps;
+    const v0 = 1 - (row + 1) / ATLAS_TILES_PER_ROW + eps;
+    const base = f * 4;
+    uv.setXY(base + 0, u0, v1);
+    uv.setXY(base + 1, u1, v1);
+    uv.setXY(base + 2, u0, v0);
+    uv.setXY(base + 3, u1, v0);
+  }
+  uv.needsUpdate = true;
+}
+
+function applyPlaneBlockUVs(geo: THREE.PlaneGeometry, blockId: BlockId): void {
+  const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
+  const eps = 0.001;
+  const tile = getBlockTile(blockId, 'side');
+  const col = tile % ATLAS_TILES_PER_ROW;
+  const row = Math.floor(tile / ATLAS_TILES_PER_ROW);
+  const u0 = col / ATLAS_TILES_PER_ROW + eps;
+  const u1 = (col + 1) / ATLAS_TILES_PER_ROW - eps;
+  const v1 = 1 - row / ATLAS_TILES_PER_ROW - eps;
+  const v0 = 1 - (row + 1) / ATLAS_TILES_PER_ROW + eps;
+  uv.setXY(0, u0, v1);
+  uv.setXY(1, u1, v1);
+  uv.setXY(2, u0, v0);
+  uv.setXY(3, u1, v0);
+  uv.needsUpdate = true;
+}
 
 export interface SampledCameraState {
   x: number;
@@ -139,6 +181,12 @@ export class BbsStudioManager {
   public activeProject: BbsProject;
   public hasLoadedDb = false;
   private actorRigs = new Map<string, SteveCharacterRig>();
+  private propMeshes = new Map<string, THREE.Mesh>();
+  private propMeshMeta = new Map<string, { kind: BbsPropKind; textureKey: string }>();
+  private propCustomTextures = new Map<string, { dataUrl: string; tex: THREE.Texture }>();
+  private readonly propSelectMat = new THREE.LineBasicMaterial({ color: 0x56d8ff });
+  private propSelectBox: THREE.LineSegments | null = null;
+  private selectedPropBoxId: string | null = null;
 
   // Camera path visualization group
   private readonly pathGroup = new THREE.Group();
@@ -162,6 +210,7 @@ export class BbsStudioManager {
   public cameraFov = 70;
   public showPathPreview = true;
   public selectedActorId: string | null = null;
+  public selectedPropId: string | null = null;
   public selectedBone: BbsBoneId = 'rightArm';
   public gizmoMode: BbsGizmoMode = 'rotate';
   public selectedKeyframeId: string | null = null;
@@ -176,6 +225,7 @@ export class BbsStudioManager {
   private actorAppliedBlockStep = new Map<string, number>();
   private actorAppliedDropStep = new Map<string, number>();
   private editingPoseActorId: string | null = null;
+  private editingPropId: string | null = null;
   private replayBlocksActive = false;
   private recordingElapsed = 0;
   private recordSampleAccum = 0;
@@ -229,8 +279,10 @@ export class BbsStudioManager {
       this.activeProject = createEmptyProject('', this.currentWorldSeed, this.currentWorldId);
     }
     this.selectedActorId = this.activeProject.actors[0]?.id ?? null;
+    this.selectedPropId = this.activeProject.props?.[0]?.id ?? null;
     this.selectedKeyframeId = this.activeProject.cameraKeyframes[0]?.id ?? null;
     this.rebuildActorRigs();
+    this.rebuildPropMeshes();
     this.rebuildPathPreview();
   }
 
@@ -258,6 +310,7 @@ export class BbsStudioManager {
     this.actorAppliedBlockStep.clear();
     this.actorAppliedDropStep.clear();
     this.editingPoseActorId = null;
+    this.editingPropId = null;
     this.onClearReplayDrops?.();
     this.replayBlocksActive = false;
     this.recordingElapsed = 0;
@@ -305,6 +358,7 @@ export class BbsStudioManager {
       cameraRoll: this.cameraRoll,
       cameraFov: this.cameraFov,
       selectedActorId: this.selectedActorId,
+      selectedPropId: this.selectedPropId,
       selectedBone: this.selectedBone,
       gizmoMode: this.gizmoMode,
       selectedKeyframeId: this.selectedKeyframeId,
@@ -329,6 +383,10 @@ export class BbsStudioManager {
           customPose: this.cloneBonePose(a.customPose),
           poseKeyframes: a.poseKeyframes.map((k) => ({ ...k, pose: this.cloneBonePose(k.pose) })),
         })),
+        props: (this.activeProject.props ?? []).map((p) => ({
+          ...p,
+          keyframes: p.keyframes.map((k) => ({ ...k })),
+        })),
         replays: this.activeProject.replays.map((r) => ({ ...r })),
         cameraKeyframes: this.activeProject.cameraKeyframes.map((k) => ({ ...k })),
       },
@@ -344,7 +402,9 @@ export class BbsStudioManager {
     if (open) {
       this.drawerExpanded = true;
       this.hideUi = false;
+      this.resetActorHealth();
       this.rebuildActorRigs();
+      this.rebuildPropMeshes();
       this.rebuildPathPreview();
     } else {
       if (!this.playing) {
@@ -356,6 +416,7 @@ export class BbsStudioManager {
       this.cameraFov = 70;
       this.pathGroup.visible = false;
       this.editingPoseActorId = null;
+      this.editingPropId = null;
       if (!this.playing) {
         this.actorAppliedDropStep.clear();
         this.onClearReplayDrops?.();
@@ -370,6 +431,9 @@ export class BbsStudioManager {
     this.drawerExpanded = true;
     if (tab !== 'animation') {
       this.editingPoseActorId = null;
+    }
+    if (tab !== 'props') {
+      this.editingPropId = null;
     }
     this.syncBoneHighlights();
     this.emit();
@@ -428,6 +492,8 @@ export class BbsStudioManager {
     }
     if (playing) {
       this.editingPoseActorId = null;
+      this.editingPropId = null;
+      this.resetActorHealth();
       this.replayBlocksActive = true;
       if (this.playhead <= 0.02) {
         this.actorAppliedDropStep.clear();
@@ -442,6 +508,7 @@ export class BbsStudioManager {
     const prev = this.playhead;
     this.playhead = THREE.MathUtils.clamp(time, 0, Math.max(1, this.activeProject.duration));
     this.editingPoseActorId = null;
+    this.editingPropId = null;
     this.replayBlocksActive = true;
     this.syncReplayBlocks(false);
     if (this.playhead < prev - 0.001) {
@@ -460,11 +527,13 @@ export class BbsStudioManager {
     this.projects.unshift(proj);
     this.activeProject = proj;
     this.selectedActorId = null;
+    this.selectedPropId = null;
     this.selectedKeyframeId = null;
     this.playhead = 0;
     this.playing = false;
     setActiveBbsProjectId(proj.id, this.currentWorldId);
     this.rebuildActorRigs();
+    this.rebuildPropMeshes();
     this.rebuildPathPreview();
     void saveBbsProject(proj);
     this.emit();
@@ -476,12 +545,14 @@ export class BbsStudioManager {
     this.restoreAllReplayBlocksToEnd();
     this.activeProject = found;
     this.selectedActorId = found.actors[0]?.id ?? null;
+    this.selectedPropId = found.props?.[0]?.id ?? null;
     this.selectedKeyframeId = found.cameraKeyframes[0]?.id ?? null;
     this.playhead = 0;
     this.playing = false;
     this.actorAppliedBlockStep.clear();
     setActiveBbsProjectId(found.id, this.currentWorldId);
     this.rebuildActorRigs();
+    this.rebuildPropMeshes();
     this.rebuildPathPreview();
     this.emit();
   }
@@ -518,11 +589,13 @@ export class BbsStudioManager {
     if (this.projects.length === 0) {
       this.activeProject = createEmptyProject('', this.currentWorldSeed, this.currentWorldId);
       this.selectedActorId = null;
+      this.selectedPropId = null;
       this.selectedKeyframeId = null;
       this.playhead = 0;
       this.playing = false;
       setActiveBbsProjectId('', this.currentWorldId);
       this.rebuildActorRigs();
+      this.rebuildPropMeshes();
       this.rebuildPathPreview();
       this.emit();
       return;
@@ -531,8 +604,10 @@ export class BbsStudioManager {
       this.activeProject = this.projects[0];
       setActiveBbsProjectId(this.activeProject.id, this.currentWorldId);
       this.selectedActorId = this.activeProject.actors[0]?.id ?? null;
+      this.selectedPropId = this.activeProject.props?.[0]?.id ?? null;
       this.selectedKeyframeId = this.activeProject.cameraKeyframes[0]?.id ?? null;
       this.rebuildActorRigs();
+      this.rebuildPropMeshes();
       this.rebuildPathPreview();
     }
     this.emit();
@@ -830,6 +905,50 @@ export class BbsStudioManager {
     return out;
   }
 
+  public getDamageableActorRaycastMeshes(): THREE.Mesh[] {
+    const out: THREE.Mesh[] = [];
+    for (const actor of this.activeProject.actors) {
+      if (!actor.visible || !actor.damageable) continue;
+      if (this.recordingReplay && actor.id === this.recordingActorId) continue;
+      const rig = this.actorRigs.get(actor.id);
+      if (!rig || rig.dying) continue;
+      out.push(...rig.getRaycastMeshes(actor.id));
+    }
+    return out;
+  }
+
+  public hitActorById(
+    actorId: string,
+    dmg: number,
+    knockX = 0,
+    knockZ = 0
+  ): { hit: boolean; killed: boolean; name: string; hp: number; maxHp: number; pos: THREE.Vector3 | null } {
+    const actor = this.activeProject.actors.find((a) => a.id === actorId);
+    const rig = this.actorRigs.get(actorId);
+    if (!actor || !actor.damageable || !rig || rig.dying) {
+      return { hit: false, killed: false, name: actor?.name ?? 'Actor', hp: 0, maxHp: 20, pos: null };
+    }
+    const res = rig.triggerHurt(dmg, knockX, knockZ);
+    return {
+      hit: true,
+      killed: res.killed,
+      name: actor.name,
+      hp: res.hp,
+      maxHp: res.maxHp,
+      pos: rig.root.position.clone(),
+    };
+  }
+
+  public resetActorHealth(actorId?: string): void {
+    if (actorId) {
+      this.actorRigs.get(actorId)?.resetHealth();
+      return;
+    }
+    for (const rig of this.actorRigs.values()) {
+      rig.resetHealth();
+    }
+  }
+
   public syncBoneHighlights(): void {
     const show = this.open && this.activeTab === 'animation';
     for (const [id, rig] of this.actorRigs.entries()) {
@@ -854,12 +973,335 @@ export class BbsStudioManager {
     if (!actor) return;
     const forceSkin = patch.customSkinDataUrl !== undefined || patch.skin !== undefined;
     Object.assign(actor, patch);
+    if (patch.damageable !== undefined) {
+      this.resetActorHealth(id);
+    }
     if (patch.customPose) {
       actor.customPose = this.cloneBonePose(patch.customPose);
     }
     this.syncActorRigVisuals(actor, forceSkin);
     this.scheduleSave();
     this.emit();
+  }
+
+  // ---- Cube & Plane Props CRUD + Texture Management ----
+  private getPropsList(): BbsProp[] {
+    if (!this.activeProject.props) {
+      this.activeProject.props = [];
+    }
+    return this.activeProject.props;
+  }
+
+  public getSelectedProp(): BbsProp | null {
+    return this.getPropsList().find((p) => p.id === this.selectedPropId) ?? null;
+  }
+
+  public getPropMesh(id: string | null): THREE.Mesh | null {
+    if (!id) return null;
+    return this.propMeshes.get(id) ?? null;
+  }
+
+  public getAllPropRaycastMeshes(): THREE.Mesh[] {
+    const out: THREE.Mesh[] = [];
+    for (const prop of this.getPropsList()) {
+      if (!prop.visible) continue;
+      const mesh = this.propMeshes.get(prop.id);
+      if (mesh && mesh.visible) out.push(mesh);
+    }
+    return out;
+  }
+
+  public selectProp(id: string | null): void {
+    this.selectedPropId = id;
+    this.emit();
+  }
+
+  public spawnProp(
+    kind: BbsPropKind,
+    x: number,
+    y: number,
+    z: number,
+    yaw = 0
+  ): BbsProp {
+    const list = this.getPropsList();
+    const count = list.filter((p) => p.kind === kind).length + 1;
+    const prop: BbsProp = {
+      id: makeBbsId('prop'),
+      name: kind === 'cube' ? `Cube ${count}` : `Plane ${count}`,
+      kind,
+      visible: true,
+      x: Math.round(x * 100) / 100,
+      y: Math.round(y * 100) / 100,
+      z: Math.round(z * 100) / 100,
+      rx: 0,
+      ry: Math.round(yaw * 100) / 100,
+      rz: 0,
+      sx: 1,
+      sy: 1,
+      sz: 1,
+      color: kind === 'cube' ? '#ffffff' : '#f4f1ea',
+      textureSource: kind === 'cube' ? 'block' : 'color',
+      blockId: kind === 'cube' ? BlockId.OAK_PLANKS : BlockId.WHITE_WOOL,
+      keyframes: [],
+    };
+    list.push(prop);
+    this.selectedPropId = prop.id;
+    this.editingPropId = prop.id;
+    this.rebuildPropMeshes();
+    this.scheduleSave();
+    this.emit();
+    return prop;
+  }
+
+  public updateProp(id: string, patch: Partial<BbsProp>): void {
+    const prop = this.getPropsList().find((p) => p.id === id);
+    if (!prop) return;
+    Object.assign(prop, patch);
+    this.editingPropId = id;
+    this.rebuildPropMeshes();
+    this.scheduleSave();
+    this.emit();
+  }
+
+  public updateSelectedPropTransform(
+    pos: [number, number, number],
+    rot: [number, number, number],
+    scale: [number, number, number],
+    emitUi = true
+  ): void {
+    const prop = this.getSelectedProp();
+    if (!prop) return;
+    prop.x = Number.isFinite(pos[0]) ? pos[0] : prop.x;
+    prop.y = Number.isFinite(pos[1]) ? pos[1] : prop.y;
+    prop.z = Number.isFinite(pos[2]) ? pos[2] : prop.z;
+    prop.rx = Number.isFinite(rot[0]) ? rot[0] : prop.rx;
+    prop.ry = Number.isFinite(rot[1]) ? rot[1] : prop.ry;
+    prop.rz = Number.isFinite(rot[2]) ? rot[2] : prop.rz;
+    prop.sx = Number.isFinite(scale[0]) ? Math.max(0.05, scale[0]) : prop.sx;
+    prop.sy = Number.isFinite(scale[1]) ? Math.max(0.05, scale[1]) : prop.sy;
+    prop.sz = Number.isFinite(scale[2]) ? Math.max(0.05, scale[2]) : prop.sz;
+    this.editingPropId = prop.id;
+    this.scheduleSave();
+    if (emitUi) this.emit();
+  }
+
+  public duplicateProp(id: string): void {
+    const src = this.getPropsList().find((p) => p.id === id);
+    if (!src) return;
+    const copy: BbsProp = {
+      ...src,
+      id: makeBbsId('prop'),
+      name: `${src.name} Copy`,
+      x: src.x + 1.25,
+      keyframes: src.keyframes.map((k) => ({ ...k, id: makeBbsId('pkf') })),
+    };
+    this.getPropsList().push(copy);
+    this.selectedPropId = copy.id;
+    this.editingPropId = copy.id;
+    this.rebuildPropMeshes();
+    this.scheduleSave();
+    this.emit();
+  }
+
+  public deleteProp(id: string): void {
+    this.activeProject.props = this.getPropsList().filter((p) => p.id !== id);
+    if (this.selectedPropId === id) {
+      this.selectedPropId = this.activeProject.props[0]?.id ?? null;
+    }
+    if (this.editingPropId === id) this.editingPropId = null;
+    this.rebuildPropMeshes();
+    this.scheduleSave();
+    this.emit();
+  }
+
+  public addPropKeyframeForSelected(): void {
+    const prop = this.getSelectedProp();
+    if (!prop) return;
+    const t = Math.round(this.playhead * 100) / 100;
+    const kf = {
+      id: makeBbsId('pkf'),
+      time: t,
+      x: prop.x,
+      y: prop.y,
+      z: prop.z,
+      rx: prop.rx,
+      ry: prop.ry,
+      rz: prop.rz,
+      sx: prop.sx,
+      sy: prop.sy,
+      sz: prop.sz,
+    };
+    const existing = prop.keyframes.findIndex((k) => Math.abs(k.time - t) < 0.08);
+    if (existing >= 0) {
+      prop.keyframes[existing] = kf;
+    } else {
+      prop.keyframes.push(kf);
+      prop.keyframes.sort((a, b) => a.time - b.time);
+    }
+    this.scheduleSave();
+    this.emit();
+  }
+
+  public deletePropKeyframeForSelected(id: string): void {
+    const prop = this.getSelectedProp();
+    if (!prop) return;
+    prop.keyframes = prop.keyframes.filter((k) => k.id !== id);
+    this.scheduleSave();
+    this.emit();
+  }
+
+  public clearPropKeyframesForSelected(): void {
+    const prop = this.getSelectedProp();
+    if (!prop) return;
+    prop.keyframes = [];
+    this.scheduleSave();
+    this.emit();
+  }
+
+  private getOrCreatePropTexture(propId: string, dataUrl: string): THREE.Texture {
+    const cached = this.propCustomTextures.get(propId);
+    if (cached && cached.dataUrl === dataUrl) return cached.tex;
+    if (cached) cached.tex.dispose();
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 4;
+    canvas.height = 4;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
+    tex.generateMipmaps = false;
+
+    const applyImage = (img: HTMLImageElement) => {
+      const w = Math.max(1, img.naturalWidth || img.width || 64);
+      const h = Math.max(1, img.naturalHeight || img.height || 64);
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+      }
+      tex.needsUpdate = true;
+    };
+
+    const img = new Image();
+    img.onload = () => {
+      if (!this.disposed) applyImage(img);
+    };
+    img.src = dataUrl;
+    if (img.complete && img.naturalWidth > 0) {
+      applyImage(img);
+    }
+    this.propCustomTextures.set(propId, { dataUrl, tex });
+    return tex;
+  }
+
+  public rebuildPropMeshes(): void {
+    const props = this.getPropsList();
+    const keepIds = new Set(props.map((p) => p.id));
+
+    for (const [id, mesh] of this.propMeshes.entries()) {
+      if (!keepIds.has(id)) {
+        this.scene.remove(mesh);
+        mesh.geometry.dispose();
+        if (mesh.material instanceof THREE.Material) mesh.material.dispose();
+        this.propMeshes.delete(id);
+        this.propMeshMeta.delete(id);
+        const texEntry = this.propCustomTextures.get(id);
+        if (texEntry) {
+          texEntry.tex.dispose();
+          this.propCustomTextures.delete(id);
+        }
+      }
+    }
+
+    const atlas = this.getAtlasTexture();
+    const shadows = this.getShadowsEnabled();
+
+    for (const prop of props) {
+      const textureKey =
+        prop.textureSource === 'block'
+          ? `block:${prop.blockId ?? BlockId.OAK_PLANKS}`
+          : prop.textureSource === 'custom'
+            ? `custom:${prop.customTextureDataUrl?.length ?? 0}:${(prop.customTextureDataUrl ?? '').slice(-24)}`
+            : `color:${prop.color}`;
+      const existing = this.propMeshes.get(prop.id);
+      const prevMeta = this.propMeshMeta.get(prop.id);
+      if (existing && prevMeta && prevMeta.kind === prop.kind && prevMeta.textureKey === textureKey) {
+        existing.castShadow = shadows;
+        existing.receiveShadow = shadows;
+        existing.userData.bbsPropId = prop.id;
+        continue;
+      }
+
+      if (existing) {
+        this.scene.remove(existing);
+        existing.geometry.dispose();
+        if (existing.material instanceof THREE.Material) existing.material.dispose();
+      }
+
+      const geo =
+        prop.kind === 'cube'
+          ? new THREE.BoxGeometry(1, 1, 1)
+          : new THREE.PlaneGeometry(1, 1);
+
+      let mat: THREE.MeshStandardMaterial;
+      if (prop.textureSource === 'block') {
+        const blkId = prop.blockId ?? BlockId.OAK_PLANKS;
+        if (prop.kind === 'cube') {
+          applyCubeBlockUVs(geo as THREE.BoxGeometry, blkId);
+        } else {
+          applyPlaneBlockUVs(geo as THREE.PlaneGeometry, blkId);
+        }
+        mat = new THREE.MeshStandardMaterial({
+          map: atlas,
+          roughness: 0.85,
+          metalness: 0.04,
+          side: prop.kind === 'plane' ? THREE.DoubleSide : THREE.FrontSide,
+          transparent: blkId === BlockId.GLASS || blkId === BlockId.ICE || prop.kind === 'plane',
+          alphaTest: blkId === BlockId.GLASS || blkId === BlockId.BLUE_LEAVES ? 0.2 : 0,
+        });
+      } else if (prop.textureSource === 'custom' && prop.customTextureDataUrl) {
+        const tex = this.getOrCreatePropTexture(prop.id, prop.customTextureDataUrl);
+        mat = new THREE.MeshStandardMaterial({
+          map: tex,
+          roughness: 0.78,
+          metalness: 0.02,
+          side: prop.kind === 'plane' ? THREE.DoubleSide : THREE.FrontSide,
+          transparent: prop.kind === 'plane',
+          alphaTest: prop.kind === 'plane' ? 0.05 : 0,
+        });
+      } else {
+        mat = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(prop.color || '#ffffff'),
+          roughness: 0.82,
+          metalness: 0.04,
+          side: prop.kind === 'plane' ? THREE.DoubleSide : THREE.FrontSide,
+        });
+      }
+
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = shadows;
+      mesh.receiveShadow = shadows;
+      mesh.userData.bbsPropId = prop.id;
+      this.scene.add(mesh);
+      this.propMeshes.set(prop.id, mesh);
+      this.propMeshMeta.set(prop.id, { kind: prop.kind, textureKey });
+    }
+  }
+
+  public refreshPropTextures(): void {
+    const atlas = this.getAtlasTexture();
+    for (const prop of this.getPropsList()) {
+      if (prop.textureSource === 'block') {
+        const mesh = this.propMeshes.get(prop.id);
+        if (mesh && mesh.material instanceof THREE.MeshStandardMaterial) {
+          mesh.material.map = atlas;
+          mesh.material.needsUpdate = true;
+        }
+      }
+    }
   }
 
   public applyEmoteToSelected(emote: BbsEmotePreset): void {
@@ -1511,6 +1953,10 @@ export class BbsStudioManager {
     for (const rig of this.actorRigs.values()) {
       rig.setShadowsEnabled(on);
     }
+    for (const mesh of this.propMeshes.values()) {
+      mesh.castShadow = on;
+      mesh.receiveShadow = on;
+    }
   }
 
   public refreshHeldItems(): void {
@@ -1591,14 +2037,15 @@ export class BbsStudioManager {
     const showLabels = this.open && !this.hideUi && !this.playing;
     const atlas = this.getAtlasTexture();
 
-    // Show actors whenever Studio is open, during replay recording, OR when playing live in-game
+    // Show actors whenever Studio is open, during replay recording, playing live, OR when damageable in play mode
     const showActors = this.open || this.recordingReplay || this.playing;
 
     for (const actor of this.activeProject.actors) {
       const rig = this.actorRigs.get(actor.id);
       if (!rig) continue;
 
-      if (!showActors || !actor.visible) {
+      const visibleInMode = showActors || Boolean(actor.damageable);
+      if (!visibleInMode || !actor.visible) {
         rig.root.visible = false;
         continue;
       }
@@ -1679,6 +2126,55 @@ export class BbsStudioManager {
       });
     }
 
+    // Update Cube & Plane Props (visible whenever prop.visible is true, animated smoothly by keyframes)
+    let activeSelectMesh: THREE.Mesh | null = null;
+    for (const prop of this.getPropsList()) {
+      const mesh = this.propMeshes.get(prop.id);
+      if (!mesh) continue;
+      if (!prop.visible) {
+        mesh.visible = false;
+        continue;
+      }
+      mesh.visible = true;
+      const isActivelyEditingProp =
+        this.open &&
+        this.activeTab === 'props' &&
+        !this.playing &&
+        prop.id === this.editingPropId;
+      const tr = isActivelyEditingProp
+        ? prop
+        : samplePropKeyframes(prop.keyframes, this.playhead, prop);
+      mesh.position.set(tr.x, tr.y, tr.z);
+      mesh.rotation.set(tr.rx, tr.ry, tr.rz);
+      mesh.scale.set(
+        Math.max(0.05, tr.sx),
+        Math.max(0.05, tr.sy),
+        Math.max(0.05, tr.sz)
+      );
+      if (this.open && this.activeTab === 'props' && !this.hideUi && !this.playing && prop.id === this.selectedPropId) {
+        activeSelectMesh = mesh;
+      }
+    }
+
+    if (activeSelectMesh && this.selectedPropId) {
+      if (!this.propSelectBox || this.selectedPropBoxId !== this.selectedPropId) {
+        if (this.propSelectBox) {
+          this.scene.remove(this.propSelectBox);
+          this.propSelectBox.geometry.dispose();
+        }
+        const edges = new THREE.EdgesGeometry(activeSelectMesh.geometry);
+        this.propSelectBox = new THREE.LineSegments(edges, this.propSelectMat);
+        this.scene.add(this.propSelectBox);
+        this.selectedPropBoxId = this.selectedPropId;
+      }
+      this.propSelectBox.visible = true;
+      this.propSelectBox.position.copy(activeSelectMesh.position);
+      this.propSelectBox.rotation.copy(activeSelectMesh.rotation);
+      this.propSelectBox.scale.copy(activeSelectMesh.scale).multiplyScalar(1.02);
+    } else if (this.propSelectBox) {
+      this.propSelectBox.visible = false;
+    }
+
     if (playheadMoved && this.replayBlocksActive) {
       this.syncReplayBlocks(true);
     }
@@ -1703,6 +2199,23 @@ export class BbsStudioManager {
       rig.dispose();
     }
     this.actorRigs.clear();
+    for (const mesh of this.propMeshes.values()) {
+      this.scene.remove(mesh);
+      mesh.geometry.dispose();
+      if (mesh.material instanceof THREE.Material) mesh.material.dispose();
+    }
+    this.propMeshes.clear();
+    this.propMeshMeta.clear();
+    for (const entry of this.propCustomTextures.values()) {
+      entry.tex.dispose();
+    }
+    this.propCustomTextures.clear();
+    if (this.propSelectBox) {
+      this.scene.remove(this.propSelectBox);
+      this.propSelectBox.geometry.dispose();
+      this.propSelectBox = null;
+    }
+    this.propSelectMat.dispose();
     if (this.pathLine) {
       this.pathGroup.remove(this.pathLine);
       this.pathLine.geometry.dispose();

@@ -134,6 +134,7 @@ function GameShell() {
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [animateLookMode, setAnimateLookMode] = useState(false);
   const [bbs, setBbs] = useState<BbsStudioSnapshot | null>(null);
   const bbsOpenRef = useRef<boolean>(false);
   bbsOpenRef.current = Boolean(bbs?.open);
@@ -444,6 +445,14 @@ function GameShell() {
       onToggleVideoRecording: () => engineRef.current?.bbsToggleVideoRecording(),
       onFreeCamVert: (dir) => engineRef.current?.setFreeCamVertButton(dir),
       onNotifyToast: (msg) => engineRef.current?.notifyStatusToast(msg, 2.0),
+      onSpawnProp: (kind) => engineRef.current?.bbsSpawnProp(kind),
+      onSelectProp: (id) => engineRef.current?.bbsSelectProp(id),
+      onUpdateProp: (id, patch) => engineRef.current?.bbsUpdateProp(id, patch),
+      onDuplicateProp: (id) => engineRef.current?.bbsDuplicateProp(id),
+      onDeleteProp: (id) => engineRef.current?.bbsDeleteProp(id),
+      onAddPropKeyframe: () => engineRef.current?.bbsAddPropKeyframe(),
+      onDeletePropKeyframe: (id) => engineRef.current?.bbsDeletePropKeyframe(id),
+      onClearPropKeyframes: () => engineRef.current?.bbsClearPropKeyframes(),
     }),
     []
   );
@@ -509,7 +518,11 @@ function GameShell() {
             <MobileControls
               rotatedLandscape={isRotatedLandscape}
               isFlying={hud.isFlying || Boolean(bbs?.open && bbs.freeCam)}
-              disableLookLayer={Boolean(bbs?.open && bbs.activeTab === 'animation')}
+              disableLookLayer={Boolean(
+                bbs?.open &&
+                  (bbs.activeTab === 'animation' || bbs.activeTab === 'props') &&
+                  !animateLookMode
+              )}
               onMove={handleTouchMove}
               onLookDelta={handleTouchLook}
               onMineChange={handleTouchMine}
@@ -552,6 +565,8 @@ function GameShell() {
             selectedHotbarIndex={hud.selectedHotbarIndex}
             touchControlsEnabled={touchControlsEnabled}
             compactHeight={compactHeight}
+            animateLookMode={animateLookMode}
+            onToggleAnimateLookMode={() => setAnimateLookMode((v) => !v)}
             onSelectHotbar={(idx) => engineRef.current?.selectHotbarSlot(idx)}
             onDropItem={(entireStack) => engineRef.current?.dropHeldItem(entireStack)}
             actions={bbsActions}

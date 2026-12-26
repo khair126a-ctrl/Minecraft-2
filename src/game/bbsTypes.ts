@@ -17,7 +17,7 @@ export type BbsCameraInterp = 'catmull' | 'linear' | 'ease' | 'step';
 
 export type BbsAspectGuide = 'none' | 'thirds' | '16:9' | '2.39:1';
 
-export type BbsTab = 'projects' | 'actors' | 'model' | 'animation' | 'camera';
+export type BbsTab = 'projects' | 'actors' | 'props' | 'model' | 'animation' | 'camera';
 
 export type BbsBoneId = 'head' | 'torso' | 'rightArm' | 'leftArm' | 'rightLeg' | 'leftLeg';
 
@@ -133,6 +133,46 @@ export interface BbsActor {
   replayId: string | null;
   replayOffset: number; // start delay seconds
   replayLoop: boolean;
+  damageable?: boolean;
+}
+
+export type BbsPropKind = 'cube' | 'plane';
+
+export type BbsPropTextureSource = 'block' | 'custom' | 'color';
+
+export interface BbsPropKeyframe {
+  id: string;
+  time: number;
+  x: number;
+  y: number;
+  z: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  sx: number;
+  sy: number;
+  sz: number;
+}
+
+export interface BbsProp {
+  id: string;
+  name: string;
+  kind: BbsPropKind;
+  visible: boolean;
+  x: number;
+  y: number;
+  z: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  sx: number;
+  sy: number;
+  sz: number;
+  color: string;
+  textureSource: BbsPropTextureSource;
+  blockId?: BlockId;
+  customTextureDataUrl?: string;
+  keyframes: BbsPropKeyframe[];
 }
 
 export interface BbsCameraKeyframe {
@@ -163,6 +203,7 @@ export interface BbsProject {
   overrideTimeOfDay: boolean;
   timeOfDay: number; // 0..1 day progress
   actors: BbsActor[];
+  props?: BbsProp[];
   replays: BbsReplayClip[];
   cameraKeyframes: BbsCameraKeyframe[];
 }
@@ -183,6 +224,7 @@ export interface BbsStudioSnapshot {
   cameraRoll: number;
   cameraFov: number;
   selectedActorId: string | null;
+  selectedPropId: string | null;
   selectedBone: BbsBoneId;
   gizmoMode: BbsGizmoMode;
   selectedKeyframeId: string | null;
@@ -343,6 +385,49 @@ export const BBS_HELD_ITEMS: Array<{ id: ItemId | null; label: string }> = [
   { id: 'white_wool', label: 'White Wool' },
 ];
 
+export const BBS_PROP_BLOCK_PRESETS: Array<{ id: BlockId; label: string }> = [
+  { id: BlockId.GRASS, label: 'Grass' },
+  { id: BlockId.DIRT, label: 'Dirt' },
+  { id: BlockId.STONE, label: 'Stone' },
+  { id: BlockId.COBBLESTONE, label: 'Cobble' },
+  { id: BlockId.OAK_PLANKS, label: 'Oak Planks' },
+  { id: BlockId.OAK_LOG, label: 'Oak Log' },
+  { id: BlockId.CHERRY_PLANKS, label: 'Cherry' },
+  { id: BlockId.CHERRY_LOG, label: 'Cherry Log' },
+  { id: BlockId.BIRCH_PLANKS, label: 'Birch' },
+  { id: BlockId.SPRUCE_PLANKS, label: 'Spruce' },
+  { id: BlockId.DARK_OAK_PLANKS, label: 'Dark Oak' },
+  { id: BlockId.GLASS, label: 'Glass' },
+  { id: BlockId.BRICKS, label: 'Bricks' },
+  { id: BlockId.STONE_BRICKS, label: 'Stone Brick' },
+  { id: BlockId.GOLD_BLOCK, label: 'Gold' },
+  { id: BlockId.DIAMOND_BLOCK, label: 'Diamond' },
+  { id: BlockId.EMERALD_BLOCK, label: 'Emerald' },
+  { id: BlockId.IRON_BLOCK, label: 'Iron' },
+  { id: BlockId.LAPIS_BLOCK, label: 'Lapis' },
+  { id: BlockId.REDSTONE_BLOCK, label: 'Redstone' },
+  { id: BlockId.COPPER_BLOCK, label: 'Copper' },
+  { id: BlockId.OBSIDIAN, label: 'Obsidian' },
+  { id: BlockId.QUARTZ_BLOCK, label: 'Quartz' },
+  { id: BlockId.AMETHYST_BLOCK, label: 'Amethyst' },
+  { id: BlockId.BOOKSHELF, label: 'Bookshelf' },
+  { id: BlockId.CRAFTING_TABLE, label: 'Crafting' },
+  { id: BlockId.HAY_BALE, label: 'Hay Bale' },
+  { id: BlockId.MELON, label: 'Melon' },
+  { id: BlockId.PUMPKIN, label: 'Pumpkin' },
+  { id: BlockId.JACK_O_LANTERN, label: 'Jack o L.' },
+  { id: BlockId.GLOWSTONE, label: 'Glowstone' },
+  { id: BlockId.SAND, label: 'Sand' },
+  { id: BlockId.SANDSTONE, label: 'Sandstone' },
+  { id: BlockId.SNOW, label: 'Snow' },
+  { id: BlockId.ICE, label: 'Ice' },
+  { id: BlockId.NETHERRACK, label: 'Netherrack' },
+  { id: BlockId.NETHER_BRICKS, label: 'Nether Brk' },
+  { id: BlockId.WHITE_WOOL, label: 'Wool' },
+  { id: BlockId.TERRACOTTA, label: 'Terracotta' },
+  { id: BlockId.BLUE_LEAVES, label: 'Blue Leaf' },
+];
+
 export function makeBbsId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
@@ -373,6 +458,7 @@ export function createEmptyProject(name: string, worldSeed: number, worldId = ''
     overrideTimeOfDay: false,
     timeOfDay: 0.28,
     actors: [],
+    props: [],
     replays: [],
     cameraKeyframes: [],
   };
@@ -446,6 +532,62 @@ export function samplePoseKeyframes(
       const u = (time - a.time) / span;
       const smooth = u * u * (3 - 2 * u);
       return lerpBonePose(a.pose, b.pose, smooth);
+    }
+  }
+  return fallback;
+}
+
+export interface SampledPropTransform {
+  x: number;
+  y: number;
+  z: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  sx: number;
+  sy: number;
+  sz: number;
+}
+
+export function samplePropKeyframes(
+  keyframes: BbsPropKeyframe[],
+  time: number,
+  fallback: SampledPropTransform
+): SampledPropTransform {
+  if (!keyframes || keyframes.length === 0) return fallback;
+  const sorted = [...keyframes].sort((a, b) => a.time - b.time);
+  const pick = (k: BbsPropKeyframe): SampledPropTransform => ({
+    x: k.x,
+    y: k.y,
+    z: k.z,
+    rx: k.rx,
+    ry: k.ry,
+    rz: k.rz,
+    sx: k.sx,
+    sy: k.sy,
+    sz: k.sz,
+  });
+  if (time <= sorted[0].time) return pick(sorted[0]);
+  if (time >= sorted[sorted.length - 1].time) return pick(sorted[sorted.length - 1]);
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    if (time >= a.time && time <= b.time) {
+      const span = Math.max(0.0001, b.time - a.time);
+      const u = (time - a.time) / span;
+      const s = u * u * (3 - 2 * u);
+      const l = (p: number, q: number) => p + (q - p) * s;
+      return {
+        x: l(a.x, b.x),
+        y: l(a.y, b.y),
+        z: l(a.z, b.z),
+        rx: lerpAngleRad(a.rx, b.rx, s),
+        ry: lerpAngleRad(a.ry, b.ry, s),
+        rz: lerpAngleRad(a.rz, b.rz, s),
+        sx: l(a.sx, b.sx),
+        sy: l(a.sy, b.sy),
+        sz: l(a.sz, b.sz),
+      };
     }
   }
   return fallback;

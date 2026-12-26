@@ -10,6 +10,8 @@ import {
   BbsEmotePreset,
   BbsGizmoMode,
   BbsProject,
+  BbsProp,
+  BbsPropKind,
   BbsSkinPreset,
   BbsStudioSnapshot,
   BbsTab,
@@ -728,6 +730,7 @@ export class VoxelGameEngine {
       this.textureRevision = getTextureRevision();
       this.refreshHeldModel(true);
       this.bbs?.refreshHeldItems();
+      this.bbs?.refreshPropTextures();
       this.emitHud();
     });
 
@@ -1694,11 +1697,24 @@ export class VoxelGameEngine {
       -((clientY - rect.top) / rect.height) * 2 + 1
     );
     this.boneRaycaster.setFromCamera(this.bonePointerNdc, this.camera);
-    const meshes = this.bbs.getAllActorRaycastMeshes();
+    const actorMeshes = this.bbs.getAllActorRaycastMeshes();
+    const propMeshes = this.bbs.getAllPropRaycastMeshes();
+    const meshes = [...actorMeshes, ...propMeshes];
     if (meshes.length === 0) return false;
     const hits = this.boneRaycaster.intersectObjects(meshes, false);
     if (hits.length === 0) return false;
     const hitObj = hits[0].object;
+    const propId = hitObj.userData?.bbsPropId as string | undefined;
+    if (propId) {
+      this.bbs.selectProp(propId);
+      if (this.bbs.activeTab !== 'props') {
+        this.bbs.setTab('props');
+      }
+      this.syncBoneGizmo();
+      const pName = this.bbs.getSelectedProp()?.name ?? 'Prop';
+      this.showToast(`Selected ${pName}`, 1.2);
+      return true;
+    }
     const actorId = hitObj.userData?.bbsActorId as string | undefined;
     const bone = hitObj.userData?.bbsBone as BbsBoneId | undefined;
     if (!actorId || !bone) return false;
@@ -1707,6 +1723,7 @@ export class VoxelGameEngine {
     if (this.bbs.activeTab !== 'animation') {
       this.bbs.setTab('animation');
     }
+    this.syncBoneGizmo();
     this.showToast(`Selected ${bone}`, 1.2);
     return true;
   }
@@ -3362,6 +3379,41 @@ export class VoxelGameEngine {
           }
           return;
         }
+        // Check damageable BBS actors in play mode
+        if (this.bbs && (!this.bbs.open || this.bbs.recordingReplay)) {
+          const actorMeshes = this.bbs.getDamageableActorRaycastMeshes();
+          if (actorMeshes.length > 0) {
+            this.boneRaycaster.set(_vEyeOrigin, _vRayDir);
+            this.boneRaycaster.near = 0.1;
+            this.boneRaycaster.far = 4.2;
+            const hits = this.boneRaycaster.intersectObjects(actorMeshes, false);
+            if (hits.length > 0) {
+              const actorId = hits[0].object.userData?.bbsActorId as string | undefined;
+              if (actorId) {
+                const res = this.bbs.hitActorById(actorId, dmg, _vRayDir.x, _vRayDir.z);
+                if (res.hit) {
+                  this.swingTimer = 0.85;
+                  this.hitSoundCooldown = 0.32;
+                  soundEngine.playMobHit();
+                  if (res.killed && res.pos) {
+                    this.spawnBlockParticles(
+                      Math.floor(res.pos.x),
+                      Math.floor(res.pos.y + 0.8),
+                      Math.floor(res.pos.z),
+                      BlockId.WHITE_WOOL,
+                      12
+                    );
+                    soundEngine.playItemPop(0.06);
+                    this.showToast(`Defeated ${res.name}!`, 2.0);
+                  } else {
+                    this.showToast(`${res.name} (${res.hp}/${res.maxHp} HP)`, 1.4);
+                  }
+                  return;
+                }
+              }
+            }
+          }
+        }
       }
     }
 
@@ -3604,6 +3656,7 @@ export class VoxelGameEngine {
 
   public setBbsTab(tab: BbsTab): void {
     this.bbs?.setTab(tab);
+    this.syncBoneGizmo();
   }
 
   public setBbsDrawerExpanded(expanded: boolean): void {
@@ -3801,6 +3854,51 @@ export class VoxelGameEngine {
     this.bbs?.updateSelectedBoneVector(kind, bone, vec);
   }
 
+  public bbsSpawnProp(kind: BbsPropKind): void {
+    if (!this.bbs) return;
+    const dist = 3.2;
+    const sx = this.playerPos.x - Math.sin(this.yaw) * dist;
+    const sz = this.playerPos.z - Math.cos(this.yaw) * dist;
+    const sy = this.world.getSurfaceY(sx, sz) + (kind === 'cube' ? 0.5 : 1.0);
+    const faceYaw = this.yaw + Math.PI;
+    this.bbs.spawnProp(kind, sx, sy, sz, faceYaw);
+    this.syncBoneGizmo();
+    this.showToast(kind === 'cube' ? 'Spawned Cube' : 'Spawned Flat Plane', 1.4);
+  }
+
+  public bbsSelectProp(id: string | null): void {
+    this.bbs?.selectProp(id);
+    this.syncBoneGizmo();
+  }
+
+  public bbsUpdateProp(id: string, patch: Partial<BbsProp>): void {
+    this.bbs?.updateProp(id, patch);
+    this.syncBoneGizmo();
+  }
+
+  public bbsDuplicateProp(id: string): void {
+    this.bbs?.duplicateProp(id);
+    this.syncBoneGizmo();
+  }
+
+  public bbsDeleteProp(id: string): void {
+    this.bbs?.deleteProp(id);
+    this.syncBoneGizmo();
+  }
+
+  public bbsAddPropKeyframe(): void {
+    this.bbs?.addPropKeyframeForSelected();
+    this.showToast('Prop keyframe saved', 1.5);
+  }
+
+  public bbsDeletePropKeyframe(id: string): void {
+    this.bbs?.deletePropKeyframeForSelected(id);
+  }
+
+  public bbsClearPropKeyframes(): void {
+    this.bbs?.clearPropKeyframesForSelected();
+  }
+
   public setFreeCamVertButton(dir: -1 | 0 | 1): void {
     this.freeCamVertBtn = dir;
   }
@@ -3839,6 +3937,40 @@ export class VoxelGameEngine {
 
   private syncBoneGizmo(): void {
     if (!this.boneGizmo || !this.bbs) return;
+    const helper = this.boneGizmo.getHelper();
+    const editingProps =
+      this.mode === 'playing' &&
+      this.bbs.open &&
+      this.bbs.activeTab === 'props' &&
+      !this.bbs.playing &&
+      !this.bbs.recordingReplay &&
+      Boolean(this.bbs.selectedPropId);
+
+    if (editingProps) {
+      const propMesh = this.bbs.getPropMesh(this.bbs.selectedPropId);
+      if (!propMesh || !propMesh.visible) {
+        if (this.boneGizmo.object) this.boneGizmo.detach();
+        this.boneGizmo.enabled = false;
+        helper.visible = false;
+        return;
+      }
+      this.applyingGizmoChange = true;
+      if (this.lastGizmoMode !== this.bbs.gizmoMode) {
+        this.lastGizmoMode = this.bbs.gizmoMode;
+        this.boneGizmo.setMode(this.bbs.gizmoMode);
+      }
+      if (this.boneGizmo.space !== 'world') {
+        this.boneGizmo.setSpace('world');
+      }
+      if (!this.boneGizmoDragging && this.boneGizmo.object !== propMesh) {
+        this.boneGizmo.attach(propMesh);
+      }
+      this.boneGizmo.enabled = true;
+      helper.visible = true;
+      this.applyingGizmoChange = false;
+      return;
+    }
+
     const show =
       this.mode === 'playing' &&
       this.bbs.open &&
@@ -3847,7 +3979,6 @@ export class VoxelGameEngine {
       !this.bbs.recordingReplay &&
       Boolean(this.bbs.selectedActorId);
 
-    const helper = this.boneGizmo.getHelper();
     if (!show) {
       if (this.boneGizmo.object) this.boneGizmo.detach();
       this.boneGizmo.enabled = false;
@@ -3868,6 +3999,8 @@ export class VoxelGameEngine {
     if (this.lastGizmoMode !== this.bbs.gizmoMode) {
       this.lastGizmoMode = this.bbs.gizmoMode;
       this.boneGizmo.setMode(this.bbs.gizmoMode);
+    }
+    if (this.boneGizmo.space !== 'local') {
       this.boneGizmo.setSpace('local');
     }
     if (!this.boneGizmoDragging && this.boneGizmo.object !== pivot) {
@@ -3880,10 +4013,24 @@ export class VoxelGameEngine {
 
   private handleBoneGizmoChange(): void {
     if (this.applyingGizmoChange || !this.bbs || !this.boneGizmo.object) return;
+    const obj = this.boneGizmo.object;
+    if (this.bbs.activeTab === 'props' && this.bbs.selectedPropId) {
+      this.bbs.updateSelectedPropTransform(
+        [obj.position.x, obj.position.y, obj.position.z],
+        [obj.rotation.x, obj.rotation.y, obj.rotation.z],
+        [obj.scale.x, obj.scale.y, obj.scale.z],
+        false
+      );
+      const now = performance.now();
+      if (now - this.gizmoUiEmitAccum > 75) {
+        this.gizmoUiEmitAccum = now;
+        this.bbs.emit();
+      }
+      return;
+    }
     const actor = this.bbs.getSelectedActor();
     if (!actor) return;
     const bone = this.bbs.selectedBone;
-    const obj = this.boneGizmo.object;
     const mode = this.bbs.gizmoMode;
 
     if (mode === 'rotate') {

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Box,
   Camera,
   Check,
   ChevronDown,
@@ -11,8 +12,11 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileImage,
   Film,
   FolderOpen,
+  Hand,
+  ImagePlus,
   LocateFixed,
   Maximize2,
   Move,
@@ -25,6 +29,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  Swords,
   Trash2,
   Upload,
   UserPlus,
@@ -36,6 +41,7 @@ import {
   BBS_BONE_LIST,
   BBS_HELD_ITEMS,
   BBS_POSE_PRESETS,
+  BBS_PROP_BLOCK_PRESETS,
   BBS_SKIN_PRESETS,
   BbsActor,
   BbsAspectGuide,
@@ -45,6 +51,8 @@ import {
   BbsEmotePreset,
   BbsGizmoMode,
   BbsProject,
+  BbsProp,
+  BbsPropKind,
   BbsSkinPreset,
   BbsStudioSnapshot,
   BbsTab,
@@ -115,6 +123,14 @@ export interface BbsStudioActions {
   onToggleVideoRecording: () => void;
   onFreeCamVert: (dir: -1 | 0 | 1) => void;
   onNotifyToast: (msg: string) => void;
+  onSpawnProp: (kind: BbsPropKind) => void;
+  onSelectProp: (id: string | null) => void;
+  onUpdateProp: (id: string, patch: Partial<BbsProp>) => void;
+  onDuplicateProp: (id: string) => void;
+  onDeleteProp: (id: string) => void;
+  onAddPropKeyframe: () => void;
+  onDeletePropKeyframe: (id: string) => void;
+  onClearPropKeyframes: () => void;
 }
 
 interface BbsStudioOverlayProps {
@@ -124,6 +140,8 @@ interface BbsStudioOverlayProps {
   selectedHotbarIndex?: number;
   touchControlsEnabled?: boolean;
   compactHeight?: boolean;
+  animateLookMode?: boolean;
+  onToggleAnimateLookMode?: () => void;
   onSelectHotbar?: (idx: number) => void;
   onDropItem?: (entireStack?: boolean) => void;
   actions: BbsStudioActions;
@@ -212,19 +230,26 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
   selectedHotbarIndex = 0,
   touchControlsEnabled = false,
   compactHeight = false,
+  animateLookMode = false,
+  onToggleAnimateLookMode,
   onSelectHotbar,
   onDropItem,
   actions,
 }) => {
   const project = bbs.activeProject;
+  const projectProps = project.props ?? [];
   const selectedActor =
     project.actors.find((a) => a.id === bbs.selectedActorId) ?? null;
+  const selectedProp =
+    projectProps.find((p) => p.id === bbs.selectedPropId) ?? null;
 
   const [newProjectName, setNewProjectName] = useState('');
   const [firstProjectName, setFirstProjectName] = useState('');
   const [renameDraft, setRenameDraft] = useState(project.name);
   const [renamingActorId, setRenamingActorId] = useState<string | null>(null);
   const [actorRenameDraft, setActorRenameDraft] = useState('');
+  const [renamingPropId, setRenamingPropId] = useState<string | null>(null);
+  const [propRenameDraft, setPropRenameDraft] = useState('');
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -316,6 +341,67 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
       actions.onUpdateActor(actorId, { name: clean });
     }
     setRenamingActorId(null);
+  };
+
+  const commitPropRename = (propId: string) => {
+    const clean = propRenameDraft.trim().slice(0, 28);
+    if (clean) {
+      actions.onUpdateProp(propId, { name: clean });
+    }
+    setRenamingPropId(null);
+  };
+
+  const handlePropTextureUpload = (
+    e: React.ChangeEvent<HTMLInputElement>,
+    propId: string,
+    propName: string
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onerror = () => actions.onNotifyToast('Could not read image file');
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') return;
+      const rawDataUrl = reader.result;
+      const img = new Image();
+      img.onerror = () => {
+        actions.onUpdateProp(propId, {
+          textureSource: 'custom',
+          customTextureDataUrl: rawDataUrl,
+        });
+        actions.onNotifyToast(`Applied texture to ${propName}`);
+      };
+      img.onload = () => {
+        try {
+          const maxDim = 512;
+          const nw = img.naturalWidth || img.width || 256;
+          const nh = img.naturalHeight || img.height || 256;
+          const scale = Math.min(1, maxDim / Math.max(nw, nh));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(nw * scale));
+          canvas.height = Math.max(1, Math.round(nh * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('no ctx');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const pngUrl = canvas.toDataURL('image/png');
+          actions.onUpdateProp(propId, {
+            textureSource: 'custom',
+            customTextureDataUrl: pngUrl,
+          });
+          actions.onNotifyToast(`Texture applied to ${propName}!`);
+        } catch {
+          actions.onUpdateProp(propId, {
+            textureSource: 'custom',
+            customTextureDataUrl: rawDataUrl,
+          });
+          actions.onNotifyToast(`Texture applied to ${propName}!`);
+        }
+      };
+      img.src = rawDataUrl;
+    };
+    reader.readAsDataURL(file);
   };
 
   // First-project onboarding prompt when Studio has no saved projects yet
@@ -526,6 +612,7 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
   const tabs: Array<{ id: BbsTab; label: string; icon: React.ReactNode }> = [
     { id: 'projects', label: 'Projects', icon: <FolderOpen className="w-3.5 h-3.5" /> },
     { id: 'actors', label: 'Actors', icon: <Users className="w-3.5 h-3.5" /> },
+    { id: 'props', label: 'Props', icon: <Box className="w-3.5 h-3.5" /> },
     { id: 'model', label: 'Model', icon: <Sparkles className="w-3.5 h-3.5" /> },
     { id: 'animation', label: 'Animate', icon: <SlidersHorizontal className="w-3.5 h-3.5" /> },
     { id: 'camera', label: 'Camera', icon: <Camera className="w-3.5 h-3.5" /> },
@@ -618,6 +705,22 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
             <Video className="w-3.5 h-3.5" />
             <span className="hidden @xl:inline">FreeCam</span>
           </button>
+
+          {(bbs.activeTab === 'animation' || bbs.activeTab === 'props') && onToggleAnimateLookMode && (
+            <button
+              type="button"
+              onClick={onToggleAnimateLookMode}
+              className={`inline-flex items-center gap-1 px-2 py-1.5 rounded border text-[11px] font-semibold cursor-pointer shrink-0 ${
+                animateLookMode
+                  ? 'bg-[#17303A] border-[#56D8FF] text-[#8EE6FF]'
+                  : 'bg-[#1D222B] hover:bg-[#272D38] border-[#3A4250] text-[#D7DDE6]'
+              }`}
+              title={animateLookMode ? 'Drag screen to look around (tap to switch to Gizmo)' : 'Tap to look around while animating'}
+            >
+              <Hand className="w-3.5 h-3.5" />
+              <span>{animateLookMode ? 'Look ON' : 'Look'}</span>
+            </button>
+          )}
 
           {bbs.freeCam && (
             <div className="inline-flex items-center gap-0.5 shrink-0" data-no-ui-sound="true">
@@ -1167,6 +1270,23 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                           />
                           <span>Armor</span>
                         </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            actions.onUpdateActor(selectedActor.id, {
+                              damageable: !selectedActor.damageable,
+                            })
+                          }
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-bold cursor-pointer ${
+                            selectedActor.damageable
+                              ? 'bg-[#3A1619] border-[#E45252] text-[#FFD5D5]'
+                              : 'bg-[#1D222B] border-[#3A4250] text-[#B8C0CC] hover:bg-[#28303D]'
+                          }`}
+                          title="Allow player to hit & defeat this actor in Play Mode"
+                        >
+                          <Swords className="w-3 h-3" />
+                          <span>{selectedActor.damageable ? 'Hit ON' : 'Hit OFF'}</span>
+                        </button>
                       </div>
 
                       <div className="grid grid-cols-2 gap-1.5">
@@ -1264,6 +1384,384 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                           </button>
                         </span>
                       ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* PROPS TAB — 3D Cubes (Block/Gallery textures) & Flat Sheet Planes (Gallery/Color textures) + Keyframes */}
+            {bbs.activeTab === 'props' && (
+              <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-2.5">
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => actions.onSpawnProp('cube')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-[#2A3328] hover:bg-[#354133] border border-[#5B9A47] text-[11px] font-bold text-[#9AF082] cursor-pointer"
+                    >
+                      <Box className="w-3.5 h-3.5" />
+                      <span>+ Cube</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => actions.onSpawnProp('plane')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-[#17303A] hover:bg-[#1E404D] border border-[#56D8FF]/80 text-[11px] font-bold text-[#8EE6FF] cursor-pointer"
+                      title="Flat paper-sheet quad (not an airplane) — great for posters, cutouts, and images"
+                    >
+                      <FileImage className="w-3.5 h-3.5" />
+                      <span>+ Flat Plane</span>
+                    </button>
+                    <span className="text-[10px] text-[#8B95A5]">
+                      Paper-flat sheet or textured 3D cube
+                    </span>
+                  </div>
+
+                  {projectProps.length === 0 ? (
+                    <div className="p-3 rounded bg-[#1A1E25] border border-[#2C3340] text-[11px] text-[#8B95A5]">
+                      Spawn a Cube (apply Minecraft block or gallery textures) or a Flat Plane (paper sheet with any image from your gallery).
+                    </div>
+                  ) : (
+                    <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
+                      {projectProps.map((prop) => {
+                        const active = prop.id === bbs.selectedPropId;
+                        const isRenaming = renamingPropId === prop.id;
+                        return (
+                          <div
+                            key={prop.id}
+                            className={`flex items-center gap-1.5 px-2 py-1.5 rounded border ${
+                              active
+                                ? 'bg-[#172830] border-[#56D8FF]'
+                                : 'bg-[#1A1E25] border-[#2C3340]'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => actions.onSelectProp(prop.id)}
+                              className="flex-1 flex items-center gap-1.5 text-left min-w-0 cursor-pointer"
+                            >
+                              {prop.kind === 'cube' ? (
+                                <Box className="w-3 h-3 text-[#F2B138] shrink-0" />
+                              ) : (
+                                <FileImage className="w-3 h-3 text-[#56D8FF] shrink-0" />
+                              )}
+                              {isRenaming ? (
+                                <input
+                                  type="text"
+                                  value={propRenameDraft}
+                                  autoFocus
+                                  onClick={(e) => e.stopPropagation()}
+                                  onChange={(e) => setPropRenameDraft(e.target.value)}
+                                  onBlur={() => commitPropRename(prop.id)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') commitPropRename(prop.id);
+                                    if (e.key === 'Escape') setRenamingPropId(null);
+                                  }}
+                                  className="w-full px-1 py-0.5 rounded bg-[#0E1116] border border-[#56D8FF] text-[11px] text-[#F4F1EA] focus:outline-none"
+                                />
+                              ) : (
+                                <span className="truncate text-[11px] font-semibold text-[#F4F1EA]">
+                                  {prop.name}
+                                </span>
+                              )}
+                              <span className="text-[9px] font-mono text-[#7C8798] shrink-0">
+                                {prop.keyframes.length}kf
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRenamingPropId(prop.id);
+                                setPropRenameDraft(prop.name);
+                              }}
+                              className="p-1 rounded hover:bg-[#272D38] text-[#B8C0CC] cursor-pointer"
+                              title="Rename Prop"
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                actions.onUpdateProp(prop.id, { visible: !prop.visible })
+                              }
+                              className="p-1 rounded hover:bg-[#272D38] text-[#B8C0CC] cursor-pointer"
+                              title={prop.visible ? 'Hide' : 'Show'}
+                            >
+                              {prop.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => actions.onDuplicateProp(prop.id)}
+                              className="p-1 rounded hover:bg-[#272D38] text-[#B8C0CC] cursor-pointer"
+                              title="Duplicate"
+                            >
+                              <Copy className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => actions.onDeleteProp(prop.id)}
+                              className="p-1 rounded hover:bg-[#3A1619] text-[#FF8585] cursor-pointer"
+                              title="Delete"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Transform mode + Keyframes bar */}
+                  {selectedProp && (
+                    <div className="p-2 rounded bg-[#1A1E25] border border-[#2C3340] space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1">
+                          {([
+                            { id: 'translate' as BbsGizmoMode, label: 'Move', icon: <Move className="w-3 h-3" /> },
+                            { id: 'rotate' as BbsGizmoMode, label: 'Rotate', icon: <RotateCw className="w-3 h-3" /> },
+                            { id: 'scale' as BbsGizmoMode, label: 'Scale', icon: <Maximize2 className="w-3 h-3" /> },
+                          ]).map((t) => (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => actions.onSetGizmoMode(t.id)}
+                              className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[10px] font-semibold cursor-pointer ${
+                                bbs.gizmoMode === t.id
+                                  ? 'bg-[#17303A] border-[#56D8FF] text-[#8EE6FF]'
+                                  : 'bg-[#121418] border-[#343A46] text-[#B8C0CC]'
+                              }`}
+                            >
+                              {t.icon}
+                              <span>{t.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={actions.onAddPropKeyframe}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#2A3328] border border-[#5B9A47] text-[10px] font-bold text-[#9AF082] cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Set KF ({selectedProp.keyframes.length})</span>
+                          </button>
+                          {selectedProp.keyframes.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={actions.onClearPropKeyframes}
+                              className="p-1 rounded bg-[#121418] border border-[#343A46] text-[#FF8585] cursor-pointer"
+                              title="Clear Keyframes"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Numeric Position / Rotation / Scale inputs (zero limits!) */}
+                      {bbs.gizmoMode === 'translate' && (
+                        <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                          {(['x', 'y', 'z'] as const).map((axis) => (
+                            <label key={axis} className="flex flex-col gap-0.5 text-[#9BA5B4]">
+                              <span className="uppercase font-mono">{axis} Pos</span>
+                              <input
+                                type="number"
+                                step={0.1}
+                                value={Number(selectedProp[axis].toFixed(2))}
+                                onChange={(e) => {
+                                  const v = parseFloat(e.target.value);
+                                  if (Number.isFinite(v)) actions.onUpdateProp(selectedProp.id, { [axis]: v });
+                                }}
+                                className="px-1.5 py-1 rounded bg-[#0E1116] border border-[#343A46] text-[#F4F1EA] font-mono text-[10px]"
+                              />
+                            </label>
+                          ))}
+                        </div>
+                      )}
+                      {bbs.gizmoMode === 'rotate' && (
+                        <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                          {(['rx', 'ry', 'rz'] as const).map((axis) => {
+                            const deg = Math.round((selectedProp[axis] * 180) / Math.PI);
+                            return (
+                              <label key={axis} className="flex flex-col gap-0.5 text-[#9BA5B4]">
+                                <span className="uppercase font-mono">{axis[1]} Deg</span>
+                                <input
+                                  type="number"
+                                  step={5}
+                                  value={deg}
+                                  onChange={(e) => {
+                                    const d = parseFloat(e.target.value);
+                                    if (Number.isFinite(d)) {
+                                      actions.onUpdateProp(selectedProp.id, {
+                                        [axis]: (d * Math.PI) / 180,
+                                      });
+                                    }
+                                  }}
+                                  className="px-1.5 py-1 rounded bg-[#0E1116] border border-[#343A46] text-[#F4F1EA] font-mono text-[10px]"
+                                />
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {bbs.gizmoMode === 'scale' && (
+                        <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                          {(['sx', 'sy', 'sz'] as const).map((axis) => (
+                            <label key={axis} className="flex flex-col gap-0.5 text-[#9BA5B4]">
+                              <span className="uppercase font-mono">{axis[1]} Scale</span>
+                              <input
+                                type="number"
+                                step={0.1}
+                                min={0.05}
+                                value={Number(selectedProp[axis].toFixed(2))}
+                                onChange={(e) => {
+                                  const v = parseFloat(e.target.value);
+                                  if (Number.isFinite(v) && v >= 0.05) {
+                                    actions.onUpdateProp(selectedProp.id, { [axis]: v });
+                                  }
+                                }}
+                                className="px-1.5 py-1 rounded bg-[#0E1116] border border-[#343A46] text-[#F4F1EA] font-mono text-[10px]"
+                              />
+                            </label>
+                          ))}
+                        </div>
+                      )}
+
+                      {selectedProp.keyframes.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {selectedProp.keyframes.map((kf) => (
+                            <span
+                              key={kf.id}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#121418] border border-[#343A46] text-[9px] font-mono text-[#D7DDE6]"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => actions.onSetPlayhead(kf.time)}
+                                className="cursor-pointer hover:text-[#56D8FF]"
+                              >
+                                {formatTimecode(kf.time)}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => actions.onDeletePropKeyframe(kf.id)}
+                                className="text-[#9BA5B4] hover:text-[#FF8585] cursor-pointer"
+                              >
+                                <X className="w-2.5 h-2.5" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Right Column: Prop Textures (Gallery Upload / Minecraft Block / Color) */}
+                <div className="space-y-2">
+                  {selectedProp ? (
+                    <div className="p-2 rounded bg-[#1A1E25] border border-[#2C3340] space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-[#F4F1EA]">
+                          Texture — {selectedProp.name}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {(['custom', 'block', 'color'] as const).map((src) => (
+                            <button
+                              key={src}
+                              type="button"
+                              onClick={() =>
+                                actions.onUpdateProp(selectedProp.id, { textureSource: src })
+                              }
+                              className={`px-1.5 py-0.5 rounded border text-[9px] font-semibold uppercase cursor-pointer ${
+                                selectedProp.textureSource === src
+                                  ? 'bg-[#362E1D] border-[#F2B138] text-[#F2B138]'
+                                  : 'bg-[#121418] border-[#343A46] text-[#9BA5B4]'
+                              }`}
+                            >
+                              {src === 'custom' ? 'Gallery' : src}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Gallery Image Upload (direct overlay input for Android WebView compatibility) */}
+                      <div className="flex items-center gap-2">
+                        <div className="relative overflow-hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#2A3328] hover:bg-[#354133] border border-[#5B9A47] text-[10px] font-bold text-[#9AF082] cursor-pointer">
+                          <ImagePlus className="w-3.5 h-3.5" />
+                          <span>Upload From Gallery</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={(e) =>
+                              handlePropTextureUpload(e, selectedProp.id, selectedProp.name)
+                            }
+                            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                          />
+                        </div>
+                        {selectedProp.customTextureDataUrl && (
+                          <img
+                            src={selectedProp.customTextureDataUrl}
+                            alt="Prop texture"
+                            className="w-8 h-8 rounded border border-[#5B9A47] object-cover bg-[#0E1116]"
+                          />
+                        )}
+                      </div>
+
+                      {/* Minecraft Block Textures grid */}
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-semibold text-[#9BA5B4]">
+                          Block Textures
+                        </span>
+                        <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto pr-0.5">
+                          {BBS_PROP_BLOCK_PRESETS.map((blk) => {
+                            const active =
+                              selectedProp.textureSource === 'block' &&
+                              selectedProp.blockId === blk.id;
+                            return (
+                              <button
+                                key={blk.id}
+                                type="button"
+                                onClick={() =>
+                                  actions.onUpdateProp(selectedProp.id, {
+                                    textureSource: 'block',
+                                    blockId: blk.id,
+                                  })
+                                }
+                                className={`px-2 py-0.5 rounded border text-[10px] font-medium cursor-pointer ${
+                                  active
+                                    ? 'bg-[#362E1D] border-[#F2B138] text-[#F2B138]'
+                                    : 'bg-[#121418] border-[#343A46] text-[#B8C0CC] hover:bg-[#232934]'
+                                }`}
+                              >
+                                {blk.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Solid color picker */}
+                      <div className="flex items-center gap-2 text-[10px] text-[#9BA5B4]">
+                        <span>Solid Color:</span>
+                        <input
+                          type="color"
+                          value={selectedProp.color || '#ffffff'}
+                          onChange={(e) =>
+                            actions.onUpdateProp(selectedProp.id, {
+                              textureSource: 'color',
+                              color: e.target.value,
+                            })
+                          }
+                          className="w-7 h-5 rounded border border-[#343A46] bg-transparent cursor-pointer"
+                        />
+                        <span className="font-mono text-[#D7DDE6]">
+                          {selectedProp.color}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="p-2.5 rounded bg-[#1A1E25] border border-[#2C3340] text-[11px] text-[#8B95A5]">
+                      Select or spawn a Cube or Flat Plane to apply gallery images, block textures, or animate keyframes.
                     </div>
                   )}
                 </div>

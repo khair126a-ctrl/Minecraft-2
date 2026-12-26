@@ -442,6 +442,17 @@ export class SteveCharacterRig {
   private customSkinImg: HTMLImageElement | null = null;
   private shadowsEnabled = false;
 
+  // Damageable actor state (enabled via BBS Actors "Damageable" toggle)
+  public hp = 20;
+  public maxHp = 20;
+  public hurtTimer = 0;
+  public dying = false;
+  public deathTimer = 0;
+  private hurtOffsetX = 0;
+  private hurtOffsetZ = 0;
+  private hurtVelX = 0;
+  private hurtVelZ = 0;
+
   constructor(shadowsEnabled: boolean) {
     this.shadowsEnabled = shadowsEnabled;
     this.skinCanvas = buildClassicSteveSkinCanvas();
@@ -841,8 +852,82 @@ export class SteveCharacterRig {
     }
   }
 
+  public triggerHurt(
+    dmg: number,
+    knockX = 0,
+    knockZ = 0
+  ): { killed: boolean; hp: number; maxHp: number } {
+    if (this.dying) return { killed: false, hp: 0, maxHp: this.maxHp };
+    this.hp = Math.max(0, this.hp - Math.max(1, dmg));
+    this.hurtTimer = 0.34;
+    this.hurtVelX = knockX * 3.2;
+    this.hurtVelZ = knockZ * 3.2;
+    if (this.hp <= 0) {
+      this.dying = true;
+      this.deathTimer = 0;
+      return { killed: true, hp: 0, maxHp: this.maxHp };
+    }
+    return { killed: false, hp: this.hp, maxHp: this.maxHp };
+  }
+
+  public resetHealth(): void {
+    this.hp = this.maxHp;
+    this.hurtTimer = 0;
+    this.dying = false;
+    this.deathTimer = 0;
+    this.hurtOffsetX = 0;
+    this.hurtOffsetZ = 0;
+    this.hurtVelX = 0;
+    this.hurtVelZ = 0;
+    this.root.rotation.z = 0;
+    this.skinMaterial.emissive.setHex(0x000000);
+    this.skinMaterial.emissiveIntensity = 0;
+  }
+
   public update(dt: number, state: SteveAnimationState): void {
-    this.root.position.set(state.x, state.y, state.z);
+    // Tick Minecraft-style hurt flash, knockback spring, and sideways death fall
+    if (this.hurtTimer > 0) {
+      this.hurtTimer = Math.max(0, this.hurtTimer - dt);
+      const t = this.hurtTimer / 0.34;
+      this.skinMaterial.emissive.setHex(0xff1e1e);
+      this.skinMaterial.emissiveIntensity = t * 0.85;
+    } else if (this.dying) {
+      this.skinMaterial.emissive.setHex(0xff1e1e);
+      this.skinMaterial.emissiveIntensity = 0.4;
+    } else if (this.skinMaterial.emissiveIntensity > 0) {
+      this.skinMaterial.emissive.setHex(0x000000);
+      this.skinMaterial.emissiveIntensity = 0;
+    }
+
+    if (Math.abs(this.hurtOffsetX) > 0.001 || Math.abs(this.hurtVelX) > 0.001) {
+      this.hurtOffsetX += this.hurtVelX * dt;
+      this.hurtVelX = THREE.MathUtils.damp(this.hurtVelX, 0, 12, dt);
+      this.hurtOffsetX = THREE.MathUtils.damp(this.hurtOffsetX, 0, 6, dt);
+    } else {
+      this.hurtOffsetX = 0;
+    }
+    if (Math.abs(this.hurtOffsetZ) > 0.001 || Math.abs(this.hurtVelZ) > 0.001) {
+      this.hurtOffsetZ += this.hurtVelZ * dt;
+      this.hurtVelZ = THREE.MathUtils.damp(this.hurtVelZ, 0, 12, dt);
+      this.hurtOffsetZ = THREE.MathUtils.damp(this.hurtOffsetZ, 0, 6, dt);
+    } else {
+      this.hurtOffsetZ = 0;
+    }
+
+    if (this.dying) {
+      this.deathTimer = Math.min(0.45, this.deathTimer + dt);
+      const p = this.deathTimer / 0.45;
+      const eased = 1 - Math.pow(1 - p, 2);
+      this.root.rotation.z = eased * (Math.PI * 0.48);
+    } else if (this.root.rotation.z !== 0) {
+      this.root.rotation.z = 0;
+    }
+
+    this.root.position.set(
+      state.x + this.hurtOffsetX,
+      state.y,
+      state.z + this.hurtOffsetZ
+    );
     this.root.rotation.y = state.yaw;
 
     // Direct BBS bone pose editor override (rotation + position + scale per bone)
