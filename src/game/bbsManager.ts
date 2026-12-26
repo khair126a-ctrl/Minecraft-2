@@ -1494,7 +1494,7 @@ export class BbsStudioManager {
   private syncActorRigVisuals(actor: BbsActor, forceSkin = false): void {
     const rig = this.actorRigs.get(actor.id);
     if (!rig) return;
-    rig.root.scale.setScalar(THREE.MathUtils.clamp(actor.scale, 0.35, 2.5));
+    rig.root.scale.setScalar(Math.max(0.05, Number.isFinite(actor.scale) ? actor.scale : 1));
     rig.setSkin(actor.skin, actor.customSkinDataUrl, forceSkin);
     rig.setArmorVisible(actor.wearArmor);
     rig.setLabel(actor.name);

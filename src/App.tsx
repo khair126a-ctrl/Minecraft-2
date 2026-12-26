@@ -505,10 +505,11 @@ function GameShell() {
           touchControlsEnabled &&
           !settingsOpen &&
           !commandOpen &&
-          (!bbs?.open || bbs.recordingReplay || (bbs.freeCam && bbs.activeTab !== 'animation')) && (
+          (!bbs?.open || bbs.freeCam || bbs.recordingReplay) && (
             <MobileControls
               rotatedLandscape={isRotatedLandscape}
               isFlying={hud.isFlying || Boolean(bbs?.open && bbs.freeCam)}
+              disableLookLayer={Boolean(bbs?.open && bbs.activeTab === 'animation')}
               onMove={handleTouchMove}
               onLookDelta={handleTouchLook}
               onMineChange={handleTouchMine}

@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, Box, Pickaxe } from 'lucide-react';
 interface MobileControlsProps {
   rotatedLandscape: boolean;
   isFlying?: boolean;
+  disableLookLayer?: boolean;
   onMove: (x: number, y: number, sprint: boolean) => void;
   onLookDelta: (dx: number, dy: number) => void;
   onMineChange: (active: boolean) => void;
@@ -32,6 +33,7 @@ function isPointInsideRect(x: number, y: number, rect: DOMRect, pad = 12): boole
 export const MobileControls: React.FC<MobileControlsProps> = ({
   rotatedLandscape,
   isFlying = false,
+  disableLookLayer = false,
   onMove,
   onLookDelta,
   onMineChange,
@@ -64,6 +66,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   // Latest prop refs so native listeners never rebind mid-touch
   const rotatedRef = useRef(rotatedLandscape);
   const isFlyingRef = useRef(isFlying);
+  const disableLookRef = useRef(disableLookLayer);
   const onMoveRef = useRef(onMove);
   const onLookDeltaRef = useRef(onLookDelta);
   const onMineChangeRef = useRef(onMineChange);
@@ -73,6 +76,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 
   rotatedRef.current = rotatedLandscape;
   isFlyingRef.current = isFlying;
+  disableLookRef.current = disableLookLayer;
   onMoveRef.current = onMove;
   onLookDeltaRef.current = onLookDelta;
   onMineChangeRef.current = onMineChange;
@@ -300,6 +304,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     };
 
     const onLookTouchStart = (e: TouchEvent) => {
+      if (disableLookRef.current) return;
       if (e.cancelable) e.preventDefault();
       lastTouchMs.current = Date.now();
       reconcileTouches(e.touches);
@@ -495,8 +500,11 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     <>
       <div
         ref={lookLayerRef}
-        className="absolute inset-0 z-[6] touch-none select-none"
+        className={`absolute inset-0 z-[6] touch-none select-none ${
+          disableLookLayer ? 'pointer-events-none' : ''
+        }`}
         onMouseDown={(e) => {
+          if (disableLookRef.current) return;
           if (!isRealMouseEvent() || e.button !== 0) return;
           mouseMode.current = 'look';
           lookLastPos.current = { x: e.clientX, y: e.clientY };

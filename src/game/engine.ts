@@ -3809,12 +3809,20 @@ export class VoxelGameEngine {
     this.showToast(message, duration);
   }
 
-  private getBoneRestPos(bone: BbsBoneId, pose: BbsBonePose): [number, number, number] {
+  private getBoneRestPos(
+    bone: BbsBoneId,
+    pose: BbsBonePose,
+    mode: BbsGizmoMode = 'rotate'
+  ): [number, number, number] {
     const PX = 1.95 / 32;
     const torsoPitch = pose.torsoPitch ?? 0;
     const crouchHipShift = Math.max(0, -torsoPitch) * 3.8 * PX;
     switch (bone) {
       case 'torso':
+        // Translating torso moves bodyTiltGroup (whole body including legs)
+        if (mode === 'translate') {
+          return [0, 12 * PX + pose.bodyY, 0];
+        }
         return [0, -Math.abs(torsoPitch) * 0.9 * PX, crouchHipShift];
       case 'head':
         return [0, (12 - Math.max(0, -torsoPitch) * 1.4) * PX, 0];
@@ -3848,7 +3856,7 @@ export class VoxelGameEngine {
     }
 
     const rig = this.bbs.getActorRig(this.bbs.selectedActorId);
-    const pivot = rig?.getBonePivot(this.bbs.selectedBone) ?? null;
+    const pivot = rig?.getBonePivot(this.bbs.selectedBone, this.bbs.gizmoMode) ?? null;
     if (!pivot) {
       if (this.boneGizmo.object) this.boneGizmo.detach();
       this.boneGizmo.enabled = false;
@@ -3896,28 +3904,16 @@ export class VoxelGameEngine {
         this.bbs.updateSelectedBonePoseDirect({ lLegX: rx, lLegZ: rz });
       }
     } else if (mode === 'translate') {
-      const [bx, by, bz] = this.getBoneRestPos(bone, actor.customPose);
-      this.bbs.updateSelectedBoneVector(
-        'pos',
-        bone,
-        [
-          THREE.MathUtils.clamp(obj.position.x - bx, -1.5, 1.5),
-          THREE.MathUtils.clamp(obj.position.y - by, -1.5, 1.5),
-          THREE.MathUtils.clamp(obj.position.z - bz, -1.5, 1.5),
-        ],
-        false
-      );
+      const [bx, by, bz] = this.getBoneRestPos(bone, actor.customPose, mode);
+      const dx = Number.isFinite(obj.position.x - bx) ? obj.position.x - bx : 0;
+      const dy = Number.isFinite(obj.position.y - by) ? obj.position.y - by : 0;
+      const dz = Number.isFinite(obj.position.z - bz) ? obj.position.z - bz : 0;
+      this.bbs.updateSelectedBoneVector('pos', bone, [dx, dy, dz], false);
     } else if (mode === 'scale') {
-      this.bbs.updateSelectedBoneVector(
-        'scale',
-        bone,
-        [
-          THREE.MathUtils.clamp(obj.scale.x, 0.25, 3.0),
-          THREE.MathUtils.clamp(obj.scale.y, 0.25, 3.0),
-          THREE.MathUtils.clamp(obj.scale.z, 0.25, 3.0),
-        ],
-        false
-      );
+      const sx = Number.isFinite(obj.scale.x) ? Math.max(0.05, obj.scale.x) : 1;
+      const sy = Number.isFinite(obj.scale.y) ? Math.max(0.05, obj.scale.y) : 1;
+      const sz = Number.isFinite(obj.scale.z) ? Math.max(0.05, obj.scale.z) : 1;
+      this.bbs.updateSelectedBoneVector('scale', bone, [sx, sy, sz], false);
     }
 
     // Throttled live UI sync so Animate sliders/values track the 3D gizmo smoothly

@@ -6,5 +6,13 @@
   "display": "fullscreen",
   "orientation": "landscape",
   "background_color": "#121418",
-  "theme_color": "#121418"
+  "theme_color": "#121418",
+  "icons": [
+    {
+      "src": "/app-logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
 }

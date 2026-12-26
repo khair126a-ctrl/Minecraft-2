@@ -138,7 +138,7 @@ const BONE_SLIDERS: Array<{
   max: number;
   step: number;
 }> = [
-  { key: 'bodyY', label: 'Body Y', min: -0.9, max: 1.2, step: 0.02 },
+  { key: 'bodyY', label: 'Body Y', min: -20, max: 60, step: 0.1 },
   { key: 'bodyPitch', label: 'Body Pitch', min: -1.6, max: 1.6, step: 0.04 },
   { key: 'bodyYaw', label: 'Body Yaw', min: -3.14, max: 3.14, step: 0.05 },
   { key: 'torsoPitch', label: 'Torso Lean', min: -1.2, max: 0.9, step: 0.04 },
@@ -1089,25 +1089,35 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                       <div className="flex flex-wrap items-center gap-1">
                         {BBS_SKIN_PRESETS.map((s) =>
                           s.id === 'custom' ? (
-                            <label
+                            <div
                               key={s.id}
-                              className={`relative inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer ${
+                              className={`relative overflow-hidden inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer ${
                                 selectedActor.skin === 'custom'
                                   ? 'bg-[#362E1D] border-[#F2B138] text-[#F2B138]'
                                   : 'bg-[#121418] hover:bg-[#1E222A] border-[#343A46] text-[#B8C0CC]'
                               }`}
                             >
-                              <Upload className="w-2.5 h-2.5" />
-                              <span>Upload Skin</span>
+                              {selectedActor.customSkinDataUrl ? (
+                                <img
+                                  src={selectedActor.customSkinDataUrl}
+                                  alt="Skin"
+                                  className="w-3.5 h-3.5 rounded-[2px] border border-[#5A6270] object-cover"
+                                  style={{ imageRendering: 'pixelated' }}
+                                />
+                              ) : (
+                                <Upload className="w-2.5 h-2.5" />
+                              )}
+                              <span>{selectedActor.skin === 'custom' && selectedActor.customSkinDataUrl ? 'Change Skin' : 'Upload Skin'}</span>
                               <input
                                 type="file"
-                                accept="image/png,image/webp,image/jpeg,image/*"
-                                className="sr-only"
+                                accept="image/*"
+                                aria-label="Upload custom skin image"
+                                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
                                 onChange={(e) =>
                                   handleSkinUpload(e, selectedActor.id, selectedActor.name)
                                 }
                               />
-                            </label>
+                            </div>
                           ) : (
                             <button
                               key={s.id}
@@ -1132,13 +1142,13 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                           <span className="shrink-0">Scale {selectedActor.scale.toFixed(1)}x</span>
                           <input
                             type="range"
-                            min={0.5}
-                            max={2.0}
+                            min={0.1}
+                            max={Math.max(8, Math.ceil(selectedActor.scale + 2))}
                             step={0.1}
                             value={selectedActor.scale}
                             onChange={(e) =>
                               actions.onUpdateActor(selectedActor.id, {
-                                scale: Number(e.target.value),
+                                scale: Math.max(0.05, Number(e.target.value)),
                               })
                             }
                             className="w-full accent-[#F2B138]"
@@ -1484,60 +1494,92 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                           })}
 
                         {mode === 'translate' &&
-                          (['X', 'Y', 'Z'] as const).map((axis, idx) => (
-                            <label
-                              key={axis}
-                              className="flex flex-col gap-1 px-2.5 py-1.5 rounded bg-[#1A1E25] border border-[#2C3340] text-[10px] text-[#D7DDE6]"
-                            >
-                              <div className="flex items-center justify-between">
-                                <span className="font-semibold">{axis} Offset</span>
-                                <span className="font-mono text-[#56D8FF]">
-                                  {posVec[idx].toFixed(2)}m
-                                </span>
+                          (['X', 'Y', 'Z'] as const).map((axis, idx) => {
+                            const val = posVec[idx];
+                            const sliderMin = Math.min(-25, Math.floor(val - 10));
+                            const sliderMax = Math.max(60, Math.ceil(val + 10));
+                            return (
+                              <div
+                                key={axis}
+                                className="flex flex-col gap-1 px-2.5 py-1.5 rounded bg-[#1A1E25] border border-[#2C3340] text-[10px] text-[#D7DDE6]"
+                              >
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <span className="font-semibold">
+                                    {axis} {bone === 'torso' ? 'Body' : 'Offset'}
+                                  </span>
+                                  <input
+                                    type="number"
+                                    step={0.1}
+                                    value={Number(val.toFixed(2))}
+                                    onChange={(e) => {
+                                      const parsed = Number(e.target.value);
+                                      if (!Number.isFinite(parsed)) return;
+                                      const next: [number, number, number] = [posVec[0], posVec[1], posVec[2]];
+                                      next[idx] = parsed;
+                                      actions.onUpdateBoneVector('pos', bone, next);
+                                    }}
+                                    className="w-16 px-1.5 py-0.5 rounded bg-[#101318] border border-[#343A46] font-mono text-right text-[#56D8FF]"
+                                  />
+                                </div>
+                                <input
+                                  type="range"
+                                  min={sliderMin}
+                                  max={sliderMax}
+                                  step={0.05}
+                                  value={val}
+                                  onChange={(e) => {
+                                    const next: [number, number, number] = [posVec[0], posVec[1], posVec[2]];
+                                    next[idx] = Number(e.target.value);
+                                    actions.onUpdateBoneVector('pos', bone, next);
+                                  }}
+                                  className="w-full accent-[#56D8FF] cursor-pointer"
+                                />
                               </div>
-                              <input
-                                type="range"
-                                min={-1.0}
-                                max={1.0}
-                                step={0.02}
-                                value={posVec[idx]}
-                                onChange={(e) => {
-                                  const next: [number, number, number] = [posVec[0], posVec[1], posVec[2]];
-                                  next[idx] = Number(e.target.value);
-                                  actions.onUpdateBoneVector('pos', bone, next);
-                                }}
-                                className="w-full accent-[#56D8FF] cursor-pointer"
-                              />
-                            </label>
-                          ))}
+                            );
+                          })}
 
                         {mode === 'scale' &&
-                          (['X', 'Y', 'Z'] as const).map((axis, idx) => (
-                            <label
-                              key={axis}
-                              className="flex flex-col gap-1 px-2.5 py-1.5 rounded bg-[#1A1E25] border border-[#2C3340] text-[10px] text-[#D7DDE6]"
-                            >
-                              <div className="flex items-center justify-between">
-                                <span className="font-semibold">{axis} Scale</span>
-                                <span className="font-mono text-[#8DE276]">
-                                  {scaleVec[idx].toFixed(2)}x
-                                </span>
+                          (['X', 'Y', 'Z'] as const).map((axis, idx) => {
+                            const val = scaleVec[idx];
+                            const sliderMax = Math.max(8, Math.ceil(val + 2));
+                            return (
+                              <div
+                                key={axis}
+                                className="flex flex-col gap-1 px-2.5 py-1.5 rounded bg-[#1A1E25] border border-[#2C3340] text-[10px] text-[#D7DDE6]"
+                              >
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <span className="font-semibold">{axis} Scale</span>
+                                  <input
+                                    type="number"
+                                    min={0.05}
+                                    step={0.1}
+                                    value={Number(val.toFixed(2))}
+                                    onChange={(e) => {
+                                      const parsed = Number(e.target.value);
+                                      if (!Number.isFinite(parsed)) return;
+                                      const next: [number, number, number] = [scaleVec[0], scaleVec[1], scaleVec[2]];
+                                      next[idx] = Math.max(0.05, parsed);
+                                      actions.onUpdateBoneVector('scale', bone, next);
+                                    }}
+                                    className="w-16 px-1.5 py-0.5 rounded bg-[#101318] border border-[#343A46] font-mono text-right text-[#8DE276]"
+                                  />
+                                </div>
+                                <input
+                                  type="range"
+                                  min={0.1}
+                                  max={sliderMax}
+                                  step={0.05}
+                                  value={val}
+                                  onChange={(e) => {
+                                    const next: [number, number, number] = [scaleVec[0], scaleVec[1], scaleVec[2]];
+                                    next[idx] = Math.max(0.05, Number(e.target.value));
+                                    actions.onUpdateBoneVector('scale', bone, next);
+                                  }}
+                                  className="w-full accent-[#8DE276] cursor-pointer"
+                                />
                               </div>
-                              <input
-                                type="range"
-                                min={0.25}
-                                max={2.5}
-                                step={0.05}
-                                value={scaleVec[idx]}
-                                onChange={(e) => {
-                                  const next: [number, number, number] = [scaleVec[0], scaleVec[1], scaleVec[2]];
-                                  next[idx] = Number(e.target.value);
-                                  actions.onUpdateBoneVector('scale', bone, next);
-                                }}
-                                className="w-full accent-[#8DE276] cursor-pointer"
-                              />
-                            </label>
-                          ))}
+                            );
+                          })}
                       </div>
 
                       {/* Pose Keyframe Timeline */}

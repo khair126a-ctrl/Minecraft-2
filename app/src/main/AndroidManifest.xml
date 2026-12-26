@@ -6,6 +6,8 @@
     <application
         android:allowBackup="true"
         android:hardwareAccelerated="true"
+        android:icon="@drawable/minecraft2_app_logo_1798275800617"
+        android:roundIcon="@drawable/minecraft2_app_logo_1798275800617"
         android:label="@string/app_name"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
         <activity

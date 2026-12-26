@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BbsBoneId, BbsBonePose, BbsSkinPreset } from './bbsTypes';
+import { BbsBoneId, BbsBonePose, BbsGizmoMode, BbsSkinPreset } from './bbsTypes';
 import { buildHeldItemMesh } from './models';
 import { NullableSlot } from './types';
 import { getCachedWebTextures, onWebTexturesReady } from './webTextures';
@@ -695,12 +695,13 @@ export class SteveCharacterRig {
     this.redrawSkin();
   }
 
-  public getBonePivot(bone: BbsBoneId): THREE.Group {
+  public getBonePivot(bone: BbsBoneId, mode: BbsGizmoMode = 'rotate'): THREE.Group {
     switch (bone) {
       case 'head':
         return this.headPivot;
       case 'torso':
-        return this.upperBodyPivot;
+        // Moving the torso moves the entire body (head, torso, arms & legs) together
+        return mode === 'translate' ? this.bodyTiltGroup : this.upperBodyPivot;
       case 'rightArm':
         return this.rightArmPivot;
       case 'leftArm':
@@ -864,11 +865,15 @@ export class SteveCharacterRig {
         else pivot.scale.set(1, 1, 1);
       };
 
-      this.bodyTiltGroup.position.set(0, 12 * PX + p.bodyY, 0);
+      // Moving torso shifts bodyTiltGroup so head, torso, arms & legs all move together
+      const torsoOffset = bp?.torso;
+      const bodyTx = torsoOffset ? torsoOffset[0] : 0;
+      const bodyTy = torsoOffset ? torsoOffset[1] : 0;
+      const bodyTz = torsoOffset ? torsoOffset[2] : 0;
+      this.bodyTiltGroup.position.set(bodyTx, 12 * PX + p.bodyY + bodyTy, bodyTz);
       this.bodyTiltGroup.rotation.set(p.bodyPitch, p.bodyYaw, 0);
 
-      const [tx, ty, tz] = addP('torso', 0, -Math.abs(torsoPitch) * 0.9 * PX, crouchHipShift);
-      this.upperBodyPivot.position.set(tx, ty, tz);
+      this.upperBodyPivot.position.set(0, -Math.abs(torsoPitch) * 0.9 * PX, crouchHipShift);
       this.upperBodyPivot.rotation.set(torsoPitch, torsoYaw, torsoRoll);
       applyS('torso', this.upperBodyPivot);
 
