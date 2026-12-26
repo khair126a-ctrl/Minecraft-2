@@ -505,7 +505,7 @@ function GameShell() {
           touchControlsEnabled &&
           !settingsOpen &&
           !commandOpen &&
-          (!bbs?.open || bbs.freeCam || bbs.recordingReplay) && (
+          (!bbs?.open || bbs.recordingReplay || (bbs.freeCam && bbs.activeTab !== 'animation')) && (
             <MobileControls
               rotatedLandscape={isRotatedLandscape}
               isFlying={hud.isFlying || Boolean(bbs?.open && bbs.freeCam)}
@@ -547,6 +547,12 @@ function GameShell() {
           <BbsStudioOverlay
             bbs={bbs}
             statusToast={hud.statusToast}
+            hotbar={hud.hotbar}
+            selectedHotbarIndex={hud.selectedHotbarIndex}
+            touchControlsEnabled={touchControlsEnabled}
+            compactHeight={compactHeight}
+            onSelectHotbar={(idx) => engineRef.current?.selectHotbarSlot(idx)}
+            onDropItem={(entireStack) => engineRef.current?.dropHeldItem(entireStack)}
             actions={bbsActions}
           />
         )}

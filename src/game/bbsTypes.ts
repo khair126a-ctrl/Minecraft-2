@@ -89,6 +89,18 @@ export interface BbsBlockEvent {
   nextBlockId: BlockId;
 }
 
+export interface BbsDropEvent {
+  t: number; // seconds from start of clip
+  itemId: ItemId;
+  count: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+}
+
 export interface BbsReplayClip {
   id: string;
   name: string;
@@ -96,6 +108,7 @@ export interface BbsReplayClip {
   createdAt: number;
   frames: BbsReplayFrame[];
   blockEvents?: BbsBlockEvent[];
+  dropEvents?: BbsDropEvent[];
 }
 
 export interface BbsActor {

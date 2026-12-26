@@ -50,7 +50,8 @@ import {
   BbsTab,
   formatTimecode,
 } from '../game/bbsTypes';
-import { ItemId } from '../game/types';
+import { ITEM_DEFS, ItemId, NullableSlot } from '../game/types';
+import { SlotCell } from './SlotCell';
 
 export interface BbsStudioActions {
   onClose: () => void;
@@ -119,6 +120,12 @@ export interface BbsStudioActions {
 interface BbsStudioOverlayProps {
   bbs: BbsStudioSnapshot;
   statusToast: string | null;
+  hotbar?: NullableSlot[];
+  selectedHotbarIndex?: number;
+  touchControlsEnabled?: boolean;
+  compactHeight?: boolean;
+  onSelectHotbar?: (idx: number) => void;
+  onDropItem?: (entireStack?: boolean) => void;
   actions: BbsStudioActions;
 }
 
@@ -201,6 +208,12 @@ function AspectGuideOverlay({ guide }: { guide: BbsAspectGuide }) {
 export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
   bbs,
   statusToast,
+  hotbar = [],
+  selectedHotbarIndex = 0,
+  touchControlsEnabled = false,
+  compactHeight = false,
+  onSelectHotbar,
+  onDropItem,
   actions,
 }) => {
   const project = bbs.activeProject;
@@ -213,7 +226,6 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
   const [renamingActorId, setRenamingActorId] = useState<string | null>(null);
   const [actorRenameDraft, setActorRenameDraft] = useState('');
   const importInputRef = useRef<HTMLInputElement | null>(null);
-  const skinInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setRenameDraft(project.name);
@@ -238,18 +250,29 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
     e.target.value = '';
   };
 
-  const handleSkinUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const targetActor = selectedActor;
+  const handleSkinUpload = (
+    e: React.ChangeEvent<HTMLInputElement>,
+    actorId: string,
+    actorName: string
+  ) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!targetActor || !file) return;
+    if (!file) return;
 
     const reader = new FileReader();
     reader.onerror = () => actions.onNotifyToast('Could not read skin file');
     reader.onload = () => {
       if (typeof reader.result !== 'string') return;
+      const rawDataUrl = reader.result;
       const img = new Image();
-      img.onerror = () => actions.onNotifyToast('Invalid skin image');
+      img.onerror = () => {
+        // Fallback: try raw data URL directly if canvas decoding fails
+        actions.onUpdateActor(actorId, {
+          skin: 'custom',
+          customSkinDataUrl: rawDataUrl,
+        });
+        actions.onNotifyToast(`Applied skin for ${actorName}`);
+      };
       img.onload = () => {
         try {
           const canvas = document.createElement('canvas');
@@ -261,6 +284,7 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
           const w = img.naturalWidth || img.width || 64;
           const h = img.naturalHeight || img.height || 64;
           if (Math.abs(w / Math.max(1, h) - 2) < 0.15) {
+            // Convert legacy 64x32 Minecraft skin layout to 64x64
             ctx.drawImage(img, 0, 0, w, h, 0, 0, 64, 32);
             ctx.drawImage(img, 0, h * 0.5, w * 0.25, h * 0.5, 16, 48, 16, 16);
             ctx.drawImage(img, w * (40 / 64), h * 0.5, w * 0.25, h * 0.5, 32, 48, 16, 16);
@@ -268,19 +292,20 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
             ctx.drawImage(img, 0, 0, w, h, 0, 0, 64, 64);
           }
           const normalizedUrl = canvas.toDataURL('image/png');
-          actions.onUpdateActor(targetActor.id, {
+          actions.onUpdateActor(actorId, {
             skin: 'custom',
             customSkinDataUrl: normalizedUrl,
           });
-          actions.onNotifyToast(`Updated skin for ${targetActor.name}`);
+          actions.onNotifyToast(`Skin uploaded for ${actorName}!`);
         } catch {
-          actions.onUpdateActor(targetActor.id, {
+          actions.onUpdateActor(actorId, {
             skin: 'custom',
-            customSkinDataUrl: reader.result as string,
+            customSkinDataUrl: rawDataUrl,
           });
+          actions.onNotifyToast(`Skin uploaded for ${actorName}!`);
         }
       };
-      img.src = reader.result;
+      img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
   };
@@ -401,13 +426,17 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
     );
   }
 
-  // Minimal Replay Recording mode (keeps mobile controls clear)
+  // Replay Recording mode — minimal top REC badge + full interactive Hotbar & Q Drop
   if (bbs.recordingReplay) {
+    const heldSlot = hotbar[selectedHotbarIndex] ?? null;
+    const heldDef = heldSlot ? ITEM_DEFS[heldSlot.itemId] : null;
+    const useCompactSlots = touchControlsEnabled || compactHeight;
+
     return (
       <>
         <AspectGuideOverlay guide={project.aspectGuide} />
         <div
-          className="fixed inset-x-0 top-0 pointer-events-none z-30 flex justify-center"
+          className="fixed inset-x-0 top-0 pointer-events-none z-30 flex flex-col items-center gap-1.5"
           style={{ paddingTop: 'calc(var(--sa-top) + 8px)' }}
         >
           <div className="pointer-events-auto inline-flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-[#2B1215]/95 border border-[#E45252] text-[#FFF1F1] shadow-lg">
@@ -424,7 +453,72 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
               <span>Stop</span>
             </button>
           </div>
+          {statusToast && (
+            <div className="px-2.5 py-1 rounded bg-[#121418]/92 border border-[#F2B138]/60 text-[11px] font-medium text-[#F4F1EA] shadow-lg">
+              {statusToast}
+            </div>
+          )}
         </div>
+
+        {/* Center Crosshair while recording */}
+        <div className="fixed inset-0 pointer-events-none z-10 flex items-center justify-center">
+          <div className="relative w-5 h-5 flex items-center justify-center">
+            <div className="w-3.5 h-0.5 bg-white/85 shadow-[0_0_2px_rgba(0,0,0,0.9)]" />
+            <div className="absolute w-0.5 h-3.5 bg-white/85 shadow-[0_0_2px_rgba(0,0,0,0.9)]" />
+          </div>
+        </div>
+
+        {/* Interactive Hotbar + Drop (Q) during recording */}
+        {hotbar.length > 0 && onSelectHotbar && (
+          <div
+            className="fixed inset-x-0 bottom-0 pointer-events-none z-30 flex flex-col items-center gap-1"
+            style={{ paddingBottom: 'max(8px, var(--sa-bottom))' }}
+          >
+            <div className="h-4 flex items-center">
+              {heldDef && (
+                <span className="px-2 py-0.5 rounded bg-[#121418]/85 border border-[#2C313B] text-[10px] font-medium text-[#F4F1EA]">
+                  {heldDef.name}
+                </span>
+              )}
+            </div>
+            <div className="pointer-events-auto flex items-center gap-1.5">
+              <div className="flex items-center gap-1 @3xl:gap-1.5 p-1 @3xl:p-1.5 rounded-xl bg-[#121418]/90 border border-[#363C48] shadow-2xl">
+                {hotbar.map((slot, idx) => (
+                  <SlotCell
+                    key={idx}
+                    slot={slot}
+                    selected={idx === selectedHotbarIndex}
+                    hotkeyLabel={touchControlsEnabled ? undefined : `${idx + 1}`}
+                    size={useCompactSlots ? 'xs' : 'md'}
+                    onClick={() => onSelectHotbar(idx)}
+                  />
+                ))}
+              </div>
+              {onDropItem && (
+                <button
+                  type="button"
+                  disabled={!heldSlot}
+                  onClick={(e) => onDropItem(e.shiftKey)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    if (heldSlot) onDropItem(true);
+                  }}
+                  className={`flex flex-col items-center justify-center rounded-xl border font-mono font-bold shadow-2xl transition-colors ${
+                    useCompactSlots ? 'w-9 h-10 text-xs' : 'w-11 h-12 text-sm'
+                  } ${
+                    heldSlot
+                      ? 'bg-[#261A1A]/92 hover:bg-[#3A2222] active:scale-95 border-[#8F4343] text-[#FFADAD] cursor-pointer'
+                      : 'bg-[#121418]/75 border-[#2A2F3A] text-[#5C6472] cursor-default opacity-65'
+                  }`}
+                  title="Drop Held Item onto floor (Q)"
+                  aria-label="Drop Held Item (Q)"
+                >
+                  <span>Q</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </>
     );
   }
@@ -447,13 +541,6 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
         accept=".json,application/json"
         className="hidden"
         onChange={handleImportFile}
-      />
-      <input
-        ref={skinInputRef}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        onChange={handleSkinUpload}
       />
 
       {/* Top Transport Bar */}
@@ -1000,26 +1087,44 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1">
-                        {BBS_SKIN_PRESETS.map((s) => (
-                          <button
-                            key={s.id}
-                            type="button"
-                            onClick={() => {
-                              if (s.id === 'custom') {
-                                skinInputRef.current?.click();
-                              } else {
-                                actions.onUpdateActor(selectedActor.id, { skin: s.id });
+                        {BBS_SKIN_PRESETS.map((s) =>
+                          s.id === 'custom' ? (
+                            <label
+                              key={s.id}
+                              className={`relative inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer ${
+                                selectedActor.skin === 'custom'
+                                  ? 'bg-[#362E1D] border-[#F2B138] text-[#F2B138]'
+                                  : 'bg-[#121418] hover:bg-[#1E222A] border-[#343A46] text-[#B8C0CC]'
+                              }`}
+                            >
+                              <Upload className="w-2.5 h-2.5" />
+                              <span>Upload Skin</span>
+                              <input
+                                type="file"
+                                accept="image/png,image/webp,image/jpeg,image/*"
+                                className="sr-only"
+                                onChange={(e) =>
+                                  handleSkinUpload(e, selectedActor.id, selectedActor.name)
+                                }
+                              />
+                            </label>
+                          ) : (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() =>
+                                actions.onUpdateActor(selectedActor.id, { skin: s.id })
                               }
-                            }}
-                            className={`px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer ${
-                              selectedActor.skin === s.id
-                                ? 'bg-[#362E1D] border-[#F2B138] text-[#F2B138]'
-                                : 'bg-[#121418] border-[#343A46] text-[#B8C0CC]'
-                            }`}
-                          >
-                            {s.id === 'custom' ? 'Upload Skin' : s.label}
-                          </button>
-                        ))}
+                              className={`px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer ${
+                                selectedActor.skin === s.id
+                                  ? 'bg-[#362E1D] border-[#F2B138] text-[#F2B138]'
+                                  : 'bg-[#121418] border-[#343A46] text-[#B8C0CC]'
+                              }`}
+                            >
+                              {s.label}
+                            </button>
+                          )
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 text-[10px] text-[#B8C0CC]">

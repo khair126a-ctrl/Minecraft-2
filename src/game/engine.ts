@@ -120,6 +120,20 @@ interface ParticleChip {
   active: boolean;
 }
 
+interface DroppedItemEntity {
+  root: THREE.Group;
+  spinPivot: THREE.Group;
+  itemId: ItemId;
+  count: number;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  age: number;
+  pickupDelay: number;
+  bobOffset: number;
+  isReplayItem: boolean;
+  onGround: boolean;
+}
+
 interface ChunkRenderEntry {
   cx: number;
   cz: number;
@@ -204,6 +218,9 @@ export class VoxelGameEngine {
   // Pooled break-chip particles
   private particles: ParticleChip[] = [];
 
+  // Real 3D floor-dropped items (live player drops + BBS replay props)
+  private droppedItems: DroppedItemEntity[] = [];
+
   // World identity & progression
   private worldId = 'world_default';
   private worldName = 'World #4219';
@@ -260,6 +277,8 @@ export class VoxelGameEngine {
   private videoChunks: Blob[] = [];
   private boneGizmo!: TransformControls;
   private boneGizmoDragging = false;
+  private lastGizmoMode: BbsGizmoMode | null = null;
+  private gizmoUiEmitAccum = 0;
   private readonly boneRaycaster = new THREE.Raycaster();
   private readonly bonePointerNdc = new THREE.Vector2();
   private mouseDownScreenX = 0;
@@ -445,7 +464,7 @@ export class VoxelGameEngine {
     // 3D TransformControls gizmo for clicking & posing BBS actor body parts
     this.boneGizmo = new TransformControls(this.camera, this.renderer.domElement);
     this.boneGizmo.setSpace('local');
-    this.boneGizmo.setSize(0.75);
+    this.boneGizmo.setSize(0.98);
     this.boneGizmo.enabled = false;
     this.boneGizmo.getHelper().visible = false;
     this.scene.add(this.boneGizmo.getHelper());
@@ -455,6 +474,7 @@ export class VoxelGameEngine {
       if (dragging) {
         this.draggingLook = false;
         this.mouseLeftDown = false;
+        this.gizmoUiEmitAccum = 0;
       } else {
         this.bbs?.emit();
       }
@@ -732,6 +752,22 @@ export class VoxelGameEngine {
             soundEngine.playPlace(ev.blockId);
           }
         }
+      },
+      (dropEv) => {
+        this.spawnDroppedItem(
+          dropEv.itemId,
+          dropEv.count,
+          dropEv.x,
+          dropEv.y,
+          dropEv.z,
+          dropEv.vx,
+          dropEv.vy,
+          dropEv.vz,
+          true
+        );
+      },
+      () => {
+        this.clearDroppedItems(true);
       }
     );
 
@@ -847,6 +883,7 @@ export class VoxelGameEngine {
 
   public createNewWorld(seed = 4219, name?: string, autoSave = false): void {
     this.clearAllChunkMeshes();
+    this.clearDroppedItems(false);
 
     this.worldId = `world_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
     this.worldName = name ?? `World #${seed}`;
@@ -905,6 +942,7 @@ export class VoxelGameEngine {
 
   public loadSavedWorld(record: SavedWorldRecord): void {
     this.clearAllChunkMeshes();
+    this.clearDroppedItems(false);
 
     this.worldId = record.id;
     this.worldName = record.name;
@@ -1542,12 +1580,23 @@ export class VoxelGameEngine {
     if (!dropped) return;
     const def = ITEM_DEFS[dropped.itemId];
     soundEngine.playItemPop(0);
-    if (def?.placeBlock !== undefined) {
-      const fx = Math.floor(this.playerPos.x - Math.sin(this.yaw) * 1.15);
-      const fy = Math.floor(this.playerPos.y + 1.0);
-      const fz = Math.floor(this.playerPos.z - Math.cos(this.yaw) * 1.15);
-      this.spawnBlockParticles(fx, fy, fz, def.placeBlock, Math.min(8, 2 + dropped.count));
+
+    const dirX = -Math.sin(this.yaw) * Math.cos(this.pitch);
+    const dirY = -Math.sin(this.pitch);
+    const dirZ = -Math.cos(this.yaw) * Math.cos(this.pitch);
+    const horizSpeed = 3.8;
+    const ox = this.playerPos.x + dirX * 0.48;
+    const oy = this.playerPos.y + this.eyeHeight - 0.34;
+    const oz = this.playerPos.z + dirZ * 0.48;
+    const vx = dirX * horizSpeed + this.playerVel.x * 0.25 + (Math.random() - 0.5) * 0.35;
+    const vy = Math.max(1.3, 2.35 + dirY * 1.4);
+    const vz = dirZ * horizSpeed + this.playerVel.z * 0.25 + (Math.random() - 0.5) * 0.35;
+
+    this.spawnDroppedItem(dropped.itemId, dropped.count, ox, oy, oz, vx, vy, vz, false);
+    if (this.bbs?.recordingReplay) {
+      this.bbs.recordDropEvent(dropped.itemId, dropped.count, ox, oy, oz, vx, vy, vz);
     }
+
     this.swingTimer = 0.7;
     this.refreshHeldModel(true);
     const suffix = dropped.count > 1 ? ` ×${dropped.count}` : '';
@@ -1672,6 +1721,7 @@ export class VoxelGameEngine {
   private handleMouseMove(e: MouseEvent): void {
     if (this.mode !== 'playing') return;
     if (this.isTouchMouseBlocked(e)) return;
+    if (this.boneGizmoDragging) return;
 
     const sens = this.settings.lookSensitivity;
     const canvas = this.renderer.domElement;
@@ -2114,6 +2164,169 @@ export class VoxelGameEngine {
     }
   }
 
+  private clearDroppedItems(onlyReplay = false): void {
+    const kept: DroppedItemEntity[] = [];
+    for (const item of this.droppedItems) {
+      if (onlyReplay && !item.isReplayItem) {
+        kept.push(item);
+        continue;
+      }
+      this.scene.remove(item.root);
+      this.disposeObject3D(item.root);
+    }
+    this.droppedItems = kept;
+  }
+
+  private spawnDroppedItem(
+    itemId: ItemId,
+    count: number,
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    isReplayItem: boolean
+  ): void {
+    const def = ITEM_DEFS[itemId];
+    if (!def) return;
+
+    // Enforce pool caps so FPS stays rock-solid
+    const maxOfKind = isReplayItem ? 32 : 48;
+    let sameKindCount = 0;
+    let oldestIdx = -1;
+    for (let i = 0; i < this.droppedItems.length; i++) {
+      if (this.droppedItems[i].isReplayItem === isReplayItem) {
+        sameKindCount++;
+        if (oldestIdx === -1) oldestIdx = i;
+      }
+    }
+    if (sameKindCount >= maxOfKind && oldestIdx !== -1) {
+      const removed = this.droppedItems.splice(oldestIdx, 1)[0];
+      this.scene.remove(removed.root);
+      this.disposeObject3D(removed.root);
+    }
+
+    const root = new THREE.Group();
+    const spinPivot = new THREE.Group();
+    const mesh = buildHeldItemMesh({ itemId, count: 1 }, this.atlasTexture);
+    const isBlockItem = def.placeBlock !== undefined;
+    const itemScale = isBlockItem ? 0.34 : 0.44;
+    mesh.scale.setScalar(itemScale);
+    mesh.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        child.castShadow = !this.isSoftwareGl && this.settings.shadows;
+      }
+    });
+    spinPivot.add(mesh);
+    root.add(spinPivot);
+    root.position.set(x, y, z);
+    this.scene.add(root);
+
+    this.droppedItems.push({
+      root,
+      spinPivot,
+      itemId,
+      count,
+      pos: new THREE.Vector3(x, y, z),
+      vel: new THREE.Vector3(vx, vy, vz),
+      age: 0,
+      pickupDelay: isReplayItem ? 9999 : 1.65,
+      bobOffset: Math.random() * Math.PI * 2,
+      isReplayItem,
+      onGround: false,
+    });
+  }
+
+  private isSolidAt(bx: number, by: number, bz: number): boolean {
+    return Boolean(BLOCK_DEFS[this.world.getBlock(bx, by, bz)]?.solid);
+  }
+
+  private updateDroppedItems(dt: number, elapsedSec: number): void {
+    if (this.droppedItems.length === 0) return;
+    const alive: DroppedItemEntity[] = [];
+    const restHeight = 0.24;
+
+    for (const item of this.droppedItems) {
+      item.age += dt;
+
+      // Apply gravity and simple voxel collision so items land right on top of the floor
+      if (!item.onGround) {
+        item.vel.y -= 18 * dt;
+        const nextX = item.pos.x + item.vel.x * dt;
+        const nextZ = item.pos.z + item.vel.z * dt;
+        if (this.isSolidAt(Math.floor(nextX), Math.floor(item.pos.y), Math.floor(item.pos.z))) {
+          item.vel.x *= -0.25;
+        } else {
+          item.pos.x = nextX;
+        }
+        if (this.isSolidAt(Math.floor(item.pos.x), Math.floor(item.pos.y), Math.floor(nextZ))) {
+          item.vel.z *= -0.25;
+        } else {
+          item.pos.z = nextZ;
+        }
+
+        const nextY = item.pos.y + item.vel.y * dt;
+        const belowBlockY = Math.floor(nextY - restHeight);
+        if (
+          item.vel.y <= 0 &&
+          this.isSolidAt(Math.floor(item.pos.x), belowBlockY, Math.floor(item.pos.z))
+        ) {
+          item.pos.y = belowBlockY + 1 + restHeight;
+          if (Math.abs(item.vel.y) > 2.2) {
+            item.vel.y *= -0.3;
+            item.vel.x *= 0.55;
+            item.vel.z *= 0.55;
+          } else {
+            item.vel.set(0, 0, 0);
+            item.onGround = true;
+          }
+        } else {
+          item.pos.y = Math.max(0.5, nextY);
+          item.vel.x *= Math.pow(0.85, dt * 10);
+          item.vel.z *= Math.pow(0.85, dt * 10);
+        }
+      } else {
+        // Re-wake if the floor block underneath gets broken
+        const supportY = Math.floor(item.pos.y - restHeight - 0.08);
+        if (!this.isSolidAt(Math.floor(item.pos.x), supportY, Math.floor(item.pos.z))) {
+          item.onGround = false;
+        }
+      }
+
+      // Gentle Minecraft bob & Y spin when resting on the floor
+      const bob = item.onGround ? Math.sin(elapsedSec * 3.1 + item.bobOffset) * 0.065 : 0;
+      item.root.position.set(item.pos.x, item.pos.y + bob, item.pos.z);
+      item.spinPivot.rotation.y += dt * 1.65;
+
+      // Auto-collect live player drops when walking close after pickup grace delay
+      if (!item.isReplayItem && item.age >= item.pickupDelay && this.mode === 'playing') {
+        const dx = item.pos.x - this.playerPos.x;
+        const dy = item.pos.y - (this.playerPos.y + 0.9);
+        const dz = item.pos.z - this.playerPos.z;
+        if (dx * dx + dy * dy + dz * dz < 1.75) {
+          const added = this.inventory.addItem(item.itemId, item.count);
+          if (added > 0) {
+            soundEngine.playItemPop(0.18);
+            this.refreshHeldModel(true);
+            this.emitHud();
+            const leftover = item.count - added;
+            if (leftover <= 0) {
+              this.scene.remove(item.root);
+              this.disposeObject3D(item.root);
+              continue;
+            }
+            item.count = leftover;
+          }
+        }
+      }
+
+      alive.push(item);
+    }
+
+    this.droppedItems = alive;
+  }
+
   private startLoop(): void {
     this.lastTime = performance.now();
     const tick = () => {
@@ -2307,6 +2520,7 @@ export class VoxelGameEngine {
 
       this.updateCameraTransform(dt);
       this.syncBoneGizmo();
+      this.updateDroppedItems(dt, elapsedSec);
       this.entityManager.update(dt, this.world, this.playerPos);
       const streamCx = bbsFreeCam ? Math.floor(this.camera.position.x / CHUNK_SIZE) : pcx;
       const streamCz = bbsFreeCam ? Math.floor(this.camera.position.z / CHUNK_SIZE) : pcz;
@@ -3643,9 +3857,12 @@ export class VoxelGameEngine {
     }
 
     this.applyingGizmoChange = true;
-    this.boneGizmo.setMode(this.bbs.gizmoMode);
-    this.boneGizmo.setSpace('local');
-    if (this.boneGizmo.object !== pivot) {
+    if (this.lastGizmoMode !== this.bbs.gizmoMode) {
+      this.lastGizmoMode = this.bbs.gizmoMode;
+      this.boneGizmo.setMode(this.bbs.gizmoMode);
+      this.boneGizmo.setSpace('local');
+    }
+    if (!this.boneGizmoDragging && this.boneGizmo.object !== pivot) {
       this.boneGizmo.attach(pivot);
     }
     this.boneGizmo.enabled = true;
@@ -3701,6 +3918,13 @@ export class VoxelGameEngine {
         ],
         false
       );
+    }
+
+    // Throttled live UI sync so Animate sliders/values track the 3D gizmo smoothly
+    const now = performance.now();
+    if (now - this.gizmoUiEmitAccum > 75) {
+      this.gizmoUiEmitAccum = now;
+      this.bbs.emit();
     }
   }
 
@@ -3956,6 +4180,7 @@ export class VoxelGameEngine {
     document.removeEventListener('pointerlockchange', this.boundPointerLockChange);
 
     this.clearAllChunkMeshes();
+    this.clearDroppedItems(false);
     this.boneGizmo?.dispose();
     this.entityManager?.dispose();
     this.steveRig?.dispose();

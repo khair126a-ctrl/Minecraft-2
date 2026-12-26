@@ -670,12 +670,13 @@ export class SteveCharacterRig {
 
     if (preset === 'custom' && nextUrl) {
       const img = new Image();
-      img.onload = () => {
+      const applyCustom = () => {
         if (this.skinPreset === 'custom' && this.customSkinDataUrl === nextUrl) {
           this.customSkinImg = img;
           this.redrawSkin();
         }
       };
+      img.onload = applyCustom;
       img.onerror = () => {
         if (this.skinPreset === 'custom' && this.customSkinDataUrl === nextUrl) {
           this.customSkinImg = null;
@@ -684,6 +685,9 @@ export class SteveCharacterRig {
         }
       };
       img.src = nextUrl;
+      if (img.complete && img.naturalWidth > 0) {
+        applyCustom();
+      }
       return;
     }
 

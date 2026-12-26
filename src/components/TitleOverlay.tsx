@@ -121,40 +121,53 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             </div>
           </div>
 
-          <svg
-            viewBox="0 0 420 72"
-            className={`w-full h-auto ${
-              compactHeight ? 'max-w-[235px] mb-1' : 'max-w-[280px] @3xl:max-w-[360px] mb-2'
-            }`}
-            aria-label="Minecraft 2"
-          >
-            <rect x="2" y="8" width="14" height="14" rx="2" fill="#5B9A47" />
-            <rect x="2" y="22" width="14" height="14" rx="2" fill="#8B5E3C" />
-            <rect x="18" y="15" width="14" height="14" rx="2" fill="#7C848E" />
-            <rect x="18" y="29" width="14" height="14" rx="2" fill="#F2B138" />
-            <text
-              x="44"
-              y="36"
-              fill="#F4F1EA"
-              fontSize="33"
-              fontWeight="800"
-              letterSpacing="1.5"
-              fontFamily="ui-sans-serif, system-ui, sans-serif"
+          <div className={`flex items-center gap-3 ${compactHeight ? 'mb-1.5' : 'mb-2.5'}`}>
+            {/* Crisp 3D Isometric Voxel Grass & Gold Emblem Logo */}
+            <svg
+              viewBox="0 0 64 64"
+              className={`shrink-0 drop-shadow-[0_4px_10px_rgba(0,0,0,0.6)] ${
+                compactHeight ? 'w-11 h-11' : 'w-14 h-14 @3xl:w-16 @3xl:h-16'
+              }`}
+              aria-hidden="true"
             >
-              MINECRAFT 2
-            </text>
-            <text
-              x="45"
-              y="57"
-              fill="#9BA5B4"
-              fontSize="12"
-              fontWeight="600"
-              letterSpacing="2"
-              fontFamily="ui-monospace, SFMono-Regular, monospace"
-            >
-              INFINITE BIOMES · SAVE WORLDS · CRAFT
-            </text>
-          </svg>
+              {/* Soft outer badge backing */}
+              <rect x="2" y="2" width="60" height="60" rx="14" fill="#1B2029" stroke="#F2B138" strokeWidth="2.5" />
+              {/* Top grass face (isometric diamond) */}
+              <polygon points="32,10 53,21 32,32 11,21" fill="#6EBE4B" />
+              <polygon points="32,10 42,15.5 32,21 22,15.5" fill="#82D45C" opacity="0.65" />
+              <polygon points="18,19 25,15.5 32,19 25,22.5" fill="#59A43A" opacity="0.55" />
+              {/* Left dirt face */}
+              <polygon points="11,21 32,32 32,54 11,43" fill="#8B5A34" />
+              {/* Grass overhang pixels left */}
+              <polygon points="11,21 32,32 32,38 26,35 26,38 20,35 20,32 15,29.5 15,32.5 11,30.5" fill="#549936" />
+              {/* Right dirt/stone face */}
+              <polygon points="53,21 32,32 32,54 53,43" fill="#684125" />
+              {/* Grass overhang pixels right */}
+              <polygon points="53,21 32,32 32,38 38,35 38,32 43,29.5 43,32.5 48,30 48,27 53,24.5" fill="#46822C" />
+              {/* Gold "2" ore sparkle flecks on block faces */}
+              <rect x="17" y="40" width="4" height="4" fill="#F2B138" />
+              <rect x="24" y="45" width="3.5" height="3.5" fill="#FFD97D" />
+              <rect x="38" y="42" width="4.5" height="4.5" fill="#F2B138" />
+              <rect x="44" y="36" width="3.5" height="3.5" fill="#4CE0D2" />
+              {/* Crisp isometric edge highlights */}
+              <polyline points="11,21 32,32 53,21" fill="none" stroke="#C5F5A4" strokeWidth="1.2" opacity="0.7" />
+              <line x1="32" y1="32" x2="32" y2="54" stroke="#3B2414" strokeWidth="1.2" opacity="0.65" />
+            </svg>
+
+            <div className="min-w-0 leading-none">
+              <h1
+                className={`font-black tracking-tight text-[#F7F3EA] drop-shadow-[0_3px_0_#1D231B] ${
+                  compactHeight ? 'text-2xl' : 'text-[28px] @3xl:text-[36px]'
+                }`}
+              >
+                Minecraft{' '}
+                <span className="text-[#F2B138] drop-shadow-[0_3px_0_#4A310B]">2</span>
+              </h1>
+              <div className="mt-1 text-[10px] @3xl:text-[11px] font-mono font-semibold uppercase tracking-[0.18em] text-[#9BA5B4] truncate">
+                Infinite Biomes · Save Worlds · Craft
+              </div>
+            </div>
+          </div>
 
           <p
             className={`text-[#C7CED8] leading-snug ${
