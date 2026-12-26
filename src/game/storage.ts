@@ -9,6 +9,8 @@ export interface PerformanceSettings {
   lookSensitivity: number; // 0.5..2.0
   autoJump: boolean;
   showPovButton: boolean;
+  shaderPreset: string;
+  texturePack: string;
 }
 
 export interface SavedWorldRecord {
@@ -57,6 +59,8 @@ export function getDefaultSettings(): PerformanceSettings {
     lookSensitivity: 1.0,
     autoJump: false,
     showPovButton: false,
+    shaderPreset: 'default',
+    texturePack: 'classic_hd',
   };
 }
 
@@ -87,6 +91,8 @@ export function loadPerformanceSettings(): PerformanceSettings {
             typeof legacy.showPovButton === 'boolean'
               ? legacy.showPovButton
               : defaults.showPovButton,
+          shaderPreset: defaults.shaderPreset,
+          texturePack: defaults.texturePack,
         };
         savePerformanceSettings(migrated);
         return migrated;
@@ -117,6 +123,14 @@ export function loadPerformanceSettings(): PerformanceSettings {
         typeof parsed.showPovButton === 'boolean'
           ? parsed.showPovButton
           : defaults.showPovButton,
+      shaderPreset:
+        typeof parsed.shaderPreset === 'string' && parsed.shaderPreset.length > 0
+          ? parsed.shaderPreset
+          : defaults.shaderPreset,
+      texturePack:
+        typeof parsed.texturePack === 'string' && parsed.texturePack.length > 0
+          ? parsed.texturePack
+          : defaults.texturePack,
     };
   } catch {
     return defaults;

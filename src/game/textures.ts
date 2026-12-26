@@ -8,6 +8,7 @@ import {
   onWebTexturesReady,
 } from './webTextures';
 import { buildPbrAtlasesFromBase, PbrAtlasCanvases } from './pbrAtlas';
+import { getTexturePack, TexturePackDef } from './visualPresets';
 
 // 16x16 tile grid of 16x16px tiles => 256x256px procedural + web PNG atlas (256 slots)
 export const ATLAS_TILES_PER_ROW = 16;
@@ -2529,18 +2530,144 @@ export interface VoxelPbrAtlasSet {
   emissive: THREE.CanvasTexture;
 }
 
+let rawSharedAtlasCanvas: HTMLCanvasElement | null = null;
 let sharedAtlasCanvas: HTMLCanvasElement | null = null;
 let sharedPbrCanvases: PbrAtlasCanvases | null = null;
 let sharedPbrTextures: VoxelPbrAtlasSet | null = null;
 let sharedAtlasTexture: THREE.CanvasTexture | null = null;
+let activeTexturePackId = 'classic_hd';
 const crackTextureEntries: Array<{ canvas: HTMLCanvasElement; tex: THREE.CanvasTexture }> = [];
 const decodedItemSprites = new Map<ItemId, ItemPixelSprite>();
 let webPackHookInitialized = false;
 
+function parseHexRgb(hex?: string): [number, number, number] {
+  if (!hex) return [255, 255, 255];
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return [255, 255, 255];
+  return [
+    parseInt(clean.slice(0, 2), 16) || 0,
+    parseInt(clean.slice(2, 4), 16) || 0,
+    parseInt(clean.slice(4, 6), 16) || 0,
+  ];
+}
+
+function applyTexturePackTransform(
+  srcCanvas: HTMLCanvasElement,
+  dstCanvas: HTMLCanvasElement,
+  pack: TexturePackDef
+): void {
+  const w = srcCanvas.width;
+  const h = srcCanvas.height;
+  dstCanvas.width = w;
+  dstCanvas.height = h;
+  const dCtx = dstCanvas.getContext('2d')!;
+  dCtx.clearRect(0, 0, w, h);
+  dCtx.drawImage(srcCanvas, 0, 0);
+
+  if (pack.id === 'classic_hd') return;
+
+  const img = dCtx.getImageData(0, 0, w, h);
+  const data = img.data;
+  const [tr, tg, tb] = parseHexRgb(pack.tintHex);
+  const tintMix = pack.tintStrength ?? 0;
+  const sat = pack.saturation;
+  const con = pack.contrast;
+  const bri = pack.brightness;
+  const warm = pack.warmth * 28;
+  const green = pack.greenShift * 26;
+  const grain = pack.grain;
+  const bevel = pack.bevel;
+  const post = pack.posterize;
+
+  for (let y = 0; y < h; y++) {
+    const ty = y & 15;
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (data[i + 3] < 8) continue;
+
+      let r = data[i];
+      let g = data[i + 1];
+      let b = data[i + 2];
+
+      // Brightness & Contrast
+      r = (r - 128) * con + 128;
+      g = (g - 128) * con + 128;
+      b = (b - 128) * con + 128;
+      r *= bri;
+      g *= bri;
+      b *= bri;
+
+      // Saturation
+      const lum = r * 0.299 + g * 0.587 + b * 0.114;
+      r = lum + (r - lum) * sat;
+      g = lum + (g - lum) * sat;
+      b = lum + (b - lum) * sat;
+
+      // Warmth & foliage/emerald balance
+      r += warm;
+      b -= warm;
+      g += green;
+
+      // Optional tint blend
+      if (tintMix > 0) {
+        r = r + (tr - r) * tintMix;
+        g = g + (tg - g) * tintMix;
+        b = b + (tb - b) * tintMix;
+      }
+
+      // Deterministic micro pixel grain
+      if (grain > 0) {
+        const hash = (((x * 374761393 + y * 668265263) ^ (x * y)) >>> 0) & 255;
+        const n = (hash / 255 - 0.5) * grain;
+        r += n;
+        g += n;
+        b += n;
+      }
+
+      // Per-tile crisp bevel border
+      if (bevel > 0) {
+        const tx = x & 15;
+        if (tx === 0 || ty === 0) {
+          const boost = bevel * 24;
+          r += boost;
+          g += boost;
+          b += boost;
+        } else if (tx === 15 || ty === 15) {
+          const shade = bevel * 28;
+          r -= shade;
+          g -= shade;
+          b -= shade;
+        }
+      }
+
+      // Optional stylized posterization
+      if (post >= 3) {
+        const step = 255 / (post - 1);
+        r = Math.round(r / step) * step;
+        g = Math.round(g / step) * step;
+        b = Math.round(b / step) * step;
+      }
+
+      data[i] = r < 0 ? 0 : r > 255 ? 255 : r;
+      data[i + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
+      data[i + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
+    }
+  }
+  dCtx.putImageData(img, 0, 0);
+}
+
 function refreshSharedPbr(): void {
-  if (!sharedAtlasCanvas) return;
+  if (!rawSharedAtlasCanvas) return;
+  if (!sharedAtlasCanvas) {
+    sharedAtlasCanvas = document.createElement('canvas');
+  }
+  const pack = getTexturePack(activeTexturePackId);
+  applyTexturePackTransform(rawSharedAtlasCanvas, sharedAtlasCanvas, pack);
   sharedPbrCanvases = buildPbrAtlasesFromBase(sharedAtlasCanvas, sharedPbrCanvases ?? undefined);
   if (sharedPbrTextures) {
+    const filter = pack.smoothFilter ? THREE.LinearFilter : THREE.NearestFilter;
+    sharedPbrTextures.albedo.magFilter = filter;
+    sharedPbrTextures.albedo.minFilter = filter;
     sharedPbrTextures.albedo.needsUpdate = true;
     sharedPbrTextures.normal.needsUpdate = true;
     sharedPbrTextures.roughness.needsUpdate = true;
@@ -2548,15 +2675,25 @@ function refreshSharedPbr(): void {
   }
 }
 
+export function setActiveTexturePack(packId: string): void {
+  if (activeTexturePackId === packId) return;
+  activeTexturePackId = packId || 'classic_hd';
+  if (!rawSharedAtlasCanvas) return;
+  refreshSharedPbr();
+  iconCache.clear();
+  textureRevisionCounter += 1;
+  textureReadySubscribers.forEach((cb) => cb());
+}
+
 function initWebTextureSync(): void {
   if (webPackHookInitialized) return;
   webPackHookInitialized = true;
 
   onWebTexturesReady((pack) => {
-    if (!sharedAtlasCanvas) {
-      sharedAtlasCanvas = buildAtlasCanvas();
+    if (!rawSharedAtlasCanvas) {
+      rawSharedAtlasCanvas = buildAtlasCanvas();
     }
-    applyWebPackToAtlas(sharedAtlasCanvas, pack);
+    applyWebPackToAtlas(rawSharedAtlasCanvas, pack);
     refreshSharedPbr();
     if (sharedAtlasTexture && sharedAtlasTexture !== sharedPbrTextures?.albedo) {
       sharedAtlasTexture.needsUpdate = true;
@@ -2603,11 +2740,16 @@ function configureAtlasTex(
 }
 
 export function createVoxelPbrAtlases(renderer: THREE.WebGLRenderer): VoxelPbrAtlasSet {
-  if (!sharedAtlasCanvas) {
-    sharedAtlasCanvas = buildAtlasCanvas();
+  if (!rawSharedAtlasCanvas) {
+    rawSharedAtlasCanvas = buildAtlasCanvas();
     const existingPack = getCachedWebTextures();
-    if (existingPack) applyWebPackToAtlas(sharedAtlasCanvas, existingPack);
+    if (existingPack) applyWebPackToAtlas(rawSharedAtlasCanvas, existingPack);
   }
+  if (!sharedAtlasCanvas) {
+    sharedAtlasCanvas = document.createElement('canvas');
+  }
+  const pack = getTexturePack(activeTexturePackId);
+  applyTexturePackTransform(rawSharedAtlasCanvas, sharedAtlasCanvas, pack);
   sharedPbrCanvases = buildPbrAtlasesFromBase(sharedAtlasCanvas, sharedPbrCanvases ?? undefined);
   const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const set: VoxelPbrAtlasSet = {
@@ -2616,6 +2758,10 @@ export function createVoxelPbrAtlases(renderer: THREE.WebGLRenderer): VoxelPbrAt
     roughness: configureAtlasTex(sharedPbrCanvases.roughness, false, maxAniso),
     emissive: configureAtlasTex(sharedPbrCanvases.emissive, true, maxAniso),
   };
+  if (pack.smoothFilter) {
+    set.albedo.magFilter = THREE.LinearFilter;
+    set.albedo.minFilter = THREE.LinearFilter;
+  }
   sharedPbrTextures = set;
   sharedAtlasTexture = set.albedo;
   initWebTextureSync();

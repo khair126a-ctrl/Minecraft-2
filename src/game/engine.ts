@@ -31,9 +31,11 @@ import {
   createCrackTextures,
   createVoxelPbrAtlases,
   getTextureRevision,
+  setActiveTexturePack,
   subscribeTextureReady,
   VoxelPbrAtlasSet,
 } from './textures';
+import { getShaderPreset, getTexturePack } from './visualPresets';
 import {
   BiomeType,
   BLOCK_DEFS,
@@ -184,6 +186,18 @@ export class VoxelGameEngine {
   private rainLines!: THREE.LineSegments;
   private rainMat!: THREE.LineBasicMaterial;
   private rainOffsets = new Float32Array(RAIN_COUNT * 3);
+  private rainRippleGroup!: THREE.Group;
+  private rainRippleTex: THREE.CanvasTexture | null = null;
+  private rainRippleGeo: THREE.PlaneGeometry | null = null;
+  private rainRipples: Array<{
+    mesh: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    age: number;
+    life: number;
+    maxScale: number;
+    active: boolean;
+  }> = [];
+  private rainRippleSpawnAccum = 0;
   private weather: WeatherType = 'clear';
   private weatherIntensity = 0;
   private lightningFlash = 0;
@@ -277,6 +291,12 @@ export class VoxelGameEngine {
   private bbsUiSyncTimer = 0;
   private videoRecorder: MediaRecorder | null = null;
   private videoChunks: Blob[] = [];
+  private renderAutoStopActive = false;
+  private renderSavedLoop: boolean | null = null;
+  private renderSavedHideUi: boolean | null = null;
+  private renderMimeExt = 'webm';
+  private renderLabel = '';
+  private renderSizeRestore = false;
   private boneGizmo!: TransformControls;
   private boneGizmoDragging = false;
   private lastGizmoMode: BbsGizmoMode | null = null;
@@ -637,6 +657,60 @@ export class VoxelGameEngine {
     this.rainLines.visible = false;
     this.scene.add(this.rainLines);
 
+    // Smooth concentric rain reflection ripples on wet ground & water surfaces
+    this.rainRippleGroup = new THREE.Group();
+    this.scene.add(this.rainRippleGroup);
+    const ripCanvas = document.createElement('canvas');
+    ripCanvas.width = 64;
+    ripCanvas.height = 64;
+    const rctx = ripCanvas.getContext('2d');
+    if (rctx) {
+      rctx.clearRect(0, 0, 64, 64);
+      const drawRing = (rad: number, lw: number, alpha: number) => {
+        rctx.beginPath();
+        rctx.arc(32, 32, rad, 0, Math.PI * 2);
+        rctx.strokeStyle = `rgba(218, 240, 255, ${alpha})`;
+        rctx.lineWidth = lw;
+        rctx.stroke();
+      };
+      drawRing(26, 2.2, 0.88);
+      drawRing(17, 1.8, 0.56);
+      drawRing(9, 1.3, 0.34);
+      const gl = rctx.createRadialGradient(32, 32, 1, 32, 32, 30);
+      gl.addColorStop(0, 'rgba(220,242,255,0.22)');
+      gl.addColorStop(0.55, 'rgba(180,220,255,0.06)');
+      gl.addColorStop(1, 'rgba(180,220,255,0)');
+      rctx.fillStyle = gl;
+      rctx.fillRect(0, 0, 64, 64);
+    }
+    this.rainRippleTex = new THREE.CanvasTexture(ripCanvas);
+    this.rainRippleTex.colorSpace = THREE.SRGBColorSpace;
+    this.rainRippleGeo = new THREE.PlaneGeometry(1, 1);
+    this.rainRippleGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 56; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.rainRippleTex,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        fog: true,
+      });
+      const mesh = new THREE.Mesh(this.rainRippleGeo, mat);
+      mesh.visible = false;
+      mesh.renderOrder = 3;
+      mesh.frustumCulled = false;
+      this.rainRippleGroup.add(mesh);
+      this.rainRipples.push({
+        mesh,
+        mat,
+        age: Math.random() * 0.8,
+        life: 0.75,
+        maxScale: 1.0,
+        active: false,
+      });
+    }
+
     // Pooled torch lights (nearest 4 torches/lanterns/glowstones illuminate dusk, rain & caves)
     for (let i = 0; i < 4; i++) {
       const tl = new THREE.PointLight(0xffa445, 0, 13, 1.65);
@@ -644,7 +718,8 @@ export class VoxelGameEngine {
       this.torchLights.push(tl);
     }
 
-    // High-resolution 512x512 synchronized PBR voxel texture atlases (zero extra draw calls!)
+    // Apply saved Texture Pack before generating synchronized PBR voxel texture atlases
+    setActiveTexturePack(this.settings.texturePack);
     this.pbrAtlases = createVoxelPbrAtlases(this.renderer);
     this.atlasTexture = this.pbrAtlases.albedo;
     this.opaqueMaterial = new THREE.MeshStandardMaterial({
@@ -808,9 +883,30 @@ export class VoxelGameEngine {
       prev.renderDistance !== next.renderDistance ||
       prev.shadows !== next.shadows ||
       prev.resolutionScale !== next.resolutionScale;
+    const packChanged = prev.texturePack !== next.texturePack;
+    const shaderChanged = prev.shaderPreset !== next.shaderPreset;
 
     this.settings = { ...next };
     savePerformanceSettings(this.settings);
+
+    if (packChanged) {
+      setActiveTexturePack(next.texturePack || 'classic_hd');
+      this.refreshHeldModel(true);
+      this.bbs?.refreshHeldItems();
+      this.bbs?.refreshPropTextures();
+      const pack = getTexturePack(next.texturePack);
+      this.showToast(`Texture Pack: ${pack.name}`, 1.8);
+    }
+
+    if (shaderChanged) {
+      const sh = getShaderPreset(next.shaderPreset);
+      this.renderer.domElement.style.filter = sh.cssFilter;
+      this.renderer.toneMappingExposure = sh.exposure;
+      this.showToast(`Shader: ${sh.name}`, 1.8);
+    } else if (this.renderer.domElement.style.filter === '') {
+      const sh = getShaderPreset(next.shaderPreset);
+      this.renderer.domElement.style.filter = sh.cssFilter;
+    }
 
     if (!visualChanged && this.chunks.size > 0) {
       return;
@@ -1470,6 +1566,11 @@ export class VoxelGameEngine {
     if (!this.rainLines || !this.rainMat) return;
     if (this.weatherIntensity <= 0.02 || this.mode === 'title') {
       this.rainLines.visible = false;
+      for (let i = 0; i < this.rainRipples.length; i++) {
+        const r = this.rainRipples[i];
+        r.active = false;
+        r.mesh.visible = false;
+      }
       return;
     }
 
@@ -1518,6 +1619,47 @@ export class VoxelGameEngine {
     }
     this.rainLines.geometry.setDrawRange(0, drawCount * 2);
     attr.needsUpdate = true;
+
+    // Smooth animated expanding raindrop ripples on nearby ground & water surfaces
+    this.rainRippleSpawnAccum += dt * (isThunder ? 46 : 32) * this.weatherIntensity;
+    while (this.rainRippleSpawnAccum >= 1) {
+      this.rainRippleSpawnAccum -= 1;
+      const slot = this.rainRipples.find((r) => !r.active);
+      if (!slot) break;
+      const rx = cx + (Math.random() - 0.5) * 26;
+      const rz = cz + (Math.random() - 0.5) * 26;
+      const bx = Math.floor(rx);
+      const bz = Math.floor(rz);
+      const surfY = this.world.getSurfaceY(rx, rz);
+      const blkBelow = this.world.getBlock(bx, Math.floor(surfY - 0.2), bz);
+      const isWater =
+        blkBelow === BlockId.WATER ||
+        this.world.getBlock(bx, Math.floor(surfY), bz) === BlockId.WATER;
+      const ry = isWater ? Math.floor(surfY) + 0.03 : surfY + 0.03;
+      slot.active = true;
+      slot.age = 0;
+      slot.life = 0.65 + Math.random() * 0.42;
+      slot.maxScale = isWater ? 1.1 + Math.random() * 0.55 : 0.62 + Math.random() * 0.35;
+      slot.mesh.position.set(rx, ry, rz);
+      slot.mesh.scale.setScalar(0.12);
+      slot.mesh.visible = true;
+    }
+
+    for (let i = 0; i < this.rainRipples.length; i++) {
+      const r = this.rainRipples[i];
+      if (!r.active) continue;
+      r.age += dt;
+      if (r.age >= r.life) {
+        r.active = false;
+        r.mesh.visible = false;
+        continue;
+      }
+      const p = r.age / r.life;
+      const easeOut = 1 - (1 - p) * (1 - p);
+      r.mesh.scale.setScalar(0.12 + easeOut * r.maxScale);
+      const fade = Math.sin(p * Math.PI);
+      r.mat.opacity = fade * this.weatherIntensity * (isThunder ? 0.58 : 0.44);
+    }
   }
 
   public teleportToBiome(biome: BiomeType): { x: number; y: number; z: number } {
@@ -2525,6 +2667,21 @@ export class VoxelGameEngine {
 
       const playheadMoved = this.bbs ? this.bbs.update(dt, elapsedSec) : false;
 
+      // Track & auto-finish HD MP4/WebM timeline render exports
+      if (this.renderAutoStopActive && this.bbs && this.videoRecorder && this.videoRecorder.state === 'recording') {
+        const dur = Math.max(0.5, this.bbs.activeProject.duration);
+        const prog = Math.min(1, this.bbs.playhead / dur);
+        this.bbs.renderProgress = prog;
+        if (!this.bbs.playing || this.bbs.playhead >= dur - 0.04) {
+          this.renderAutoStopActive = false;
+          try {
+            this.videoRecorder.stop();
+          } catch {
+            this.bbs.setRecordingVideo(false, 0, '');
+          }
+        }
+      }
+
       if (bbsCameraPathActive || bbsFreeCam) {
         this.highlightBox.visible = false;
         this.crackBox.visible = false;
@@ -2724,23 +2881,41 @@ export class VoxelGameEngine {
       this.sunDisc.visible = this.sunDisc.visible && w < 0.7;
     }
 
-    // Scale IBL environment light down at night so blocks never glow in the dark!
+    // Apply active Shader Preset & Texture Pack roughness/wet reflection tuning
+    const shader = getShaderPreset(this.settings.shaderPreset);
+    const texPack = getTexturePack(this.settings.texturePack);
     const daylight = Math.max(0, Math.min(1, 1 - nightStarOpacity * 1.15));
     const wetFactor = this.mode !== 'title' ? this.weatherIntensity : 0;
-    this.scene.environmentIntensity = Math.max(0.03, daylight * 0.40 * (1 - wetFactor * 0.35));
+    const rainReflect = Math.min(1, wetFactor * (1 + shader.wetBoost));
 
-    // Dynamic damp-surface wetness in rain (zero shader recompile, zero FPS cost!)
+    this.renderer.toneMappingExposure = shader.exposure;
+    if (this.renderer.domElement.style.filter !== shader.cssFilter) {
+      this.renderer.domElement.style.filter = shader.cssFilter;
+    }
+    this.sunLight.color.multiply(new THREE.Color(shader.sunTint));
+    this.sunLight.intensity *= shader.sunMult;
+    this.hemiLight.intensity *= shader.hemiMult;
+    if (shader.fogTint && shader.fogTintMix && shader.fogTintMix > 0) {
+      _cFogTarget.lerp(new THREE.Color(shader.fogTint), shader.fogTintMix * (0.4 + daylight * 0.6));
+      _cZenithTarget.lerp(new THREE.Color(shader.fogTint), shader.fogTintMix * 0.35);
+    }
+
+    // Scale IBL environment light down at night so blocks never glow in the dark!
+    this.scene.environmentIntensity = Math.max(0.03, daylight * (0.40 + rainReflect * 0.25));
+
+    // Dynamic glossy damp-surface wetness + pack roughness bias in rain
     if (this.opaqueMaterial) {
-      this.opaqueMaterial.roughness = 1.0 - wetFactor * 0.28;
-      this.opaqueMaterial.envMapIntensity = daylight * (0.36 + wetFactor * 0.28) + 0.04;
+      const targetRough = Math.max(0.32, Math.min(1.0, 1.0 + texPack.roughnessBias - rainReflect * 0.44));
+      this.opaqueMaterial.roughness = targetRough;
+      this.opaqueMaterial.envMapIntensity = daylight * (0.36 + rainReflect * 0.56) + 0.04;
     }
     if (this.transparentMaterial) {
-      const shimmer = Math.sin(this.lastElapsedSec * 2.1) * 0.025;
-      this.transparentMaterial.roughness = 0.14 - wetFactor * 0.06 + shimmer;
-      this.transparentMaterial.envMapIntensity = daylight * (0.85 + wetFactor * 0.2) + 0.06;
+      const shimmer = Math.sin(this.lastElapsedSec * 2.6) * 0.03;
+      this.transparentMaterial.roughness = Math.max(0.04, 0.14 - rainReflect * 0.09 + shimmer);
+      this.transparentMaterial.envMapIntensity = daylight * (0.85 + rainReflect * 0.45) + 0.06;
     }
     if (this.floraMaterial) {
-      this.floraMaterial.envMapIntensity = daylight * 0.22 + 0.02;
+      this.floraMaterial.envMapIntensity = daylight * (0.22 + rainReflect * 0.18) + 0.02;
     }
 
     if (this.lightningFlash > 0.02) {
@@ -2771,8 +2946,9 @@ export class VoxelGameEngine {
     (this.scene.background as THREE.Color).copy(_cFogTarget);
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.copy(_cFogTarget);
-      const baseFar = Math.max(42, this.settings.renderDistance * CHUNK_SIZE * 0.98);
-      const baseNear = Math.max(22, this.settings.renderDistance * CHUNK_SIZE * 0.56);
+      const farMult = shader.fogFarMult ?? 1;
+      const baseFar = Math.max(42, this.settings.renderDistance * CHUNK_SIZE * 0.98 * farMult);
+      const baseNear = Math.max(22, this.settings.renderDistance * CHUNK_SIZE * 0.56 * farMult);
       // Roll in moody, realistic atmospheric fog during rain & thunderstorms
       const isThunder = this.weather === 'thunder';
       const rainNear = isThunder ? 4.5 : 8.0;
@@ -4174,13 +4350,18 @@ export class VoxelGameEngine {
     }
   }
 
-  public bbsToggleVideoRecording(): void {
+  public bbsStartRenderExport(opts: {
+    format: 'mp4' | 'webm';
+    res: '720p' | '1080p';
+    fps: 30 | 60;
+    autoPlay: boolean;
+  }): void {
     if (!this.bbs) return;
     if (this.videoRecorder && this.videoRecorder.state !== 'inactive') {
       try {
         this.videoRecorder.stop();
       } catch {
-        this.bbs.setRecordingVideo(false);
+        this.bbs.setRecordingVideo(false, 0, '');
         this.videoRecorder = null;
       }
       return;
@@ -4190,58 +4371,166 @@ export class VoxelGameEngine {
       captureStream?: (frameRate?: number) => MediaStream;
     };
     if (typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
-      this.showToast('Video recording is not supported here', 2.4);
+      this.showToast('Video render is not supported here', 2.4);
       return;
     }
 
-    const preferredTypes = [
+    const mp4Types = [
+      'video/mp4;codecs=avc1.42E01E',
+      'video/mp4;codecs=avc1.4D4028',
+      'video/mp4;codecs=avc1',
+      'video/mp4',
+    ];
+    const webmTypes = [
       'video/webm;codecs=vp9',
       'video/webm;codecs=vp8',
       'video/webm',
     ];
+    const candidates = opts.format === 'mp4' ? [...mp4Types, ...webmTypes] : [...webmTypes, ...mp4Types];
+
     let mimeType = '';
-    for (const t of preferredTypes) {
-      if (MediaRecorder.isTypeSupported(t)) {
-        mimeType = t;
-        break;
+    for (const t of candidates) {
+      try {
+        if (MediaRecorder.isTypeSupported(t)) {
+          mimeType = t;
+          break;
+        }
+      } catch {
+        // ignore unsupported probe
       }
     }
 
+    const isMp4 = mimeType.includes('mp4');
+    this.renderMimeExt = isMp4 ? 'mp4' : 'webm';
+    this.renderLabel = `${isMp4 ? 'MP4' : 'WebM'} · ${opts.res.toUpperCase()} ${opts.fps}fps`;
+
+    // Temporarily render at true HD (1280x720) or Full HD (1920x1080)
+    const targetW = opts.res === '1080p' ? 1920 : 1280;
+    const targetH = opts.res === '1080p' ? 1080 : 720;
+    this.renderSizeRestore = true;
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(targetW, targetH, false);
+    this.camera.aspect = targetW / targetH;
+    this.camera.updateProjectionMatrix();
+
+    const bitrate =
+      opts.res === '1080p'
+        ? opts.fps === 60
+          ? 12_000_000
+          : 7_000_000
+        : opts.fps === 60
+          ? 8_000_000
+          : 5_000_000;
+
     try {
-      const stream = canvas.captureStream(30);
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
+      const stream = canvas.captureStream(opts.fps);
+      const recOptions: MediaRecorderOptions = mimeType
+        ? { mimeType, videoBitsPerSecond: bitrate }
+        : { videoBitsPerSecond: bitrate };
+      const recorder = new MediaRecorder(stream, recOptions);
       this.videoChunks = [];
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) this.videoChunks.push(ev.data);
       };
       recorder.onstop = () => {
-        const blob = new Blob(this.videoChunks, { type: mimeType || 'video/webm' });
+        const blob = new Blob(this.videoChunks, { type: mimeType || (isMp4 ? 'video/mp4' : 'video/webm') });
         this.videoChunks = [];
         this.videoRecorder = null;
-        this.bbs?.setRecordingVideo(false);
+        this.renderAutoStopActive = false;
+
+        if (this.renderSizeRestore) {
+          this.renderSizeRestore = false;
+          const rw = Math.max(1, this.container.clientWidth || window.innerWidth);
+          const rh = Math.max(1, this.container.clientHeight || window.innerHeight);
+          this.renderer.setPixelRatio(this.resolvePixelRatio());
+          this.renderer.setSize(rw, rh, false);
+          this.camera.aspect = rw / rh;
+          this.camera.updateProjectionMatrix();
+        }
+
+        if (this.bbs) {
+          if (this.renderSavedLoop !== null) {
+            this.bbs.activeProject.loop = this.renderSavedLoop;
+            this.renderSavedLoop = null;
+          }
+          if (this.renderSavedHideUi !== null) {
+            this.bbs.hideUi = this.renderSavedHideUi;
+            this.renderSavedHideUi = null;
+          }
+          this.bbs.setRecordingVideo(false, 0, '');
+        }
+
         if (blob.size > 0) {
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = `bbs-film-${Date.now()}.webm`;
+          a.download = `minecraft2-${opts.res}-${opts.fps}fps-${Date.now()}.${this.renderMimeExt}`;
           document.body.appendChild(a);
           a.click();
           a.remove();
-          window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-          this.showToast('Video saved (.webm)', 2.4);
+          window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+          const fallbackNote = opts.format === 'mp4' && !isMp4 ? ' (WebM fallback)' : '';
+          this.showToast(`Rendered ${this.renderLabel}${fallbackNote}`, 3.0);
         }
       };
+
+      if (opts.autoPlay) {
+        this.renderSavedLoop = this.bbs.activeProject.loop;
+        this.renderSavedHideUi = this.bbs.hideUi;
+        this.bbs.activeProject.loop = false;
+        this.bbs.hideUi = true;
+        this.bbs.setPlayhead(0);
+        this.bbs.setPlaying(true);
+        this.renderAutoStopActive = true;
+      } else {
+        this.renderSavedLoop = null;
+        this.renderSavedHideUi = null;
+        this.renderAutoStopActive = false;
+      }
+
       this.videoRecorder = recorder;
       recorder.start(250);
-      this.bbs.setRecordingVideo(true);
-      this.showToast('Recording video… tap again to stop', 2.2);
+      this.bbs.setRecordingVideo(true, 0, this.renderLabel);
+      this.showToast(
+        opts.autoPlay
+          ? `Rendering ${this.renderLabel}…`
+          : `Recording ${this.renderLabel}… tap Stop when done`,
+        2.6
+      );
     } catch {
-      this.bbs.setRecordingVideo(false);
+      if (this.renderSizeRestore) {
+        this.renderSizeRestore = false;
+        const rw = Math.max(1, this.container.clientWidth || window.innerWidth);
+        const rh = Math.max(1, this.container.clientHeight || window.innerHeight);
+        this.renderer.setPixelRatio(this.resolvePixelRatio());
+        this.renderer.setSize(rw, rh, false);
+        this.camera.aspect = rw / rh;
+        this.camera.updateProjectionMatrix();
+      }
+      this.bbs.setRecordingVideo(false, 0, '');
       this.videoRecorder = null;
-      this.showToast('Could not start video recording', 2.4);
+      this.renderAutoStopActive = false;
+      this.showToast('Could not start video render', 2.4);
     }
+  }
+
+  public bbsToggleVideoRecording(): void {
+    if (this.videoRecorder && this.videoRecorder.state !== 'inactive') {
+      this.renderAutoStopActive = false;
+      try {
+        this.videoRecorder.stop();
+      } catch {
+        this.bbs?.setRecordingVideo(false, 0, '');
+        this.videoRecorder = null;
+      }
+      return;
+    }
+    this.bbsStartRenderExport({
+      format: 'mp4',
+      res: '1080p',
+      fps: 60,
+      autoPlay: false,
+    });
   }
 
   public getSnapshot(): HudSnapshot {
@@ -4358,6 +4647,12 @@ export class VoxelGameEngine {
     this.cloudMat?.dispose();
     this.rainLines?.geometry.dispose();
     this.rainMat?.dispose();
+    this.rainRipples.forEach((r) => r.mat.dispose());
+    this.rainRipples = [];
+    this.rainRippleGeo?.dispose();
+    this.rainRippleGeo = null;
+    this.rainRippleTex?.dispose();
+    this.rainRippleTex = null;
     soundEngine.setRainLevel(0);
     this.starField?.geometry.dispose();
     (this.starField?.material as THREE.Material)?.dispose();

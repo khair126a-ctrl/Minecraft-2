@@ -6,6 +6,8 @@ import {
   Camera,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Circle,
   Copy,
@@ -121,6 +123,12 @@ export interface BbsStudioActions {
   onGenerateCameraMove: (kind: 'orbit' | 'dolly' | 'crane') => void;
   onTakeSnapshot: () => void;
   onToggleVideoRecording: () => void;
+  onStartRenderExport?: (opts: {
+    format: 'mp4' | 'webm';
+    res: '720p' | '1080p';
+    fps: 30 | 60;
+    autoPlay: boolean;
+  }) => void;
   onFreeCamVert: (dir: -1 | 0 | 1) => void;
   onNotifyToast: (msg: string) => void;
   onSpawnProp: (kind: BbsPropKind) => void;
@@ -250,7 +258,44 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
   const [actorRenameDraft, setActorRenameDraft] = useState('');
   const [renamingPropId, setRenamingPropId] = useState<string | null>(null);
   const [propRenameDraft, setPropRenameDraft] = useState('');
+  const [renderMenuOpen, setRenderMenuOpen] = useState(false);
+  const [renderFormat, setRenderFormat] = useState<'mp4' | 'webm'>('mp4');
+  const [renderRes, setRenderRes] = useState<'720p' | '1080p'>('1080p');
+  const [renderFps, setRenderFps] = useState<30 | 60>(60);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const triggerRender = (autoPlay: boolean) => {
+    setRenderMenuOpen(false);
+    if (actions.onStartRenderExport) {
+      actions.onStartRenderExport({
+        format: renderFormat,
+        res: renderRes,
+        fps: renderFps,
+        autoPlay,
+      });
+    } else {
+      actions.onToggleVideoRecording();
+    }
+  };
+
+  const jumpTimelineKf = (
+    times: number[],
+    dir: -1 | 1,
+    onJump?: (time: number) => void
+  ) => {
+    if (times.length === 0) return;
+    const sorted = [...times].sort((a, b) => a - b);
+    const eps = 0.04;
+    let target = sorted[0];
+    if (dir > 0) {
+      target = sorted.find((t) => t > bbs.playhead + eps) ?? sorted[0];
+    } else {
+      const prev = [...sorted].reverse().find((t) => t < bbs.playhead - eps);
+      target = prev ?? sorted[sorted.length - 1];
+    }
+    if (onJump) onJump(target);
+    else actions.onSetPlayhead(target);
+  };
 
   useEffect(() => {
     setRenameDraft(project.name);
@@ -489,14 +534,25 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
         >
           <div className="flex justify-end gap-1.5 pointer-events-auto">
             {bbs.recordingVideo && (
-              <button
-                type="button"
-                onClick={actions.onToggleVideoRecording}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#3A1619] border border-[#E45252] text-[11px] font-mono font-bold text-[#FFD5D5] cursor-pointer"
-              >
-                <Square className="w-3 h-3 fill-current" />
-                <span>Stop Video</span>
-              </button>
+              <div className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#2B1215]/95 border border-[#E45252] text-[11px] font-mono font-bold text-[#FFD5D5]">
+                <span className="truncate max-w-[140px]">
+                  {bbs.renderFormatLabel || 'HD'} · {Math.round((bbs.renderProgress ?? 0) * 100)}%
+                </span>
+                <div className="w-20 h-1.5 rounded-full bg-[#4A1F24] overflow-hidden">
+                  <div
+                    className="h-full bg-[#F2B138] transition-all duration-100"
+                    style={{ width: `${Math.min(100, Math.round((bbs.renderProgress ?? 0) * 100))}%` }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={actions.onToggleVideoRecording}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#E45252] text-[#140B0C] text-[10px] font-bold cursor-pointer"
+                >
+                  <Square className="w-2.5 h-2.5 fill-current" />
+                  <span>Stop</span>
+                </button>
+              </div>
             )}
             <button
               type="button"
@@ -753,20 +809,32 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
 
           <button
             type="button"
-            onClick={actions.onToggleVideoRecording}
+            onClick={() => {
+              if (bbs.recordingVideo) {
+                actions.onToggleVideoRecording();
+              } else {
+                setRenderMenuOpen((v) => !v);
+              }
+            }}
             className={`inline-flex items-center gap-1 px-2 py-1.5 rounded border text-[11px] font-semibold cursor-pointer shrink-0 ${
               bbs.recordingVideo
                 ? 'bg-[#3A1619] border-[#E45252] text-[#FFD5D5]'
+                : renderMenuOpen
+                ? 'bg-[#362E1D] border-[#F2B138] text-[#F2B138]'
                 : 'bg-[#1D222B] hover:bg-[#272D38] border-[#3A4250] text-[#D7DDE6]'
             }`}
-            title="Record Canvas Video (.webm)"
+            title="Render Video (MP4 / WebM · HD 60 FPS)"
           >
             {bbs.recordingVideo ? (
               <Square className="w-3 h-3 fill-current" />
             ) : (
               <Film className="w-3.5 h-3.5 text-[#F2B138]" />
             )}
-            <span className="hidden @2xl:inline">{bbs.recordingVideo ? 'Stop' : 'Film'}</span>
+            <span className="hidden @2xl:inline">
+              {bbs.recordingVideo
+                ? `Stop ${Math.round((bbs.renderProgress ?? 0) * 100)}%`
+                : 'Render'}
+            </span>
           </button>
         </div>
 
@@ -803,11 +871,101 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
         </div>
       </div>
 
+      {/* Compact Floating Render Popover */}
+      {renderMenuOpen && !bbs.recordingVideo && (
+        <div
+          className="fixed left-1/2 -translate-x-1/2 z-40 w-[300px] rounded-xl bg-[#14171D]/98 border border-[#F2B138]/70 p-3 shadow-2xl space-y-2.5 text-[#F4F1EA]"
+          style={{ top: 'calc(var(--sa-top) + 46px)' }}
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-[#F2B138]">
+              <Film className="w-3.5 h-3.5" />
+              <span>Render Export · HD 60 FPS</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRenderMenuOpen(false)}
+              className="p-0.5 rounded hover:bg-[#272D38] text-[#9BA5B4] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+            <div className="flex rounded overflow-hidden border border-[#343A46]">
+              {(['mp4', 'webm'] as const).map((fmt) => (
+                <button
+                  key={fmt}
+                  type="button"
+                  onClick={() => setRenderFormat(fmt)}
+                  className={`flex-1 py-1 font-mono font-bold uppercase cursor-pointer ${
+                    renderFormat === fmt
+                      ? 'bg-[#362E1D] text-[#F2B138]'
+                      : 'bg-[#0E1116] text-[#9BA5B4]'
+                  }`}
+                >
+                  {fmt}
+                </button>
+              ))}
+            </div>
+            <div className="flex rounded overflow-hidden border border-[#343A46]">
+              {(['720p', '1080p'] as const).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setRenderRes(r)}
+                  className={`flex-1 py-1 font-mono font-bold cursor-pointer ${
+                    renderRes === r
+                      ? 'bg-[#17303A] text-[#8EE6FF]'
+                      : 'bg-[#0E1116] text-[#9BA5B4]'
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+            <div className="flex rounded overflow-hidden border border-[#343A46]">
+              {([30, 60] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setRenderFps(f)}
+                  className={`flex-1 py-1 font-mono font-bold cursor-pointer ${
+                    renderFps === f
+                      ? 'bg-[#243622] text-[#9AF082]'
+                      : 'bg-[#0E1116] text-[#9BA5B4]'
+                  }`}
+                >
+                  {f}f
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => triggerRender(true)}
+              className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-[#F2B138] hover:bg-[#F7C35C] text-[#121418] text-[11px] font-bold cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Render Clip</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => triggerRender(false)}
+              className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-[#2B1215] hover:bg-[#3B181C] border border-[#E45252]/80 text-[#FFD5D5] text-[11px] font-bold cursor-pointer"
+            >
+              <Circle className="w-3 h-3 fill-current" />
+              <span>Live Record</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Toast message */}
       {statusToast && (
         <div
           className="fixed left-1/2 -translate-x-1/2 z-40 pointer-events-none px-3 py-1 rounded-lg bg-[#121418]/95 border border-[#F2B138]/70 text-[11px] font-medium text-[#F4F1EA] whitespace-nowrap"
-          style={{ top: 'calc(var(--sa-top) + 48px)' }}
+          style={{ top: renderMenuOpen ? 'calc(var(--sa-top) + 168px)' : 'calc(var(--sa-top) + 48px)' }}
         >
           {statusToast}
         </div>
@@ -874,18 +1032,110 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                       <Camera className="w-3.5 h-3.5 text-[#F2B138]" />
                       <span>PNG</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={actions.onToggleVideoRecording}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded border text-[11px] font-semibold cursor-pointer ${
-                        bbs.recordingVideo
-                          ? 'bg-[#3A1619] border-[#E45252] text-[#FFD5D5]'
-                          : 'bg-[#1D222B] hover:bg-[#28303D] border-[#3A4250] text-[#F4F1EA]'
-                      }`}
-                    >
-                      <Film className="w-3.5 h-3.5 text-[#F2B138]" />
-                      <span>{bbs.recordingVideo ? 'Stop WebM' : 'Rec WebM'}</span>
-                    </button>
+                  </div>
+
+                  {/* Render Export Card (MP4 / WebM · HD 60 FPS) */}
+                  <div className="p-2 rounded bg-[#1A1E25] border border-[#343A46] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#F2B138]">
+                        <Film className="w-3.5 h-3.5" />
+                        <span>Render Video (HD 60 FPS)</span>
+                      </span>
+                      {bbs.recordingVideo && (
+                        <span className="text-[10px] font-mono font-bold text-[#FFD5D5]">
+                          {Math.round((bbs.renderProgress ?? 0) * 100)}%
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                      <div className="flex rounded overflow-hidden border border-[#343A46]">
+                        {(['mp4', 'webm'] as const).map((fmt) => (
+                          <button
+                            key={fmt}
+                            type="button"
+                            onClick={() => setRenderFormat(fmt)}
+                            className={`flex-1 py-1 font-mono font-bold uppercase cursor-pointer ${
+                              renderFormat === fmt
+                                ? 'bg-[#362E1D] text-[#F2B138]'
+                                : 'bg-[#0E1116] text-[#9BA5B4]'
+                            }`}
+                          >
+                            {fmt}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex rounded overflow-hidden border border-[#343A46]">
+                        {(['720p', '1080p'] as const).map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            onClick={() => setRenderRes(r)}
+                            className={`flex-1 py-1 font-mono font-bold cursor-pointer ${
+                              renderRes === r
+                                ? 'bg-[#17303A] text-[#8EE6FF]'
+                                : 'bg-[#0E1116] text-[#9BA5B4]'
+                            }`}
+                          >
+                            {r}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex rounded overflow-hidden border border-[#343A46]">
+                        {([30, 60] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            onClick={() => setRenderFps(f)}
+                            className={`flex-1 py-1 font-mono font-bold cursor-pointer ${
+                              renderFps === f
+                                ? 'bg-[#243622] text-[#9AF082]'
+                                : 'bg-[#0E1116] text-[#9BA5B4]'
+                            }`}
+                          >
+                            {f} fps
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {bbs.recordingVideo ? (
+                      <div className="space-y-1.5">
+                        <div className="h-1.5 w-full rounded-full bg-[#2C1619] overflow-hidden">
+                          <div
+                            className="h-full bg-[#F2B138] transition-all duration-100"
+                            style={{
+                              width: `${Math.min(100, Math.round((bbs.renderProgress ?? 0) * 100))}%`,
+                            }}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={actions.onToggleVideoRecording}
+                          className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded bg-[#E45252] text-[#140B0C] text-[11px] font-bold cursor-pointer"
+                        >
+                          <Square className="w-3 h-3 fill-current" />
+                          <span>Stop &amp; Save {bbs.renderFormatLabel || 'Video'}</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => triggerRender(true)}
+                          className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded bg-[#F2B138] hover:bg-[#F7C35C] text-[#121418] text-[11px] font-bold cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Render Clip (0→End)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => triggerRender(false)}
+                          className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded bg-[#1D222B] hover:bg-[#28303D] border border-[#3A4250] text-[#F4F1EA] text-[11px] font-semibold cursor-pointer"
+                        >
+                          <Circle className="w-3 h-3 text-[#E45252] fill-current" />
+                          <span>Live Record</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   {/* Active project rename & controls */}
@@ -1627,31 +1877,110 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                         </div>
                       )}
 
-                      {selectedProp.keyframes.length > 0 && (
-                        <div className="flex flex-wrap gap-1 pt-0.5">
-                          {selectedProp.keyframes.map((kf) => (
-                            <span
-                              key={kf.id}
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#121418] border border-[#343A46] text-[9px] font-mono text-[#D7DDE6]"
+                      {/* Visual Interactive Prop Keyframe Timeline */}
+                      <div className="p-2 rounded bg-[#121418] border border-[#2C3340] space-y-1.5">
+                        <div className="flex items-center justify-between text-[10px] font-mono text-[#8B95A5]">
+                          <span>0.0s</span>
+                          <span className="text-[#56D8FF] font-bold">
+                            {formatTimecode(bbs.playhead)} / {project.duration.toFixed(1)}s
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                jumpTimelineKf(
+                                  selectedProp.keyframes.map((k) => k.time),
+                                  -1
+                                )
+                              }
+                              disabled={selectedProp.keyframes.length === 0}
+                              className="p-0.5 rounded bg-[#1D222B] border border-[#343A46] text-[#C7CED8] disabled:opacity-35 cursor-pointer"
+                              title="Previous Keyframe"
                             >
+                              <ChevronLeft className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                jumpTimelineKf(
+                                  selectedProp.keyframes.map((k) => k.time),
+                                  1
+                                )
+                              }
+                              disabled={selectedProp.keyframes.length === 0}
+                              className="p-0.5 rounded bg-[#1D222B] border border-[#343A46] text-[#C7CED8] disabled:opacity-35 cursor-pointer"
+                              title="Next Keyframe"
+                            >
+                              <ChevronRight className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="relative h-6 flex items-center px-0.5">
+                          <div className="absolute inset-x-0 h-2 bg-[#232A36] rounded-full border border-[#343E50]" />
+                          {[0.25, 0.5, 0.75].map((mark) => (
+                            <div
+                              key={mark}
+                              style={{ left: `${mark * 100}%` }}
+                              className="absolute top-1 bottom-1 w-px bg-[#3C4658] pointer-events-none"
+                            />
+                          ))}
+                          {selectedProp.keyframes.map((kf, idx) => {
+                            const pct = (kf.time / Math.max(0.1, project.duration)) * 100;
+                            const near = Math.abs(kf.time - bbs.playhead) < 0.08;
+                            return (
                               <button
+                                key={kf.id}
                                 type="button"
                                 onClick={() => actions.onSetPlayhead(kf.time)}
-                                className="cursor-pointer hover:text-[#56D8FF]"
-                              >
-                                {formatTimecode(kf.time)}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => actions.onDeletePropKeyframe(kf.id)}
-                                className="text-[#9BA5B4] hover:text-[#FF8585] cursor-pointer"
-                              >
-                                <X className="w-2.5 h-2.5" />
-                              </button>
-                            </span>
-                          ))}
+                                style={{ left: `${Math.min(100, Math.max(0, pct))}%` }}
+                                className={`absolute -translate-x-1/2 w-3 h-3 rotate-45 cursor-pointer border transition-transform z-10 ${
+                                  near
+                                    ? 'bg-[#F2B138] border-white scale-115'
+                                    : 'bg-[#56D8FF] border-[#121418] hover:scale-110'
+                                }`}
+                                title={`KF #${idx + 1} · ${kf.time.toFixed(2)}s`}
+                              />
+                            );
+                          })}
+                          <input
+                            type="range"
+                            min={0}
+                            max={project.duration}
+                            step={0.05}
+                            value={bbs.playhead}
+                            onChange={(e) => actions.onSetPlayhead(Number(e.target.value))}
+                            className="relative w-full accent-[#56D8FF] cursor-pointer z-20 opacity-85"
+                          />
                         </div>
-                      )}
+
+                        {selectedProp.keyframes.length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-0.5 max-h-14 overflow-y-auto">
+                            {selectedProp.keyframes.map((kf, idx) => (
+                              <span
+                                key={kf.id}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#1A1E25] border border-[#343A46] text-[9px] font-mono text-[#D7DDE6]"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => actions.onSetPlayhead(kf.time)}
+                                  className="cursor-pointer hover:text-[#56D8FF]"
+                                >
+                                  #{idx + 1} · {formatTimecode(kf.time)}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => actions.onDeletePropKeyframe(kf.id)}
+                                  className="text-[#9BA5B4] hover:text-[#FF8585] cursor-pointer"
+                                  title="Delete Keyframe"
+                                >
+                                  <X className="w-2.5 h-2.5" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -2171,21 +2500,100 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
               </div>
             )}
 
-            {/* REDESIGNED CAMERA ANIMATION EDITOR */}
+            {/* PRO CAMERA ANIMATION EDITOR */}
             {bbs.activeTab === 'camera' && (
-              <div className="space-y-2.5">
-                {/* Full-width Cinematic Timeline Track */}
-                <div className="p-2.5 rounded-lg bg-[#1A1E25] border border-[#2C3340] space-y-2">
-                  <div className="flex items-center justify-between text-[10px] text-[#8B95A5] font-mono">
-                    <span>0.0s</span>
-                    <span className="text-[#F2B138] font-bold">
-                      Playhead {formatTimecode(bbs.playhead)} / {project.duration.toFixed(1)}s
-                    </span>
-                    <span>{project.duration.toFixed(1)}s</span>
+              <div className="space-y-2">
+                {/* Compact Telemetry Header + Ruler Timeline */}
+                <div className="p-2.5 rounded-lg bg-[#161A22] border border-[#2D3645] space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-[10px] font-mono">
+                      <span className="px-2 py-0.5 rounded bg-[#0E1116] border border-[#343A46] text-[#F2B138] font-bold">
+                        {formatTimecode(bbs.playhead)} / {project.duration.toFixed(1)}s
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-[#0E1116] border border-[#2B313D] text-[#C7CED8]">
+                        FOV <strong className="text-[#F2B138]">{Math.round(bbs.cameraFov)}°</strong>
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-[#0E1116] border border-[#2B313D] text-[#C7CED8]">
+                        ROLL <strong className="text-[#56D8FF]">{Math.round((bbs.cameraRoll * 180) / Math.PI)}°</strong>
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-[#0E1116] border border-[#2B313D] text-[#C7CED8]">
+                        KF <strong className="text-[#9AF082]">{project.cameraKeyframes.length}</strong>
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          jumpTimelineKf(
+                            project.cameraKeyframes.map((k) => k.time),
+                            -1,
+                            (t) => {
+                              const hit = project.cameraKeyframes.find((k) => Math.abs(k.time - t) < 0.01);
+                              if (hit) actions.onSelectKeyframe(hit.id);
+                              else actions.onSetPlayhead(t);
+                            }
+                          )
+                        }
+                        disabled={project.cameraKeyframes.length === 0}
+                        className="p-1 rounded bg-[#1D222B] hover:bg-[#28303D] border border-[#343A46] text-[#D7DDE6] disabled:opacity-35 cursor-pointer"
+                        title="Previous Keyframe"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={actions.onAddCameraKeyframe}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#F2B138] hover:bg-[#F7C35C] text-[#121418] text-[11px] font-bold cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add KF</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          jumpTimelineKf(
+                            project.cameraKeyframes.map((k) => k.time),
+                            1,
+                            (t) => {
+                              const hit = project.cameraKeyframes.find((k) => Math.abs(k.time - t) < 0.01);
+                              if (hit) actions.onSelectKeyframe(hit.id);
+                              else actions.onSetPlayhead(t);
+                            }
+                          )
+                        }
+                        disabled={project.cameraKeyframes.length === 0}
+                        className="p-1 rounded bg-[#1D222B] hover:bg-[#28303D] border border-[#343A46] text-[#D7DDE6] disabled:opacity-35 cursor-pointer"
+                        title="Next Keyframe"
+                      >
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
 
+                  {/* Ruler Ticks */}
+                  <div className="relative h-3 flex justify-between px-0.5 text-[9px] font-mono text-[#768296]">
+                    {[0, 0.25, 0.5, 0.75, 1].map((mark) => (
+                      <span key={mark}>{(project.duration * mark).toFixed(1)}s</span>
+                    ))}
+                  </div>
+
+                  {/* Scrubber Track with Diamond Pins */}
                   <div className="relative h-7 flex items-center px-0.5">
-                    <div className="absolute inset-x-0 h-2 bg-[#272F3D] rounded-full border border-[#343E50]" />
+                    <div className="absolute inset-x-0 h-2.5 bg-[#0E1116] rounded-full border border-[#343E50]" />
+                    <div
+                      className="absolute left-0 h-2.5 rounded-full bg-[#56D8FF]/25 pointer-events-none"
+                      style={{
+                        width: `${Math.min(100, Math.max(0, (bbs.playhead / Math.max(0.1, project.duration)) * 100))}%`,
+                      }}
+                    />
+                    {[0.25, 0.5, 0.75].map((mark) => (
+                      <div
+                        key={mark}
+                        style={{ left: `${mark * 100}%` }}
+                        className="absolute top-1 bottom-1 w-px bg-[#2F394B] pointer-events-none"
+                      />
+                    ))}
                     {project.cameraKeyframes.map((kf, idx) => {
                       const pct = (kf.time / Math.max(0.1, project.duration)) * 100;
                       const sel = kf.id === bbs.selectedKeyframeId;
@@ -2214,42 +2622,39 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                       className="relative w-full accent-[#56D8FF] cursor-pointer z-20 opacity-85"
                     />
                   </div>
+                </div>
 
-                  {/* Primary Action Toolbar */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={actions.onAddCameraKeyframe}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-[#F2B138] hover:bg-[#F7C35C] text-[#121418] text-[11px] font-bold cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Add Keyframe</span>
-                      </button>
+                {/* Compact 3-Column Inspector Grid */}
+                <div className="grid grid-cols-1 @xl:grid-cols-3 gap-2">
+                  {/* Column 1: Shot Presets & Path Toggles */}
+                  <div className="p-2 rounded-lg bg-[#1A1E25] border border-[#2C3340] space-y-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wide text-[#9BA5B4]">
+                      Shot Presets
+                    </span>
+                    <div className="grid grid-cols-3 gap-1">
                       <button
                         type="button"
                         onClick={() => actions.onGenerateCameraMove('orbit')}
-                        className="px-2.5 py-1.5 rounded bg-[#1D222B] hover:bg-[#28303D] border border-[#3A4250] text-[10px] font-semibold text-[#F4F1EA] cursor-pointer"
+                        className="py-1.5 rounded bg-[#121418] hover:bg-[#232A36] border border-[#3A4250] text-[10px] font-semibold text-[#F4F1EA] cursor-pointer"
                       >
-                        Orbit Shot
+                        Orbit
                       </button>
                       <button
                         type="button"
                         onClick={() => actions.onGenerateCameraMove('dolly')}
-                        className="px-2.5 py-1.5 rounded bg-[#1D222B] hover:bg-[#28303D] border border-[#3A4250] text-[10px] font-semibold text-[#F4F1EA] cursor-pointer"
+                        className="py-1.5 rounded bg-[#121418] hover:bg-[#232A36] border border-[#3A4250] text-[10px] font-semibold text-[#F4F1EA] cursor-pointer"
                       >
-                        Dolly Zoom
+                        Dolly
                       </button>
                       <button
                         type="button"
                         onClick={() => actions.onGenerateCameraMove('crane')}
-                        className="px-2.5 py-1.5 rounded bg-[#1D222B] hover:bg-[#28303D] border border-[#3A4250] text-[10px] font-semibold text-[#F4F1EA] cursor-pointer"
+                        className="py-1.5 rounded bg-[#121418] hover:bg-[#232A36] border border-[#3A4250] text-[10px] font-semibold text-[#F4F1EA] cursor-pointer"
                       >
-                        Crane Rise
+                        Crane
                       </button>
                     </div>
-
-                    <div className="flex items-center gap-3 text-[11px] text-[#D7DDE6]">
+                    <div className="flex items-center justify-between pt-0.5 text-[10px] text-[#D7DDE6]">
                       <label className="inline-flex items-center gap-1.5 cursor-pointer">
                         <input
                           type="checkbox"
@@ -2272,29 +2677,29 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                       </label>
                     </div>
                   </div>
-                </div>
 
-                {/* Spacious 2-column Lens & Scene Controls */}
-                <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-2.5">
-                  <div className="p-2.5 rounded-lg bg-[#1A1E25] border border-[#2C3340] space-y-2">
+                  {/* Column 2: Lens & Curve */}
+                  <div className="p-2 rounded-lg bg-[#1A1E25] border border-[#2C3340] space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold text-[#F4F1EA]">Lens & Motion</span>
+                      <span className="text-[10px] font-bold uppercase tracking-wide text-[#9BA5B4]">
+                        Lens &amp; Curve
+                      </span>
                       <button
                         type="button"
                         onClick={() => {
                           actions.onSetCameraFov(70);
                           actions.onSetCameraRoll(0);
                         }}
-                        className="text-[10px] text-[#8B95A5] hover:text-[#F2B138] cursor-pointer"
+                        className="text-[9px] text-[#8B95A5] hover:text-[#F2B138] cursor-pointer"
                       >
-                        Reset Lens
+                        Reset
                       </button>
                     </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <label className="flex flex-col gap-1 text-[10px] text-[#B8C0CC]">
-                        <div className="flex justify-between">
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="flex flex-col gap-0.5 text-[9px] text-[#B8C0CC]">
+                        <div className="flex justify-between font-mono">
                           <span>FOV</span>
-                          <span className="font-mono text-[#F2B138]">{Math.round(bbs.cameraFov)}°</span>
+                          <span className="text-[#F2B138]">{Math.round(bbs.cameraFov)}°</span>
                         </div>
                         <input
                           type="range"
@@ -2306,10 +2711,10 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                           className="w-full accent-[#F2B138] cursor-pointer"
                         />
                       </label>
-                      <label className="flex flex-col gap-1 text-[10px] text-[#B8C0CC]">
-                        <div className="flex justify-between">
-                          <span>Dutch Roll</span>
-                          <span className="font-mono text-[#56D8FF]">
+                      <label className="flex flex-col gap-0.5 text-[9px] text-[#B8C0CC]">
+                        <div className="flex justify-between font-mono">
+                          <span>Roll</span>
+                          <span className="text-[#56D8FF]">
                             {Math.round((bbs.cameraRoll * 180) / Math.PI)}°
                           </span>
                         </div>
@@ -2324,13 +2729,13 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                         />
                       </label>
                     </div>
-                    <div className="flex items-center gap-1 pt-0.5">
+                    <div className="flex items-center gap-1">
                       {INTERP_OPTIONS.map((opt) => (
                         <button
                           key={opt.id}
                           type="button"
                           onClick={() => actions.onUpdateProjectSettings({ cameraInterp: opt.id })}
-                          className={`flex-1 py-1 rounded border text-[10px] font-semibold cursor-pointer ${
+                          className={`flex-1 py-1 rounded border text-[9px] font-semibold cursor-pointer ${
                             project.cameraInterp === opt.id
                               ? 'bg-[#362E1D] border-[#F2B138] text-[#F2B138]'
                               : 'bg-[#121418] border-[#343A46] text-[#9BA5B4] hover:text-[#F4F1EA]'
@@ -2342,9 +2747,10 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                     </div>
                   </div>
 
-                  <div className="p-2.5 rounded-lg bg-[#1A1E25] border border-[#2C3340] space-y-2">
+                  {/* Column 3: Scene Time & Aspect Frame */}
+                  <div className="p-2 rounded-lg bg-[#1A1E25] border border-[#2C3340] space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#F4F1EA] cursor-pointer">
+                      <label className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-[#9BA5B4] cursor-pointer">
                         <input
                           type="checkbox"
                           checked={project.overrideTimeOfDay}
@@ -2357,7 +2763,7 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                         />
                         <span>Scene Time</span>
                       </label>
-                      <span className="text-[11px] font-mono text-[#F2B138]">
+                      <span className="text-[10px] font-mono font-bold text-[#F2B138]">
                         {String(Math.floor(project.timeOfDay * 24)).padStart(2, '0')}:00
                       </span>
                     </div>
@@ -2375,13 +2781,13 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                       }
                       className="w-full accent-[#F2B138] cursor-pointer"
                     />
-                    <div className="flex items-center gap-1 pt-0.5">
+                    <div className="flex items-center gap-1">
                       {ASPECT_OPTIONS.map((g) => (
                         <button
                           key={g.id}
                           type="button"
                           onClick={() => actions.onUpdateProjectSettings({ aspectGuide: g.id })}
-                          className={`flex-1 py-1 rounded border text-[10px] font-semibold cursor-pointer ${
+                          className={`flex-1 py-1 rounded border text-[9px] font-semibold cursor-pointer ${
                             project.aspectGuide === g.id
                               ? 'bg-[#362E1D] border-[#F2B138] text-[#F2B138]'
                               : 'bg-[#121418] border-[#343A46] text-[#9BA5B4] hover:text-[#F4F1EA]'
@@ -2394,11 +2800,11 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                   </div>
                 </div>
 
-                {/* Readable Keyframe Cards Strip */}
-                <div className="p-2.5 rounded-lg bg-[#1A1E25] border border-[#2C3340] space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-bold text-[#F4F1EA]">
-                      Keyframes ({project.cameraKeyframes.length})
+                {/* Readable Keyframe Strip */}
+                <div className="p-2 rounded-lg bg-[#1A1E25] border border-[#2C3340] space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="font-bold uppercase tracking-wide text-[#9BA5B4]">
+                      Camera Keyframes ({project.cameraKeyframes.length})
                     </span>
                     {project.cameraKeyframes.length > 0 && (
                       <button
@@ -2411,17 +2817,17 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                     )}
                   </div>
                   {project.cameraKeyframes.length === 0 ? (
-                    <div className="text-[11px] text-[#8B95A5] py-1.5">
-                      Move the camera where you want it and tap Add Keyframe, or pick Orbit / Dolly / Crane.
+                    <div className="text-[11px] text-[#8B95A5] py-1">
+                      Frame your shot and tap Add KF, or generate Orbit / Dolly / Crane.
                     </div>
                   ) : (
-                    <div className="flex gap-2 overflow-x-auto pb-0.5">
+                    <div className="flex gap-1.5 overflow-x-auto pb-0.5">
                       {project.cameraKeyframes.map((kf, idx) => {
                         const sel = kf.id === bbs.selectedKeyframeId;
                         return (
                           <div
                             key={kf.id}
-                            className={`shrink-0 flex items-center gap-2 px-2.5 py-1.5 rounded-md border ${
+                            className={`shrink-0 flex items-center gap-2 px-2 py-1.5 rounded-md border ${
                               sel
                                 ? 'bg-[#17303A] border-[#56D8FF] text-[#EAF9FF]'
                                 : 'bg-[#121418] border-[#343A46] text-[#D7DDE6]'
@@ -2436,7 +2842,7 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                                 #{idx + 1} · {kf.time.toFixed(1)}s
                               </div>
                               <div className="text-[9px] font-mono text-[#9BA5B4]">
-                                {Math.round(kf.fov)}° · {Math.round((kf.roll * 180) / Math.PI)}° roll
+                                {Math.round(kf.fov)}° · {Math.round((kf.roll * 180) / Math.PI)}° · ({kf.x.toFixed(0)},{kf.y.toFixed(0)},{kf.z.toFixed(0)})
                               </div>
                             </button>
                             <button

@@ -452,6 +452,7 @@ export class SteveCharacterRig {
   private hurtOffsetZ = 0;
   private hurtVelX = 0;
   private hurtVelZ = 0;
+  private frustumDisabled = false;
 
   constructor(shadowsEnabled: boolean) {
     this.shadowsEnabled = shadowsEnabled;
@@ -844,6 +845,7 @@ export class SteveCharacterRig {
     if (slot) {
       this.heldItemMesh = buildHeldItemMesh(slot, atlasTexture, this.skinTexture);
       this.heldItemMesh.traverse((child) => {
+        child.frustumCulled = false;
         if ((child as THREE.Mesh).isMesh) {
           child.castShadow = this.shadowsEnabled;
         }
@@ -930,33 +932,49 @@ export class SteveCharacterRig {
     );
     this.root.rotation.y = state.yaw;
 
+    // Ensure bone meshes/armor are never frustum-culled when animated far from rest origin
+    if (!this.frustumDisabled) {
+      this.frustumDisabled = true;
+      this.root.traverse((child) => {
+        child.frustumCulled = false;
+      });
+    }
+
     // Direct BBS bone pose editor override (rotation + position + scale per bone)
     if (state.poseOverride) {
       const p = state.poseOverride;
+      const fin = (v: number | undefined, fb = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : fb);
       const bp = p.bonePos;
       const bs = p.boneScale;
-      const torsoPitch = p.torsoPitch ?? 0;
-      const torsoYaw = p.torsoYaw ?? 0;
-      const torsoRoll = p.torsoRoll ?? 0;
+      const torsoPitch = fin(p.torsoPitch, 0);
+      const torsoYaw = fin(p.torsoYaw, 0);
+      const torsoRoll = fin(p.torsoRoll, 0);
       const crouchHipShift = Math.max(0, -torsoPitch) * 3.8 * PX;
 
       const addP = (bone: BbsBoneId, bx: number, by: number, bz: number): [number, number, number] => {
         const o = bp?.[bone];
-        return o ? [bx + o[0], by + o[1], bz + o[2]] : [bx, by, bz];
+        return o ? [bx + fin(o[0], 0), by + fin(o[1], 0), bz + fin(o[2], 0)] : [bx, by, bz];
       };
       const applyS = (bone: BbsBoneId, pivot: THREE.Group) => {
         const s = bs?.[bone];
-        if (s) pivot.scale.set(s[0], s[1], s[2]);
-        else pivot.scale.set(1, 1, 1);
+        if (s) {
+          pivot.scale.set(
+            Math.max(0.05, fin(s[0], 1)),
+            Math.max(0.05, fin(s[1], 1)),
+            Math.max(0.05, fin(s[2], 1))
+          );
+        } else {
+          pivot.scale.set(1, 1, 1);
+        }
       };
 
       // Moving torso shifts bodyTiltGroup so head, torso, arms & legs all move together
       const torsoOffset = bp?.torso;
-      const bodyTx = torsoOffset ? torsoOffset[0] : 0;
-      const bodyTy = torsoOffset ? torsoOffset[1] : 0;
-      const bodyTz = torsoOffset ? torsoOffset[2] : 0;
-      this.bodyTiltGroup.position.set(bodyTx, 12 * PX + p.bodyY + bodyTy, bodyTz);
-      this.bodyTiltGroup.rotation.set(p.bodyPitch, p.bodyYaw, 0);
+      const bodyTx = torsoOffset ? fin(torsoOffset[0], 0) : 0;
+      const bodyTy = torsoOffset ? fin(torsoOffset[1], 0) : 0;
+      const bodyTz = torsoOffset ? fin(torsoOffset[2], 0) : 0;
+      this.bodyTiltGroup.position.set(bodyTx, 12 * PX + fin(p.bodyY, 0) + bodyTy, bodyTz);
+      this.bodyTiltGroup.rotation.set(fin(p.bodyPitch, 0), fin(p.bodyYaw, 0), 0);
 
       this.upperBodyPivot.position.set(0, -Math.abs(torsoPitch) * 0.9 * PX, crouchHipShift);
       this.upperBodyPivot.rotation.set(torsoPitch, torsoYaw, torsoRoll);
@@ -964,27 +982,27 @@ export class SteveCharacterRig {
 
       const [hx, hy, hz] = addP('head', 0, (12 - Math.max(0, -torsoPitch) * 1.4) * PX, 0);
       this.headPivot.position.set(hx, hy, hz);
-      this.headPivot.rotation.set(p.headPitch, p.headYaw, p.headRoll);
+      this.headPivot.rotation.set(fin(p.headPitch, 0), fin(p.headYaw, 0), fin(p.headRoll, 0));
       applyS('head', this.headPivot);
 
       const [rax, ray, raz] = addP('rightArm', 6 * PX, 10 * PX, 0);
       this.rightArmPivot.position.set(rax, ray, raz);
-      this.rightArmPivot.rotation.set(p.rArmX, p.rArmY, p.rArmZ);
+      this.rightArmPivot.rotation.set(fin(p.rArmX, 0), fin(p.rArmY, 0), fin(p.rArmZ, 0));
       applyS('rightArm', this.rightArmPivot);
 
       const [lax, lay, laz] = addP('leftArm', -6 * PX, 10 * PX, 0);
       this.leftArmPivot.position.set(lax, lay, laz);
-      this.leftArmPivot.rotation.set(p.lArmX, p.lArmY, p.lArmZ);
+      this.leftArmPivot.rotation.set(fin(p.lArmX, 0), fin(p.lArmY, 0), fin(p.lArmZ, 0));
       applyS('leftArm', this.leftArmPivot);
 
       const [rlx, rly, rlz] = addP('rightLeg', 2 * PX, 0, crouchHipShift);
       this.rightLegPivot.position.set(rlx, rly, rlz);
-      this.rightLegPivot.rotation.set(p.rLegX, 0, p.rLegZ);
+      this.rightLegPivot.rotation.set(fin(p.rLegX, 0), 0, fin(p.rLegZ, 0));
       applyS('rightLeg', this.rightLegPivot);
 
       const [llx, lly, llz] = addP('leftLeg', -2 * PX, 0, crouchHipShift);
       this.leftLegPivot.position.set(llx, lly, llz);
-      this.leftLegPivot.rotation.set(p.lLegX, 0, p.lLegZ);
+      this.leftLegPivot.rotation.set(fin(p.lLegX, 0), 0, fin(p.lLegZ, 0));
       applyS('leftLeg', this.leftLegPivot);
       return;
     }

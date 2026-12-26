@@ -215,6 +215,8 @@ export class BbsStudioManager {
   public gizmoMode: BbsGizmoMode = 'rotate';
   public selectedKeyframeId: string | null = null;
   public recordingVideo = false;
+  public renderProgress = 0;
+  public renderFormatLabel = '';
 
   // Replay recording state
   public recordingReplay = false;
@@ -351,6 +353,8 @@ export class BbsStudioManager {
       recordingActorId: this.recordingActorId,
       recordingElapsed: this.recordingElapsed,
       recordingVideo: this.recordingVideo,
+      renderProgress: this.renderProgress,
+      renderFormatLabel: this.renderFormatLabel,
       playing: this.playing,
       playhead: this.playhead,
       playbackSpeed: this.playbackSpeed,
@@ -455,8 +459,10 @@ export class BbsStudioManager {
     this.emit();
   }
 
-  public setRecordingVideo(active: boolean): void {
+  public setRecordingVideo(active: boolean, progress = 0, label = ''): void {
     this.recordingVideo = active;
+    this.renderProgress = progress;
+    this.renderFormatLabel = label;
     this.emit();
   }
 
@@ -1284,6 +1290,7 @@ export class BbsStudioManager {
       const mesh = new THREE.Mesh(geo, mat);
       mesh.castShadow = shadows;
       mesh.receiveShadow = shadows;
+      mesh.frustumCulled = false;
       mesh.userData.bbsPropId = prop.id;
       this.scene.add(mesh);
       this.propMeshes.set(prop.id, mesh);
@@ -1337,11 +1344,18 @@ export class BbsStudioManager {
     actor.useCustomPose = true;
     const next = this.cloneBonePose(actor.customPose);
     if (kind === 'pos') {
-      next.bonePos = { ...(next.bonePos ?? {}), [bone]: [vec[0], vec[1], vec[2]] };
+      const sx = Number.isFinite(vec[0]) ? vec[0] : 0;
+      const sy = Number.isFinite(vec[1]) ? vec[1] : 0;
+      const sz = Number.isFinite(vec[2]) ? vec[2] : 0;
+      next.bonePos = { ...(next.bonePos ?? {}), [bone]: [sx, sy, sz] };
     } else {
-      next.boneScale = { ...(next.boneScale ?? {}), [bone]: [vec[0], vec[1], vec[2]] };
+      const sx = Number.isFinite(vec[0]) ? Math.max(0.05, vec[0]) : 1;
+      const sy = Number.isFinite(vec[1]) ? Math.max(0.05, vec[1]) : 1;
+      const sz = Number.isFinite(vec[2]) ? Math.max(0.05, vec[2]) : 1;
+      next.boneScale = { ...(next.boneScale ?? {}), [bone]: [sx, sy, sz] };
     }
     actor.customPose = next;
+    actor.visible = true;
     this.editingPoseActorId = actor.id;
     this.scheduleSave();
     if (emitUi) this.emit();
@@ -1351,6 +1365,7 @@ export class BbsStudioManager {
     const actor = this.getSelectedActor();
     if (!actor) return;
     actor.useCustomPose = true;
+    actor.visible = true;
     actor.customPose = this.cloneBonePose({ ...actor.customPose, ...patch });
     this.editingPoseActorId = actor.id;
     this.scheduleSave();
@@ -1387,18 +1402,21 @@ export class BbsStudioManager {
     const actor = this.getSelectedActor();
     if (!actor) return;
     const t = Math.round(this.playhead * 100) / 100;
+    const poseCopy = this.cloneBonePose(actor.customPose);
     const existing = actor.poseKeyframes.find((k) => Math.abs(k.time - t) < 0.08);
     if (existing) {
-      existing.pose = this.cloneBonePose(actor.customPose);
+      existing.pose = poseCopy;
     } else {
       actor.poseKeyframes.push({
         id: makeBbsId('pkf'),
         time: t,
-        pose: this.cloneBonePose(actor.customPose),
+        pose: poseCopy,
       });
       actor.poseKeyframes.sort((a, b) => a.time - b.time);
     }
     actor.useCustomPose = true;
+    actor.visible = true;
+    this.editingPoseActorId = actor.id;
     this.scheduleSave();
     this.emit();
   }

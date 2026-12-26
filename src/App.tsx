@@ -443,6 +443,7 @@ function GameShell() {
       onGenerateCameraMove: (kind) => engineRef.current?.bbsGenerateCameraMove(kind),
       onTakeSnapshot: () => engineRef.current?.bbsTakeSnapshot(),
       onToggleVideoRecording: () => engineRef.current?.bbsToggleVideoRecording(),
+      onStartRenderExport: (opts) => engineRef.current?.bbsStartRenderExport(opts),
       onFreeCamVert: (dir) => engineRef.current?.setFreeCamVertButton(dir),
       onNotifyToast: (msg) => engineRef.current?.notifyStatusToast(msg, 2.0),
       onSpawnProp: (kind) => engineRef.current?.bbsSpawnProp(kind),

@@ -217,6 +217,8 @@ export interface BbsStudioSnapshot {
   recordingActorId: string | null;
   recordingElapsed: number;
   recordingVideo: boolean;
+  renderProgress?: number;
+  renderFormatLabel?: string;
   playing: boolean;
   playhead: number;
   playbackSpeed: number;
@@ -471,35 +473,41 @@ export function lerpAngleRad(a: number, b: number, t: number): number {
 }
 
 export function lerpBonePose(a: BbsBonePose, b: BbsBonePose, t: number): BbsBonePose {
-  const l = (x: number, y: number) => x + (y - x) * t;
+  const fin = (v: number | undefined, fb = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : fb);
+  const l = (x: number | undefined, y: number | undefined, fb = 0) => {
+    const a0 = fin(x, fb);
+    const b0 = fin(y, fb);
+    return a0 + (b0 - a0) * t;
+  };
+  const la = (x: number | undefined, y: number | undefined) => lerpAngleRad(fin(x, 0), fin(y, 0), t);
   const bonePos: Partial<Record<BbsBoneId, [number, number, number]>> = {};
   const boneScale: Partial<Record<BbsBoneId, [number, number, number]>> = {};
   for (const { id } of BBS_BONE_LIST) {
     const pa = a.bonePos?.[id];
     const pb = b.bonePos?.[id];
     if (pa || pb) {
-      const x0 = pa?.[0] ?? 0, y0 = pa?.[1] ?? 0, z0 = pa?.[2] ?? 0;
-      const x1 = pb?.[0] ?? 0, y1 = pb?.[1] ?? 0, z1 = pb?.[2] ?? 0;
+      const x0 = fin(pa?.[0], 0), y0 = fin(pa?.[1], 0), z0 = fin(pa?.[2], 0);
+      const x1 = fin(pb?.[0], 0), y1 = fin(pb?.[1], 0), z1 = fin(pb?.[2], 0);
       bonePos[id] = [l(x0, x1), l(y0, y1), l(z0, z1)];
     }
     const sa = a.boneScale?.[id];
     const sb = b.boneScale?.[id];
     if (sa || sb) {
-      const x0 = sa?.[0] ?? 1, y0 = sa?.[1] ?? 1, z0 = sa?.[2] ?? 1;
-      const x1 = sb?.[0] ?? 1, y1 = sb?.[1] ?? 1, z1 = sb?.[2] ?? 1;
-      boneScale[id] = [l(x0, x1), l(y0, y1), l(z0, z1)];
+      const x0 = Math.max(0.05, fin(sa?.[0], 1)), y0 = Math.max(0.05, fin(sa?.[1], 1)), z0 = Math.max(0.05, fin(sa?.[2], 1));
+      const x1 = Math.max(0.05, fin(sb?.[0], 1)), y1 = Math.max(0.05, fin(sb?.[1], 1)), z1 = Math.max(0.05, fin(sb?.[2], 1));
+      boneScale[id] = [l(x0, x1, 1), l(y0, y1, 1), l(z0, z1, 1)];
     }
   }
   return {
     bodyY: l(a.bodyY, b.bodyY),
     bodyPitch: l(a.bodyPitch, b.bodyPitch),
-    bodyYaw: lerpAngleRad(a.bodyYaw, b.bodyYaw, t),
-    torsoPitch: l(a.torsoPitch ?? 0, b.torsoPitch ?? 0),
-    torsoYaw: lerpAngleRad(a.torsoYaw ?? 0, b.torsoYaw ?? 0, t),
-    torsoRoll: l(a.torsoRoll ?? 0, b.torsoRoll ?? 0),
+    bodyYaw: la(a.bodyYaw, b.bodyYaw),
+    torsoPitch: l(a.torsoPitch, b.torsoPitch),
+    torsoYaw: la(a.torsoYaw, b.torsoYaw),
+    torsoRoll: l(a.torsoRoll, b.torsoRoll),
     bonePos: Object.keys(bonePos).length > 0 ? bonePos : undefined,
     boneScale: Object.keys(boneScale).length > 0 ? boneScale : undefined,
-    headYaw: lerpAngleRad(a.headYaw, b.headYaw, t),
+    headYaw: la(a.headYaw, b.headYaw),
     headPitch: l(a.headPitch, b.headPitch),
     headRoll: l(a.headRoll, b.headRoll),
     rArmX: l(a.rArmX, b.rArmX),
