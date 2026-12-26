@@ -47,6 +47,60 @@ export enum BlockId {
   YELLOW_FLOWER = 45,
   RED_POPPY = 46,
   WHITE_DAISY = 47,
+  // Ultimate Update — Ores & Deepslate
+  GOLD_ORE = 48,
+  REDSTONE_ORE = 49,
+  LAPIS_ORE = 50,
+  EMERALD_ORE = 51,
+  COPPER_ORE = 52,
+  DEEPSLATE = 53,
+  DEEPSLATE_IRON_ORE = 54,
+  DEEPSLATE_GOLD_ORE = 55,
+  DEEPSLATE_DIAMOND_ORE = 56,
+  // Stone & Medieval Masonry
+  MOSSY_COBBLESTONE = 57,
+  MOSSY_STONE_BRICKS = 58,
+  CRACKED_STONE_BRICKS = 59,
+  SMOOTH_STONE = 60,
+  GRANITE = 61,
+  DIORITE = 62,
+  ANDESITE = 63,
+  CHISELED_SANDSTONE = 64,
+  GRAVEL = 65,
+  CLAY = 66,
+  DIRT_PATH = 67,
+  COARSE_DIRT = 68,
+  FARMLAND = 69,
+  // Mineral, Nether & Special Blocks
+  OBSIDIAN = 70,
+  NETHERRACK = 71,
+  NETHER_BRICKS = 72,
+  BASALT = 73,
+  QUARTZ_BLOCK = 74,
+  AMETHYST_BLOCK = 75,
+  GOLD_BLOCK = 76,
+  IRON_BLOCK = 77,
+  EMERALD_BLOCK = 78,
+  LAPIS_BLOCK = 79,
+  REDSTONE_BLOCK = 80,
+  COPPER_BLOCK = 81,
+  // Wood, Village & Farm Blocks
+  SPRUCE_LOG = 82,
+  SPRUCE_PLANKS = 83,
+  SPRUCE_LEAVES = 84,
+  DARK_OAK_LOG = 85,
+  DARK_OAK_PLANKS = 86,
+  BOOKSHELF = 87,
+  HAY_BALE = 88,
+  BARREL = 89,
+  LANTERN = 90,
+  IRON_BARS = 91,
+  PUMPKIN = 92,
+  JACK_O_LANTERN = 93,
+  MELON = 94,
+  TNT = 95,
+  WHEAT_CROP = 96,
+  BELL = 97,
 }
 
 export type BiomeType =
@@ -139,9 +193,105 @@ export type ItemId =
   | 'diamond_helmet'
   | 'diamond_chestplate'
   | 'diamond_leggings'
-  | 'diamond_boots';
+  | 'diamond_boots'
+  // Ultimate Update Block Items
+  | 'gold_ore'
+  | 'redstone_ore'
+  | 'lapis_ore'
+  | 'emerald_ore'
+  | 'copper_ore'
+  | 'deepslate'
+  | 'deepslate_iron_ore'
+  | 'deepslate_gold_ore'
+  | 'deepslate_diamond_ore'
+  | 'mossy_cobblestone'
+  | 'mossy_stone_bricks'
+  | 'cracked_stone_bricks'
+  | 'smooth_stone'
+  | 'granite'
+  | 'diorite'
+  | 'andesite'
+  | 'chiseled_sandstone'
+  | 'gravel'
+  | 'clay'
+  | 'dirt_path'
+  | 'coarse_dirt'
+  | 'farmland'
+  | 'obsidian'
+  | 'netherrack'
+  | 'nether_bricks'
+  | 'basalt'
+  | 'quartz_block'
+  | 'amethyst_block'
+  | 'gold_block'
+  | 'iron_block'
+  | 'emerald_block'
+  | 'lapis_block'
+  | 'redstone_block'
+  | 'copper_block'
+  | 'spruce_log'
+  | 'spruce_planks'
+  | 'spruce_leaves'
+  | 'dark_oak_log'
+  | 'dark_oak_planks'
+  | 'bookshelf'
+  | 'hay_bale'
+  | 'barrel'
+  | 'lantern'
+  | 'iron_bars'
+  | 'pumpkin'
+  | 'jack_o_lantern'
+  | 'melon'
+  | 'tnt'
+  | 'wheat_crop'
+  | 'bell'
+  // Ultimate Update Materials & Food
+  | 'raw_gold'
+  | 'raw_copper'
+  | 'iron_ingot'
+  | 'gold_ingot'
+  | 'copper_ingot'
+  | 'emerald'
+  | 'lapis_lazuli'
+  | 'redstone'
+  | 'quartz'
+  | 'amethyst_shard'
+  | 'flint'
+  | 'bone'
+  | 'string'
+  | 'leather'
+  | 'wheat'
+  | 'bread'
+  | 'apple'
+  | 'golden_apple'
+  | 'carrot'
+  | 'cooked_beef'
+  | 'bucket'
+  // Swords, Shovels & Iron/Gold Tools
+  | 'wood_sword'
+  | 'stone_sword'
+  | 'iron_sword'
+  | 'gold_sword'
+  | 'diamond_sword'
+  | 'iron_pickaxe'
+  | 'iron_axe'
+  | 'iron_shovel'
+  | 'gold_pickaxe'
+  | 'gold_axe'
+  | 'wood_shovel'
+  | 'stone_shovel'
+  | 'diamond_shovel'
+  // Iron & Gold Armor Sets
+  | 'iron_helmet'
+  | 'iron_chestplate'
+  | 'iron_leggings'
+  | 'iron_boots'
+  | 'gold_helmet'
+  | 'gold_chestplate'
+  | 'gold_leggings'
+  | 'gold_boots';
 
-export type ToolKind = 'axe' | 'pickaxe' | 'shovel' | 'none';
+export type ToolKind = 'axe' | 'pickaxe' | 'shovel' | 'sword' | 'none';
 
 export interface BlockDefinition {
   id: BlockId;
@@ -160,7 +310,7 @@ export interface BlockDefinition {
 export interface ItemDefinition {
   id: ItemId;
   name: string;
-  category: 'block' | 'material' | 'tool' | 'armor';
+  category: 'block' | 'material' | 'tool' | 'armor' | 'food';
   maxStack: number;
   placeBlock?: BlockId;
   toolKind?: ToolKind;
@@ -828,6 +978,57 @@ export const BLOCK_DEFS: Record<BlockId, BlockDefinition> = {
     dropCount: 1,
     particleColor: '#F4F7FA',
   },
+  // Ultimate Update Block Definitions
+  [BlockId.GOLD_ORE]: { id: BlockId.GOLD_ORE, name: 'Gold Ore', solid: true, transparent: false, liquid: false, hardness: 2.8, preferredTool: 'pickaxe', dropItem: 'raw_gold', dropCount: 1, particleColor: '#F2C94C' },
+  [BlockId.REDSTONE_ORE]: { id: BlockId.REDSTONE_ORE, name: 'Redstone Ore', solid: true, transparent: false, liquid: false, hardness: 2.6, preferredTool: 'pickaxe', dropItem: 'redstone', dropCount: 3, particleColor: '#D63232' },
+  [BlockId.LAPIS_ORE]: { id: BlockId.LAPIS_ORE, name: 'Lapis Ore', solid: true, transparent: false, liquid: false, hardness: 2.5, preferredTool: 'pickaxe', dropItem: 'lapis_lazuli', dropCount: 3, particleColor: '#2E5ED6' },
+  [BlockId.EMERALD_ORE]: { id: BlockId.EMERALD_ORE, name: 'Emerald Ore', solid: true, transparent: false, liquid: false, hardness: 3.1, preferredTool: 'pickaxe', dropItem: 'emerald', dropCount: 1, particleColor: '#28C76F' },
+  [BlockId.COPPER_ORE]: { id: BlockId.COPPER_ORE, name: 'Copper Ore', solid: true, transparent: false, liquid: false, hardness: 2.1, preferredTool: 'pickaxe', dropItem: 'raw_copper', dropCount: 2, particleColor: '#D67C52' },
+  [BlockId.DEEPSLATE]: { id: BlockId.DEEPSLATE, name: 'Deepslate', solid: true, transparent: false, liquid: false, hardness: 2.4, preferredTool: 'pickaxe', dropItem: 'deepslate', dropCount: 1, particleColor: '#4D4D54' },
+  [BlockId.DEEPSLATE_IRON_ORE]: { id: BlockId.DEEPSLATE_IRON_ORE, name: 'Deepslate Iron Ore', solid: true, transparent: false, liquid: false, hardness: 3.0, preferredTool: 'pickaxe', dropItem: 'raw_iron', dropCount: 1, particleColor: '#D2A685' },
+  [BlockId.DEEPSLATE_GOLD_ORE]: { id: BlockId.DEEPSLATE_GOLD_ORE, name: 'Deepslate Gold Ore', solid: true, transparent: false, liquid: false, hardness: 3.2, preferredTool: 'pickaxe', dropItem: 'raw_gold', dropCount: 1, particleColor: '#F2C94C' },
+  [BlockId.DEEPSLATE_DIAMOND_ORE]: { id: BlockId.DEEPSLATE_DIAMOND_ORE, name: 'Deepslate Diamond Ore', solid: true, transparent: false, liquid: false, hardness: 3.6, preferredTool: 'pickaxe', dropItem: 'diamond', dropCount: 1, particleColor: '#4CE0D2' },
+  [BlockId.MOSSY_COBBLESTONE]: { id: BlockId.MOSSY_COBBLESTONE, name: 'Mossy Cobblestone', solid: true, transparent: false, liquid: false, hardness: 1.9, preferredTool: 'pickaxe', dropItem: 'mossy_cobblestone', dropCount: 1, particleColor: '#5B7C4B' },
+  [BlockId.MOSSY_STONE_BRICKS]: { id: BlockId.MOSSY_STONE_BRICKS, name: 'Mossy Stone Bricks', solid: true, transparent: false, liquid: false, hardness: 1.9, preferredTool: 'pickaxe', dropItem: 'mossy_stone_bricks', dropCount: 1, particleColor: '#667E58' },
+  [BlockId.CRACKED_STONE_BRICKS]: { id: BlockId.CRACKED_STONE_BRICKS, name: 'Cracked Stone Bricks', solid: true, transparent: false, liquid: false, hardness: 1.8, preferredTool: 'pickaxe', dropItem: 'cracked_stone_bricks', dropCount: 1, particleColor: '#767676' },
+  [BlockId.SMOOTH_STONE]: { id: BlockId.SMOOTH_STONE, name: 'Smooth Stone', solid: true, transparent: false, liquid: false, hardness: 1.9, preferredTool: 'pickaxe', dropItem: 'smooth_stone', dropCount: 1, particleColor: '#9E9E9E' },
+  [BlockId.GRANITE]: { id: BlockId.GRANITE, name: 'Granite', solid: true, transparent: false, liquid: false, hardness: 1.6, preferredTool: 'pickaxe', dropItem: 'granite', dropCount: 1, particleColor: '#9A6B56' },
+  [BlockId.DIORITE]: { id: BlockId.DIORITE, name: 'Diorite', solid: true, transparent: false, liquid: false, hardness: 1.6, preferredTool: 'pickaxe', dropItem: 'diorite', dropCount: 1, particleColor: '#CFCFCF' },
+  [BlockId.ANDESITE]: { id: BlockId.ANDESITE, name: 'Andesite', solid: true, transparent: false, liquid: false, hardness: 1.6, preferredTool: 'pickaxe', dropItem: 'andesite', dropCount: 1, particleColor: '#848688' },
+  [BlockId.CHISELED_SANDSTONE]: { id: BlockId.CHISELED_SANDSTONE, name: 'Chiseled Sandstone', solid: true, transparent: false, liquid: false, hardness: 1.1, preferredTool: 'pickaxe', dropItem: 'chiseled_sandstone', dropCount: 1, particleColor: '#DFD1A2' },
+  [BlockId.GRAVEL]: { id: BlockId.GRAVEL, name: 'Gravel', solid: true, transparent: false, liquid: false, hardness: 0.65, preferredTool: 'shovel', dropItem: 'gravel', dropCount: 1, particleColor: '#85807D' },
+  [BlockId.CLAY]: { id: BlockId.CLAY, name: 'Clay', solid: true, transparent: false, liquid: false, hardness: 0.65, preferredTool: 'shovel', dropItem: 'clay', dropCount: 1, particleColor: '#9CA6B5' },
+  [BlockId.DIRT_PATH]: { id: BlockId.DIRT_PATH, name: 'Dirt Path', solid: true, transparent: false, liquid: false, hardness: 0.6, preferredTool: 'shovel', dropItem: 'dirt', dropCount: 1, particleColor: '#A68F5A' },
+  [BlockId.COARSE_DIRT]: { id: BlockId.COARSE_DIRT, name: 'Coarse Dirt', solid: true, transparent: false, liquid: false, hardness: 0.55, preferredTool: 'shovel', dropItem: 'coarse_dirt', dropCount: 1, particleColor: '#78553A' },
+  [BlockId.FARMLAND]: { id: BlockId.FARMLAND, name: 'Farmland', solid: true, transparent: false, liquid: false, hardness: 0.6, preferredTool: 'shovel', dropItem: 'dirt', dropCount: 1, particleColor: '#5B3D24' },
+  [BlockId.OBSIDIAN]: { id: BlockId.OBSIDIAN, name: 'Obsidian', solid: true, transparent: false, liquid: false, hardness: 6.0, preferredTool: 'pickaxe', dropItem: 'obsidian', dropCount: 1, particleColor: '#251738' },
+  [BlockId.NETHERRACK]: { id: BlockId.NETHERRACK, name: 'Netherrack', solid: true, transparent: false, liquid: false, hardness: 0.55, preferredTool: 'pickaxe', dropItem: 'netherrack', dropCount: 1, particleColor: '#742E2E' },
+  [BlockId.NETHER_BRICKS]: { id: BlockId.NETHER_BRICKS, name: 'Nether Bricks', solid: true, transparent: false, liquid: false, hardness: 2.0, preferredTool: 'pickaxe', dropItem: 'nether_bricks', dropCount: 1, particleColor: '#3B2026' },
+  [BlockId.BASALT]: { id: BlockId.BASALT, name: 'Basalt', solid: true, transparent: false, liquid: false, hardness: 1.5, preferredTool: 'pickaxe', dropItem: 'basalt', dropCount: 1, particleColor: '#525258' },
+  [BlockId.QUARTZ_BLOCK]: { id: BlockId.QUARTZ_BLOCK, name: 'Block of Quartz', solid: true, transparent: false, liquid: false, hardness: 1.1, preferredTool: 'pickaxe', dropItem: 'quartz_block', dropCount: 1, particleColor: '#EAE4DA' },
+  [BlockId.AMETHYST_BLOCK]: { id: BlockId.AMETHYST_BLOCK, name: 'Block of Amethyst', solid: true, transparent: false, liquid: false, hardness: 1.5, preferredTool: 'pickaxe', dropItem: 'amethyst_block', dropCount: 1, particleColor: '#9863D6' },
+  [BlockId.GOLD_BLOCK]: { id: BlockId.GOLD_BLOCK, name: 'Block of Gold', solid: true, transparent: false, liquid: false, hardness: 2.8, preferredTool: 'pickaxe', dropItem: 'gold_block', dropCount: 1, particleColor: '#F5CB42' },
+  [BlockId.IRON_BLOCK]: { id: BlockId.IRON_BLOCK, name: 'Block of Iron', solid: true, transparent: false, liquid: false, hardness: 3.0, preferredTool: 'pickaxe', dropItem: 'iron_block', dropCount: 1, particleColor: '#DCDCDC' },
+  [BlockId.EMERALD_BLOCK]: { id: BlockId.EMERALD_BLOCK, name: 'Block of Emerald', solid: true, transparent: false, liquid: false, hardness: 3.2, preferredTool: 'pickaxe', dropItem: 'emerald_block', dropCount: 1, particleColor: '#2BD974' },
+  [BlockId.LAPIS_BLOCK]: { id: BlockId.LAPIS_BLOCK, name: 'Block of Lapis', solid: true, transparent: false, liquid: false, hardness: 2.4, preferredTool: 'pickaxe', dropItem: 'lapis_block', dropCount: 1, particleColor: '#2452C4' },
+  [BlockId.REDSTONE_BLOCK]: { id: BlockId.REDSTONE_BLOCK, name: 'Block of Redstone', solid: true, transparent: false, liquid: false, hardness: 2.5, preferredTool: 'pickaxe', dropItem: 'redstone_block', dropCount: 1, particleColor: '#BA2222' },
+  [BlockId.COPPER_BLOCK]: { id: BlockId.COPPER_BLOCK, name: 'Block of Copper', solid: true, transparent: false, liquid: false, hardness: 2.2, preferredTool: 'pickaxe', dropItem: 'copper_block', dropCount: 1, particleColor: '#C46F4E' },
+  [BlockId.SPRUCE_LOG]: { id: BlockId.SPRUCE_LOG, name: 'Spruce Log', solid: true, transparent: false, liquid: false, hardness: 1.5, preferredTool: 'axe', dropItem: 'spruce_log', dropCount: 1, particleColor: '#4A331E' },
+  [BlockId.SPRUCE_PLANKS]: { id: BlockId.SPRUCE_PLANKS, name: 'Spruce Planks', solid: true, transparent: false, liquid: false, hardness: 1.2, preferredTool: 'axe', dropItem: 'spruce_planks', dropCount: 1, particleColor: '#755331' },
+  [BlockId.SPRUCE_LEAVES]: { id: BlockId.SPRUCE_LEAVES, name: 'Spruce Leaves', solid: true, transparent: false, liquid: false, hardness: 0.25, preferredTool: 'none', dropItem: 'spruce_leaves', dropCount: 1, particleColor: '#37593A' },
+  [BlockId.DARK_OAK_LOG]: { id: BlockId.DARK_OAK_LOG, name: 'Dark Oak Log', solid: true, transparent: false, liquid: false, hardness: 1.6, preferredTool: 'axe', dropItem: 'dark_oak_log', dropCount: 1, particleColor: '#3B2918' },
+  [BlockId.DARK_OAK_PLANKS]: { id: BlockId.DARK_OAK_PLANKS, name: 'Dark Oak Planks', solid: true, transparent: false, liquid: false, hardness: 1.2, preferredTool: 'axe', dropItem: 'dark_oak_planks', dropCount: 1, particleColor: '#472E1A' },
+  [BlockId.BOOKSHELF]: { id: BlockId.BOOKSHELF, name: 'Bookshelf', solid: true, transparent: false, liquid: false, hardness: 1.3, preferredTool: 'axe', dropItem: 'bookshelf', dropCount: 1, particleColor: '#96714B' },
+  [BlockId.HAY_BALE]: { id: BlockId.HAY_BALE, name: 'Hay Bale', solid: true, transparent: false, liquid: false, hardness: 0.5, preferredTool: 'none', dropItem: 'hay_bale', dropCount: 1, particleColor: '#D6B63A' },
+  [BlockId.BARREL]: { id: BlockId.BARREL, name: 'Barrel', solid: true, transparent: false, liquid: false, hardness: 1.3, preferredTool: 'axe', dropItem: 'barrel', dropCount: 1, particleColor: '#86623B' },
+  [BlockId.LANTERN]: { id: BlockId.LANTERN, name: 'Lantern', solid: false, transparent: true, liquid: false, hardness: 0.5, preferredTool: 'pickaxe', dropItem: 'lantern', dropCount: 1, particleColor: '#FFB84D', emissive: true },
+  [BlockId.IRON_BARS]: { id: BlockId.IRON_BARS, name: 'Iron Bars', solid: true, transparent: true, liquid: false, hardness: 2.2, preferredTool: 'pickaxe', dropItem: 'iron_bars', dropCount: 1, particleColor: '#9AA0A6' },
+  [BlockId.PUMPKIN]: { id: BlockId.PUMPKIN, name: 'Pumpkin', solid: true, transparent: false, liquid: false, hardness: 0.9, preferredTool: 'axe', dropItem: 'pumpkin', dropCount: 1, particleColor: '#D97B1E' },
+  [BlockId.JACK_O_LANTERN]: { id: BlockId.JACK_O_LANTERN, name: 'Jack o\'Lantern', solid: true, transparent: false, liquid: false, hardness: 0.9, preferredTool: 'axe', dropItem: 'jack_o_lantern', dropCount: 1, particleColor: '#FFB833', emissive: true },
+  [BlockId.MELON]: { id: BlockId.MELON, name: 'Melon', solid: true, transparent: false, liquid: false, hardness: 0.85, preferredTool: 'axe', dropItem: 'melon', dropCount: 1, particleColor: '#6EA838' },
+  [BlockId.TNT]: { id: BlockId.TNT, name: 'TNT', solid: true, transparent: false, liquid: false, hardness: 0.25, preferredTool: 'none', dropItem: 'tnt', dropCount: 1, particleColor: '#D43A2F' },
+  [BlockId.WHEAT_CROP]: { id: BlockId.WHEAT_CROP, name: 'Wheat Crops', solid: false, transparent: true, liquid: false, hardness: 0.1, preferredTool: 'none', dropItem: 'wheat', dropCount: 2, particleColor: '#E8C54A' },
+  [BlockId.BELL]: { id: BlockId.BELL, name: 'Village Bell', solid: true, transparent: false, liquid: false, hardness: 1.5, preferredTool: 'pickaxe', dropItem: 'bell', dropCount: 1, particleColor: '#F2C94C' },
 };
 
 export const ITEM_DEFS: Record<ItemId, ItemDefinition> = {
@@ -1374,7 +1575,105 @@ export const ITEM_DEFS: Record<ItemId, ItemDefinition> = {
     accentColor: '#F4F7FA',
     description: 'Soft white daisy with a warm golden center.',
   },
+  // Ultimate Update Block Items
+  gold_ore: { id: 'gold_ore', name: 'Gold Ore', category: 'block', maxStack: 64, placeBlock: BlockId.GOLD_ORE, accentColor: '#F2C94C', description: 'Gold-veined stone found deep underground.' },
+  redstone_ore: { id: 'redstone_ore', name: 'Redstone Ore', category: 'block', maxStack: 64, placeBlock: BlockId.REDSTONE_ORE, accentColor: '#D63232', description: 'Glowing red dust ore deep in caves.' },
+  lapis_ore: { id: 'lapis_ore', name: 'Lapis Ore', category: 'block', maxStack: 64, placeBlock: BlockId.LAPIS_ORE, accentColor: '#2E5ED6', description: 'Rare deep blue gemstone ore.' },
+  emerald_ore: { id: 'emerald_ore', name: 'Emerald Ore', category: 'block', maxStack: 64, placeBlock: BlockId.EMERALD_ORE, accentColor: '#28C76F', description: 'Precious green ore hidden under mountains.' },
+  copper_ore: { id: 'copper_ore', name: 'Copper Ore', category: 'block', maxStack: 64, placeBlock: BlockId.COPPER_ORE, accentColor: '#D67C52', description: 'Common orange-green metallic ore.' },
+  deepslate: { id: 'deepslate', name: 'Deepslate', category: 'block', maxStack: 64, placeBlock: BlockId.DEEPSLATE, accentColor: '#4D4D54', description: 'Dense dark stone from the deepest layers.' },
+  deepslate_iron_ore: { id: 'deepslate_iron_ore', name: 'Deepslate Iron Ore', category: 'block', maxStack: 64, placeBlock: BlockId.DEEPSLATE_IRON_ORE, accentColor: '#D2A685', description: 'Iron ore embedded in deep slate.' },
+  deepslate_gold_ore: { id: 'deepslate_gold_ore', name: 'Deepslate Gold Ore', category: 'block', maxStack: 64, placeBlock: BlockId.DEEPSLATE_GOLD_ORE, accentColor: '#F2C94C', description: 'Gold ore embedded in deep slate.' },
+  deepslate_diamond_ore: { id: 'deepslate_diamond_ore', name: 'Deepslate Diamond Ore', category: 'block', maxStack: 64, placeBlock: BlockId.DEEPSLATE_DIAMOND_ORE, accentColor: '#4CE0D2', description: 'Diamonds gleaming inside deepslate.' },
+  mossy_cobblestone: { id: 'mossy_cobblestone', name: 'Mossy Cobblestone', category: 'block', maxStack: 64, placeBlock: BlockId.MOSSY_COBBLESTONE, accentColor: '#5B7C4B', description: 'Aged mossy stone for castles and ruins.' },
+  mossy_stone_bricks: { id: 'mossy_stone_bricks', name: 'Mossy Stone Bricks', category: 'block', maxStack: 64, placeBlock: BlockId.MOSSY_STONE_BRICKS, accentColor: '#667E58', description: 'Weathered castle bricks covered in moss.' },
+  cracked_stone_bricks: { id: 'cracked_stone_bricks', name: 'Cracked Stone Bricks', category: 'block', maxStack: 64, placeBlock: BlockId.CRACKED_STONE_BRICKS, accentColor: '#767676', description: 'Timeworn medieval fortress bricks.' },
+  smooth_stone: { id: 'smooth_stone', name: 'Smooth Stone', category: 'block', maxStack: 64, placeBlock: BlockId.SMOOTH_STONE, accentColor: '#9E9E9E', description: 'Polished architectural stone.' },
+  granite: { id: 'granite', name: 'Granite', category: 'block', maxStack: 64, placeBlock: BlockId.GRANITE, accentColor: '#9A6B56', description: 'Warm speckled igneous rock.' },
+  diorite: { id: 'diorite', name: 'Diorite', category: 'block', maxStack: 64, placeBlock: BlockId.DIORITE, accentColor: '#CFCFCF', description: 'Pale speckled stone.' },
+  andesite: { id: 'andesite', name: 'Andesite', category: 'block', maxStack: 64, placeBlock: BlockId.ANDESITE, accentColor: '#848688', description: 'Cool gray volcanic stone.' },
+  chiseled_sandstone: { id: 'chiseled_sandstone', name: 'Chiseled Sandstone', category: 'block', maxStack: 64, placeBlock: BlockId.CHISELED_SANDSTONE, accentColor: '#DFD1A2', description: 'Carved desert temple stone.' },
+  gravel: { id: 'gravel', name: 'Gravel', category: 'block', maxStack: 64, placeBlock: BlockId.GRAVEL, accentColor: '#85807D', description: 'Loose stony pebbles used for village paths.' },
+  clay: { id: 'clay', name: 'Clay', category: 'block', maxStack: 64, placeBlock: BlockId.CLAY, accentColor: '#9CA6B5', description: 'Smooth river clay block.' },
+  dirt_path: { id: 'dirt_path', name: 'Dirt Path', category: 'block', maxStack: 64, placeBlock: BlockId.DIRT_PATH, accentColor: '#A68F5A', description: 'Packed village road block.' },
+  coarse_dirt: { id: 'coarse_dirt', name: 'Coarse Dirt', category: 'block', maxStack: 64, placeBlock: BlockId.COARSE_DIRT, accentColor: '#78553A', description: 'Rough gravel-mixed soil.' },
+  farmland: { id: 'farmland', name: 'Farmland', category: 'block', maxStack: 64, placeBlock: BlockId.FARMLAND, accentColor: '#5B3D24', description: 'Tilled soil for village wheat farms.' },
+  obsidian: { id: 'obsidian', name: 'Obsidian', category: 'block', maxStack: 64, placeBlock: BlockId.OBSIDIAN, accentColor: '#251738', description: 'Ultra-hard volcanic glass.' },
+  netherrack: { id: 'netherrack', name: 'Netherrack', category: 'block', maxStack: 64, placeBlock: BlockId.NETHERRACK, accentColor: '#742E2E', description: 'Crimson stone from the Nether.' },
+  nether_bricks: { id: 'nether_bricks', name: 'Nether Bricks', category: 'block', maxStack: 64, placeBlock: BlockId.NETHER_BRICKS, accentColor: '#3B2026', description: 'Dark fortress masonry.' },
+  basalt: { id: 'basalt', name: 'Basalt', category: 'block', maxStack: 64, placeBlock: BlockId.BASALT, accentColor: '#525258', description: 'Dark columnar stone.' },
+  quartz_block: { id: 'quartz_block', name: 'Block of Quartz', category: 'block', maxStack: 64, placeBlock: BlockId.QUARTZ_BLOCK, accentColor: '#EAE4DA', description: 'Sleek ivory quartz building block.' },
+  amethyst_block: { id: 'amethyst_block', name: 'Block of Amethyst', category: 'block', maxStack: 64, placeBlock: BlockId.AMETHYST_BLOCK, accentColor: '#9863D6', description: 'Shimmering purple crystal block.' },
+  gold_block: { id: 'gold_block', name: 'Block of Gold', category: 'block', maxStack: 64, placeBlock: BlockId.GOLD_BLOCK, accentColor: '#F5CB42', description: 'Gleaming solid gold block.' },
+  iron_block: { id: 'iron_block', name: 'Block of Iron', category: 'block', maxStack: 64, placeBlock: BlockId.IRON_BLOCK, accentColor: '#DCDCDC', description: 'Heavy solid iron block.' },
+  emerald_block: { id: 'emerald_block', name: 'Block of Emerald', category: 'block', maxStack: 64, placeBlock: BlockId.EMERALD_BLOCK, accentColor: '#2BD974', description: 'Dazzling solid emerald block.' },
+  lapis_block: { id: 'lapis_block', name: 'Block of Lapis', category: 'block', maxStack: 64, placeBlock: BlockId.LAPIS_BLOCK, accentColor: '#2452C4', description: 'Royal blue decorative block.' },
+  redstone_block: { id: 'redstone_block', name: 'Block of Redstone', category: 'block', maxStack: 64, placeBlock: BlockId.REDSTONE_BLOCK, accentColor: '#BA2222', description: 'Solid compressed redstone energy block.' },
+  copper_block: { id: 'copper_block', name: 'Block of Copper', category: 'block', maxStack: 64, placeBlock: BlockId.COPPER_BLOCK, accentColor: '#C46F4E', description: 'Polished warm copper block.' },
+  spruce_log: { id: 'spruce_log', name: 'Spruce Log', category: 'block', maxStack: 64, placeBlock: BlockId.SPRUCE_LOG, accentColor: '#4A331E', description: 'Dark alpine spruce timber.' },
+  spruce_planks: { id: 'spruce_planks', name: 'Spruce Planks', category: 'block', maxStack: 64, placeBlock: BlockId.SPRUCE_PLANKS, accentColor: '#755331', description: 'Warm medieval spruce wood planks.' },
+  spruce_leaves: { id: 'spruce_leaves', name: 'Spruce Leaves', category: 'block', maxStack: 64, placeBlock: BlockId.SPRUCE_LEAVES, accentColor: '#37593A', description: 'Deep evergreen pine needles.' },
+  dark_oak_log: { id: 'dark_oak_log', name: 'Dark Oak Log', category: 'block', maxStack: 64, placeBlock: BlockId.DARK_OAK_LOG, accentColor: '#3B2918', description: 'Rich dark medieval oak log.' },
+  dark_oak_planks: { id: 'dark_oak_planks', name: 'Dark Oak Planks', category: 'block', maxStack: 64, placeBlock: BlockId.DARK_OAK_PLANKS, accentColor: '#472E1A', description: 'Deep chocolate-toned planks.' },
+  bookshelf: { id: 'bookshelf', name: 'Bookshelf', category: 'block', maxStack: 64, placeBlock: BlockId.BOOKSHELF, accentColor: '#96714B', description: 'Classic village library shelf.' },
+  hay_bale: { id: 'hay_bale', name: 'Hay Bale', category: 'block', maxStack: 64, placeBlock: BlockId.HAY_BALE, accentColor: '#D6B63A', description: 'Stacked golden wheat for farms & roofs.' },
+  barrel: { id: 'barrel', name: 'Barrel', category: 'block', maxStack: 64, placeBlock: BlockId.BARREL, accentColor: '#86623B', description: 'Sturdy wooden village barrel.' },
+  lantern: { id: 'lantern', name: 'Lantern', category: 'block', maxStack: 64, placeBlock: BlockId.LANTERN, accentColor: '#FFB84D', description: 'Warm hanging or standing iron lantern.' },
+  iron_bars: { id: 'iron_bars', name: 'Iron Bars', category: 'block', maxStack: 64, placeBlock: BlockId.IRON_BARS, accentColor: '#9AA0A6', description: 'Castle portcullis & dungeon grating.' },
+  pumpkin: { id: 'pumpkin', name: 'Pumpkin', category: 'block', maxStack: 64, placeBlock: BlockId.PUMPKIN, accentColor: '#D97B1E', description: 'Autumn harvest gourd.' },
+  jack_o_lantern: { id: 'jack_o_lantern', name: 'Jack o\'Lantern', category: 'block', maxStack: 64, placeBlock: BlockId.JACK_O_LANTERN, accentColor: '#FFB833', description: 'Glowing carved pumpkin lantern.' },
+  melon: { id: 'melon', name: 'Melon', category: 'block', maxStack: 64, placeBlock: BlockId.MELON, accentColor: '#6EA838', description: 'Juicy striped farm melon.' },
+  tnt: { id: 'tnt', name: 'TNT', category: 'block', maxStack: 64, placeBlock: BlockId.TNT, accentColor: '#D43A2F', description: 'Classic red explosive block.' },
+  wheat_crop: { id: 'wheat_crop', name: 'Wheat Crops', category: 'block', maxStack: 64, placeBlock: BlockId.WHEAT_CROP, accentColor: '#E8C54A', description: 'Golden ripening wheat stalks.' },
+  bell: { id: 'bell', name: 'Village Bell', category: 'block', maxStack: 64, placeBlock: BlockId.BELL, accentColor: '#F2C94C', description: 'Golden town square bell.' },
+  // Materials & Food
+  raw_gold: { id: 'raw_gold', name: 'Raw Gold', category: 'material', maxStack: 64, accentColor: '#F2C94C', description: 'Unrefined gold nugget cluster.' },
+  raw_copper: { id: 'raw_copper', name: 'Raw Copper', category: 'material', maxStack: 64, accentColor: '#D67C52', description: 'Unrefined copper chunk.' },
+  iron_ingot: { id: 'iron_ingot', name: 'Iron Ingot', category: 'material', maxStack: 64, accentColor: '#DCDCDC', description: 'Refined iron bar for tools and armor.' },
+  gold_ingot: { id: 'gold_ingot', name: 'Gold Ingot', category: 'material', maxStack: 64, accentColor: '#F5CB42', description: 'Shimmering bar of pure gold.' },
+  copper_ingot: { id: 'copper_ingot', name: 'Copper Ingot', category: 'material', maxStack: 64, accentColor: '#C46F4E', description: 'Warm forged copper bar.' },
+  emerald: { id: 'emerald', name: 'Emerald', category: 'material', maxStack: 64, accentColor: '#2BD974', description: 'Bright green villager trading gem.' },
+  lapis_lazuli: { id: 'lapis_lazuli', name: 'Lapis Lazuli', category: 'material', maxStack: 64, accentColor: '#2E5ED6', description: 'Rich blue mineral dye and gem.' },
+  redstone: { id: 'redstone', name: 'Redstone Dust', category: 'material', maxStack: 64, accentColor: '#D63232', description: 'Sparkling crimson dust.' },
+  quartz: { id: 'quartz', name: 'Nether Quartz', category: 'material', maxStack: 64, accentColor: '#EAE4DA', description: 'Translucent pale crystal.' },
+  amethyst_shard: { id: 'amethyst_shard', name: 'Amethyst Shard', category: 'material', maxStack: 64, accentColor: '#A870E8', description: 'Violet crystal shard.' },
+  flint: { id: 'flint', name: 'Flint', category: 'material', maxStack: 64, accentColor: '#3B3B40', description: 'Sharp stone chipped from gravel.' },
+  bone: { id: 'bone', name: 'Bone', category: 'material', maxStack: 64, accentColor: '#E8E3D5', description: 'Bleached skeleton bone.' },
+  string: { id: 'string', name: 'String', category: 'material', maxStack: 64, accentColor: '#D8D8D8', description: 'Spun silk thread.' },
+  leather: { id: 'leather', name: 'Leather', category: 'material', maxStack: 64, accentColor: '#9E5E35', description: 'Tanned hide for books and armor.' },
+  wheat: { id: 'wheat', name: 'Wheat', category: 'material', maxStack: 64, accentColor: '#E8C54A', description: 'Harvested golden grain.' },
+  bread: { id: 'bread', name: 'Bread', category: 'food', maxStack: 64, accentColor: '#C99044', description: 'Fresh baked village loaf.' },
+  apple: { id: 'apple', name: 'Apple', category: 'food', maxStack: 64, accentColor: '#D93B3B', description: 'Crisp orchard apple.' },
+  golden_apple: { id: 'golden_apple', name: 'Golden Apple', category: 'food', maxStack: 64, accentColor: '#F5CB42', description: 'Legendary gilded apple.' },
+  carrot: { id: 'carrot', name: 'Carrot', category: 'food', maxStack: 64, accentColor: '#E87E24', description: 'Sweet orange root crop.' },
+  cooked_beef: { id: 'cooked_beef', name: 'Steak', category: 'food', maxStack: 64, accentColor: '#8C442B', description: 'Hearty cooked steak.' },
+  bucket: { id: 'bucket', name: 'Iron Bucket', category: 'tool', maxStack: 16, accentColor: '#C9CFD6', description: 'Handy forged iron bucket.' },
+  // Swords, Shovels & Iron/Gold Tools
+  wood_sword: { id: 'wood_sword', name: 'Wooden Sword', category: 'tool', maxStack: 1, toolKind: 'sword', toolTier: 1, speedMultiplier: 2.0, accentColor: '#A67E4E', description: 'Lightweight practice blade.' },
+  stone_sword: { id: 'stone_sword', name: 'Stone Sword', category: 'tool', maxStack: 1, toolKind: 'sword', toolTier: 2, speedMultiplier: 3.0, accentColor: '#8E8E93', description: 'Sturdy carved stone blade.' },
+  iron_sword: { id: 'iron_sword', name: 'Iron Sword', category: 'tool', maxStack: 1, toolKind: 'sword', toolTier: 3, speedMultiplier: 4.5, accentColor: '#DCDCDC', description: 'Balanced forged knight blade.' },
+  gold_sword: { id: 'gold_sword', name: 'Golden Sword', category: 'tool', maxStack: 1, toolKind: 'sword', toolTier: 2, speedMultiplier: 5.5, accentColor: '#F5CB42', description: 'Ornate ceremonial gold sword.' },
+  diamond_sword: { id: 'diamond_sword', name: 'Diamond Sword', category: 'tool', maxStack: 1, toolKind: 'sword', toolTier: 4, speedMultiplier: 6.5, accentColor: '#4CE0D2', description: 'Razor-sharp diamond blade.' },
+  wood_shovel: { id: 'wood_shovel', name: 'Wooden Shovel', category: 'tool', maxStack: 1, toolKind: 'shovel', toolTier: 1, speedMultiplier: 2.1, accentColor: '#A67E4E', description: 'Simple wooden digging spade.' },
+  stone_shovel: { id: 'stone_shovel', name: 'Stone Shovel', category: 'tool', maxStack: 1, toolKind: 'shovel', toolTier: 2, speedMultiplier: 3.2, accentColor: '#8E8E93', description: 'Reliable stone digging spade.' },
+  iron_shovel: { id: 'iron_shovel', name: 'Iron Shovel', category: 'tool', maxStack: 1, toolKind: 'shovel', toolTier: 3, speedMultiplier: 4.6, accentColor: '#DCDCDC', description: 'Fast forged iron spade.' },
+  diamond_shovel: { id: 'diamond_shovel', name: 'Diamond Shovel', category: 'tool', maxStack: 1, toolKind: 'shovel', toolTier: 4, speedMultiplier: 6.5, accentColor: '#4CE0D2', description: 'Instant earth-moving diamond spade.' },
+  iron_pickaxe: { id: 'iron_pickaxe', name: 'Iron Pickaxe', category: 'tool', maxStack: 1, toolKind: 'pickaxe', toolTier: 3, speedMultiplier: 4.5, accentColor: '#DCDCDC', description: 'Breaks gold, diamond, and deep ores.' },
+  iron_axe: { id: 'iron_axe', name: 'Iron Axe', category: 'tool', maxStack: 1, toolKind: 'axe', toolTier: 3, speedMultiplier: 4.5, accentColor: '#DCDCDC', description: 'Chops timber rapidly.' },
+  gold_pickaxe: { id: 'gold_pickaxe', name: 'Golden Pickaxe', category: 'tool', maxStack: 1, toolKind: 'pickaxe', toolTier: 2, speedMultiplier: 6.0, accentColor: '#F5CB42', description: 'Blazing-fast golden mining pick.' },
+  gold_axe: { id: 'gold_axe', name: 'Golden Axe', category: 'tool', maxStack: 1, toolKind: 'axe', toolTier: 2, speedMultiplier: 6.0, accentColor: '#F5CB42', description: 'Swift gilded woodcutter axe.' },
+  // Iron & Gold Armor Sets
+  iron_helmet: { id: 'iron_helmet', name: 'Iron Helmet', category: 'armor', maxStack: 1, armorSlot: 'helmet', armorPoints: 2, accentColor: '#DCDCDC', description: 'Forged knight helm (+2 Defense).' },
+  iron_chestplate: { id: 'iron_chestplate', name: 'Iron Chestplate', category: 'armor', maxStack: 1, armorSlot: 'chestplate', armorPoints: 6, accentColor: '#DCDCDC', description: 'Forged iron breastplate (+6 Defense).' },
+  iron_leggings: { id: 'iron_leggings', name: 'Iron Leggings', category: 'armor', maxStack: 1, armorSlot: 'leggings', armorPoints: 5, accentColor: '#DCDCDC', description: 'Sturdy iron greaves (+5 Defense).' },
+  iron_boots: { id: 'iron_boots', name: 'Iron Boots', category: 'armor', maxStack: 1, armorSlot: 'boots', armorPoints: 2, accentColor: '#DCDCDC', description: 'Heavy iron boots (+2 Defense).' },
+  gold_helmet: { id: 'gold_helmet', name: 'Golden Helmet', category: 'armor', maxStack: 1, armorSlot: 'helmet', armorPoints: 2, accentColor: '#F5CB42', description: 'Royal gilded crown helm (+2 Defense).' },
+  gold_chestplate: { id: 'gold_chestplate', name: 'Golden Chestplate', category: 'armor', maxStack: 1, armorSlot: 'chestplate', armorPoints: 5, accentColor: '#F5CB42', description: 'Gilded royal tunic (+5 Defense).' },
+  gold_leggings: { id: 'gold_leggings', name: 'Golden Leggings', category: 'armor', maxStack: 1, armorSlot: 'leggings', armorPoints: 3, accentColor: '#F5CB42', description: 'Gilded leggings (+3 Defense).' },
+  gold_boots: { id: 'gold_boots', name: 'Golden Boots', category: 'armor', maxStack: 1, armorSlot: 'boots', armorPoints: 1, accentColor: '#F5CB42', description: 'Shining gold boots (+1 Defense).' },
 };
+
+export const ALL_ITEM_IDS = Object.keys(ITEM_DEFS) as ItemId[];
 
 export const CRAFTING_RECIPES: CraftingRecipe[] = [
   {
@@ -1720,6 +2019,49 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     ],
     hint: 'Table: 4 Diamonds',
   },
+  // Ultimate Update Crafting Recipes
+  { id: 'spruce_planks_craft', name: 'Spruce Planks (x4)', output: { itemId: 'spruce_planks', count: 4 }, shapeless: true, requiresTable: false, pattern: ['spruce_log'], hint: '1 Spruce Log' },
+  { id: 'dark_oak_planks_craft', name: 'Dark Oak Planks (x4)', output: { itemId: 'dark_oak_planks', count: 4 }, shapeless: true, requiresTable: false, pattern: ['dark_oak_log'], hint: '1 Dark Oak Log' },
+  { id: 'smelt_iron_ingot', name: 'Iron Ingot', output: { itemId: 'iron_ingot', count: 1 }, shapeless: true, requiresTable: false, pattern: ['raw_iron', 'coal'], hint: 'Raw Iron + Coal' },
+  { id: 'smelt_gold_ingot', name: 'Gold Ingot', output: { itemId: 'gold_ingot', count: 1 }, shapeless: true, requiresTable: false, pattern: ['raw_gold', 'coal'], hint: 'Raw Gold + Coal' },
+  { id: 'smelt_copper_ingot', name: 'Copper Ingot', output: { itemId: 'copper_ingot', count: 1 }, shapeless: true, requiresTable: false, pattern: ['raw_copper', 'coal'], hint: 'Raw Copper + Coal' },
+  { id: 'iron_block_craft', name: 'Iron Block', output: { itemId: 'iron_block', count: 1 }, shapeless: false, requiresTable: true, pattern: ['iron_ingot','iron_ingot','iron_ingot','iron_ingot','iron_ingot','iron_ingot','iron_ingot','iron_ingot','iron_ingot'], hint: 'Table: 9 Iron Ingots' },
+  { id: 'gold_block_craft', name: 'Gold Block', output: { itemId: 'gold_block', count: 1 }, shapeless: false, requiresTable: true, pattern: ['gold_ingot','gold_ingot','gold_ingot','gold_ingot','gold_ingot','gold_ingot','gold_ingot','gold_ingot','gold_ingot'], hint: 'Table: 9 Gold Ingots' },
+  { id: 'emerald_block_craft', name: 'Emerald Block', output: { itemId: 'emerald_block', count: 1 }, shapeless: false, requiresTable: true, pattern: ['emerald','emerald','emerald','emerald','emerald','emerald','emerald','emerald','emerald'], hint: 'Table: 9 Emeralds' },
+  { id: 'lapis_block_craft', name: 'Lapis Block', output: { itemId: 'lapis_block', count: 1 }, shapeless: false, requiresTable: true, pattern: ['lapis_lazuli','lapis_lazuli','lapis_lazuli','lapis_lazuli','lapis_lazuli','lapis_lazuli','lapis_lazuli','lapis_lazuli','lapis_lazuli'], hint: 'Table: 9 Lapis' },
+  { id: 'redstone_block_craft', name: 'Redstone Block', output: { itemId: 'redstone_block', count: 1 }, shapeless: false, requiresTable: true, pattern: ['redstone','redstone','redstone','redstone','redstone','redstone','redstone','redstone','redstone'], hint: 'Table: 9 Redstone' },
+  { id: 'copper_block_craft', name: 'Copper Block', output: { itemId: 'copper_block', count: 1 }, shapeless: false, requiresTable: true, pattern: ['copper_ingot','copper_ingot','copper_ingot','copper_ingot','copper_ingot','copper_ingot','copper_ingot','copper_ingot','copper_ingot'], hint: 'Table: 9 Copper Ingots' },
+  { id: 'bread_craft', name: 'Bread', output: { itemId: 'bread', count: 1 }, shapeless: false, requiresTable: true, pattern: ['wheat','wheat','wheat',null,null,null,null,null,null], hint: 'Table: 3 Wheat' },
+  { id: 'golden_apple_craft', name: 'Golden Apple', output: { itemId: 'golden_apple', count: 1 }, shapeless: false, requiresTable: true, pattern: ['gold_ingot','gold_ingot','gold_ingot','gold_ingot','apple','gold_ingot','gold_ingot','gold_ingot','gold_ingot'], hint: 'Table: 8 Gold Ingots + Apple' },
+  { id: 'hay_bale_craft', name: 'Hay Bale', output: { itemId: 'hay_bale', count: 1 }, shapeless: false, requiresTable: true, pattern: ['wheat','wheat','wheat','wheat','wheat','wheat','wheat','wheat','wheat'], hint: 'Table: 9 Wheat' },
+  { id: 'bookshelf_craft', name: 'Bookshelf', output: { itemId: 'bookshelf', count: 1 }, shapeless: false, requiresTable: true, pattern: ['oak_planks','oak_planks','oak_planks','leather','leather','leather','oak_planks','oak_planks','oak_planks'], hint: 'Table: 6 Planks + 3 Leather' },
+  { id: 'barrel_craft', name: 'Barrel', output: { itemId: 'barrel', count: 1 }, shapeless: false, requiresTable: true, pattern: ['oak_planks','oak_planks','oak_planks','oak_planks',null,'oak_planks','oak_planks','oak_planks','oak_planks'], hint: 'Table: 8 Planks ring' },
+  { id: 'lantern_craft', name: 'Lantern (x2)', output: { itemId: 'lantern', count: 2 }, shapeless: true, requiresTable: false, pattern: ['torch', 'iron_ingot'], hint: 'Torch + Iron Ingot' },
+  { id: 'iron_bars_craft', name: 'Iron Bars (x8)', output: { itemId: 'iron_bars', count: 8 }, shapeless: false, requiresTable: true, pattern: ['iron_ingot','iron_ingot','iron_ingot','iron_ingot','iron_ingot','iron_ingot',null,null,null], hint: 'Table: 6 Iron Ingots' },
+  { id: 'jack_o_lantern_craft', name: 'Jack o\'Lantern', output: { itemId: 'jack_o_lantern', count: 1 }, shapeless: true, requiresTable: false, pattern: ['pumpkin', 'torch'], hint: 'Pumpkin + Torch' },
+  { id: 'tnt_craft', name: 'TNT', output: { itemId: 'tnt', count: 1 }, shapeless: false, requiresTable: true, pattern: ['sand','coal','sand','coal','sand','coal','sand','coal','sand'], hint: 'Table: 5 Sand + 4 Coal' },
+  { id: 'mossy_cobble_craft', name: 'Mossy Cobble (x2)', output: { itemId: 'mossy_cobblestone', count: 2 }, shapeless: true, requiresTable: false, pattern: ['cobblestone', 'oak_leaves'], hint: 'Cobblestone + Leaves' },
+  { id: 'mossy_bricks_craft', name: 'Mossy Stone Bricks (x2)', output: { itemId: 'mossy_stone_bricks', count: 2 }, shapeless: true, requiresTable: false, pattern: ['stone_bricks', 'oak_leaves'], hint: 'Stone Bricks + Leaves' },
+  { id: 'wood_sword_craft', name: 'Wooden Sword', output: { itemId: 'wood_sword', count: 1 }, shapeless: false, requiresTable: true, pattern: [null,'oak_planks',null,null,'oak_planks',null,null,'stick',null], hint: 'Table: 2 Planks + 1 Stick' },
+  { id: 'stone_sword_craft', name: 'Stone Sword', output: { itemId: 'stone_sword', count: 1 }, shapeless: false, requiresTable: true, pattern: [null,'cobblestone',null,null,'cobblestone',null,null,'stick',null], hint: 'Table: 2 Cobble + 1 Stick' },
+  { id: 'iron_sword_craft', name: 'Iron Sword', output: { itemId: 'iron_sword', count: 1 }, shapeless: false, requiresTable: true, pattern: [null,'iron_ingot',null,null,'iron_ingot',null,null,'stick',null], hint: 'Table: 2 Iron + 1 Stick' },
+  { id: 'gold_sword_craft', name: 'Golden Sword', output: { itemId: 'gold_sword', count: 1 }, shapeless: false, requiresTable: true, pattern: [null,'gold_ingot',null,null,'gold_ingot',null,null,'stick',null], hint: 'Table: 2 Gold + 1 Stick' },
+  { id: 'diamond_sword_craft', name: 'Diamond Sword', output: { itemId: 'diamond_sword', count: 1 }, shapeless: false, requiresTable: true, pattern: [null,'diamond',null,null,'diamond',null,null,'stick',null], hint: 'Table: 2 Diamonds + 1 Stick' },
+  { id: 'iron_pickaxe_craft', name: 'Iron Pickaxe', output: { itemId: 'iron_pickaxe', count: 1 }, shapeless: false, requiresTable: true, pattern: ['iron_ingot','iron_ingot','iron_ingot',null,'stick',null,null,'stick',null], hint: 'Table: 3 Iron + 2 Sticks' },
+  { id: 'iron_axe_craft', name: 'Iron Axe', output: { itemId: 'iron_axe', count: 1 }, shapeless: false, requiresTable: true, pattern: ['iron_ingot','iron_ingot',null,'iron_ingot','stick',null,null,'stick',null], hint: 'Table: 3 Iron + 2 Sticks' },
+  { id: 'iron_shovel_craft', name: 'Iron Shovel', output: { itemId: 'iron_shovel', count: 1 }, shapeless: false, requiresTable: true, pattern: [null,'iron_ingot',null,null,'stick',null,null,'stick',null], hint: 'Table: 1 Iron + 2 Sticks' },
+  { id: 'gold_pickaxe_craft', name: 'Golden Pickaxe', output: { itemId: 'gold_pickaxe', count: 1 }, shapeless: false, requiresTable: true, pattern: ['gold_ingot','gold_ingot','gold_ingot',null,'stick',null,null,'stick',null], hint: 'Table: 3 Gold + 2 Sticks' },
+  { id: 'gold_axe_craft', name: 'Golden Axe', output: { itemId: 'gold_axe', count: 1 }, shapeless: false, requiresTable: true, pattern: ['gold_ingot','gold_ingot',null,'gold_ingot','stick',null,null,'stick',null], hint: 'Table: 3 Gold + 2 Sticks' },
+  { id: 'diamond_shovel_craft', name: 'Diamond Shovel', output: { itemId: 'diamond_shovel', count: 1 }, shapeless: false, requiresTable: true, pattern: [null,'diamond',null,null,'stick',null,null,'stick',null], hint: 'Table: 1 Diamond + 2 Sticks' },
+  { id: 'bucket_craft', name: 'Iron Bucket', output: { itemId: 'bucket', count: 1 }, shapeless: false, requiresTable: true, pattern: ['iron_ingot',null,'iron_ingot',null,'iron_ingot',null,null,null,null], hint: 'Table: 3 Iron Ingots' },
+  { id: 'iron_helmet_craft', name: 'Iron Helmet', output: { itemId: 'iron_helmet', count: 1 }, shapeless: false, requiresTable: true, pattern: ['iron_ingot','iron_ingot','iron_ingot','iron_ingot',null,'iron_ingot',null,null,null], hint: 'Table: 5 Iron Ingots' },
+  { id: 'iron_chestplate_craft', name: 'Iron Chestplate', output: { itemId: 'iron_chestplate', count: 1 }, shapeless: false, requiresTable: true, pattern: ['iron_ingot',null,'iron_ingot','iron_ingot','iron_ingot','iron_ingot','iron_ingot','iron_ingot','iron_ingot'], hint: 'Table: 8 Iron Ingots' },
+  { id: 'iron_leggings_craft', name: 'Iron Leggings', output: { itemId: 'iron_leggings', count: 1 }, shapeless: false, requiresTable: true, pattern: ['iron_ingot','iron_ingot','iron_ingot','iron_ingot',null,'iron_ingot','iron_ingot',null,'iron_ingot'], hint: 'Table: 7 Iron Ingots' },
+  { id: 'iron_boots_craft', name: 'Iron Boots', output: { itemId: 'iron_boots', count: 1 }, shapeless: false, requiresTable: true, pattern: ['iron_ingot',null,'iron_ingot','iron_ingot',null,'iron_ingot',null,null,null], hint: 'Table: 4 Iron Ingots' },
+  { id: 'gold_helmet_craft', name: 'Golden Helmet', output: { itemId: 'gold_helmet', count: 1 }, shapeless: false, requiresTable: true, pattern: ['gold_ingot','gold_ingot','gold_ingot','gold_ingot',null,'gold_ingot',null,null,null], hint: 'Table: 5 Gold Ingots' },
+  { id: 'gold_chestplate_craft', name: 'Golden Chestplate', output: { itemId: 'gold_chestplate', count: 1 }, shapeless: false, requiresTable: true, pattern: ['gold_ingot',null,'gold_ingot','gold_ingot','gold_ingot','gold_ingot','gold_ingot','gold_ingot','gold_ingot'], hint: 'Table: 8 Gold Ingots' },
+  { id: 'gold_leggings_craft', name: 'Golden Leggings', output: { itemId: 'gold_leggings', count: 1 }, shapeless: false, requiresTable: true, pattern: ['gold_ingot','gold_ingot','gold_ingot','gold_ingot',null,'gold_ingot','gold_ingot',null,'gold_ingot'], hint: 'Table: 7 Gold Ingots' },
+  { id: 'gold_boots_craft', name: 'Golden Boots', output: { itemId: 'gold_boots', count: 1 }, shapeless: false, requiresTable: true, pattern: ['gold_ingot',null,'gold_ingot','gold_ingot',null,'gold_ingot',null,null,null], hint: 'Table: 4 Gold Ingots' },
 ];
 
 export const SHELTER_BLOCK_IDS = new Set<BlockId>([
@@ -1727,22 +2069,45 @@ export const SHELTER_BLOCK_IDS = new Set<BlockId>([
   BlockId.OAK_LOG,
   BlockId.BIRCH_LOG,
   BlockId.CHERRY_LOG,
+  BlockId.SPRUCE_LOG,
+  BlockId.SPRUCE_PLANKS,
+  BlockId.DARK_OAK_LOG,
+  BlockId.DARK_OAK_PLANKS,
   BlockId.COBBLESTONE,
+  BlockId.MOSSY_COBBLESTONE,
   BlockId.STONE,
+  BlockId.SMOOTH_STONE,
   BlockId.GLASS,
   BlockId.CRAFTING_TABLE,
   BlockId.TORCH,
+  BlockId.LANTERN,
+  BlockId.IRON_BARS,
   BlockId.WHITE_WOOL,
   BlockId.BED,
   BlockId.BED_HEAD,
   BlockId.CHEST,
+  BlockId.BARREL,
+  BlockId.BOOKSHELF,
+  BlockId.HAY_BALE,
   BlockId.DIAMOND_BLOCK,
+  BlockId.GOLD_BLOCK,
+  BlockId.IRON_BLOCK,
+  BlockId.EMERALD_BLOCK,
+  BlockId.LAPIS_BLOCK,
+  BlockId.REDSTONE_BLOCK,
+  BlockId.COPPER_BLOCK,
+  BlockId.QUARTZ_BLOCK,
+  BlockId.AMETHYST_BLOCK,
   BlockId.RED_MUSHROOM_BLOCK,
   BlockId.BROWN_MUSHROOM_BLOCK,
   BlockId.MUSHROOM_STEM,
   BlockId.STONE_BRICKS,
+  BlockId.MOSSY_STONE_BRICKS,
+  BlockId.CRACKED_STONE_BRICKS,
+  BlockId.NETHER_BRICKS,
   BlockId.BRICKS,
   BlockId.SANDSTONE,
+  BlockId.CHISELED_SANDSTONE,
   BlockId.CHERRY_PLANKS,
   BlockId.BIRCH_PLANKS,
   BlockId.GLOWSTONE,

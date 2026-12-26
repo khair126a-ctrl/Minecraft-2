@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { soundEngine } from './audio';
 import { BbsStudioManager } from './bbsManager';
 import {
@@ -23,9 +24,10 @@ import {
 import { SteveCharacterRig } from './steve';
 import {
   createCrackTextures,
-  createVoxelAtlasTexture,
+  createVoxelPbrAtlases,
   getTextureRevision,
   subscribeTextureReady,
+  VoxelPbrAtlasSet,
 } from './textures';
 import {
   BiomeType,
@@ -36,6 +38,7 @@ import {
   GameModeState,
   HudSnapshot,
   ITEM_DEFS,
+  ItemId,
   NullableSlot,
   PovMode,
   SHELTER_BLOCK_IDS,
@@ -49,6 +52,7 @@ import {
   CHUNK_SIZE,
   chunkKey,
   parseChunkKey,
+  SettlementType,
   VoxelHit,
   VoxelWorld,
   WATER_Y,
@@ -94,14 +98,14 @@ const _cHemiSkyNight = new THREE.Color(0x223257);
 const _cHemiGndDay = new THREE.Color(0x5c5342);
 const _cHemiGndDusk = new THREE.Color(0x1c202c);
 const _cHemiGndNight = new THREE.Color(0x0f131f);
-const _cSkyRain = new THREE.Color(0x596678);
-const _cSkyRainZenith = new THREE.Color(0x2e3746);
-const _cSkyThunder = new THREE.Color(0x2a3140);
-const _cSkyThunderZenith = new THREE.Color(0x131722);
-const _cCloudRain = new THREE.Color(0x7c8799);
-const _cCloudThunder = new THREE.Color(0x3a4252);
-const _cLightningFlash = new THREE.Color(0xeef4ff);
-const RAIN_COUNT = 320;
+const _cSkyRain = new THREE.Color(0x6d7f94);
+const _cSkyRainZenith = new THREE.Color(0x3a4759);
+const _cSkyThunder = new THREE.Color(0x283142);
+const _cSkyThunderZenith = new THREE.Color(0x111724);
+const _cCloudRain = new THREE.Color(0x7c8a9e);
+const _cCloudThunder = new THREE.Color(0x343f52);
+const _cLightningFlash = new THREE.Color(0xf0f6ff);
+const RAIN_COUNT = 420;
 const RAIN_SPAN_XZ = 28;
 const RAIN_SPAN_Y = 20;
 
@@ -134,6 +138,7 @@ export class VoxelGameEngine {
   public settings: PerformanceSettings;
 
   private atlasTexture!: THREE.CanvasTexture;
+  private pbrAtlases!: VoxelPbrAtlasSet;
   private opaqueMaterial!: THREE.MeshStandardMaterial;
   private transparentMaterial!: THREE.MeshStandardMaterial;
   private floraMaterial!: THREE.MeshStandardMaterial;
@@ -330,6 +335,11 @@ export class VoxelGameEngine {
     this.boundContextRestored = () => {
       this.contextLost = false;
       this.atlasTexture.needsUpdate = true;
+      if (this.pbrAtlases) {
+        this.pbrAtlases.normal.needsUpdate = true;
+        this.pbrAtlases.roughness.needsUpdate = true;
+        this.pbrAtlases.emissive.needsUpdate = true;
+      }
       this.crackTextures.forEach((t) => {
         t.needsUpdate = true;
       });
@@ -385,7 +395,7 @@ export class VoxelGameEngine {
     this.isSoftwareGl = this.detectSoftwareContext(this.renderer.getContext());
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.15;
     this.renderer.setPixelRatio(this.resolvePixelRatio());
     this.renderer.setSize(
       this.container.clientWidth || window.innerWidth,
@@ -396,12 +406,17 @@ export class VoxelGameEngine {
     this.renderer.domElement.style.height = '100%';
     this.renderer.domElement.style.touchAction = 'none';
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.settings.shadows;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x88c9f2);
-    this.scene.fog = new THREE.Fog(0x88c9f2, 26, 72);
+    this.scene.fog = new THREE.Fog(0x88c9f2, 28, 78);
+
+    // Zero-dependency procedural studio environment map for crisp metallic, ore, obsidian, ice & water reflections
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
 
     const aspect =
       (this.container.clientWidth || window.innerWidth) /
@@ -416,14 +431,13 @@ export class VoxelGameEngine {
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
 
-    // Clean atmospheric lighting rig (no plastic RoomEnvironment reflections on matte voxels)
-    this.scene.add(new THREE.AmbientLight(0xe4f1ff, 0.36));
+    // Warm/cool outdoor lighting rig with rich directional relief so PBR normals pop
+    this.scene.add(new THREE.AmbientLight(0xdcebff, 0.22));
 
-    // Warm/cool outdoor lighting rig
-    this.hemiLight = new THREE.HemisphereLight(0xa6dcff, 0x5c5342, 0.8);
+    this.hemiLight = new THREE.HemisphereLight(0xa8deff, 0x4f4738, 0.92);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff3d4, 1.8);
+    this.sunLight = new THREE.DirectionalLight(0xfff1cf, 2.15);
     this.sunLight.castShadow = !this.isSoftwareGl && this.settings.shadows;
     const shadowRes = 1024;
     this.sunLight.shadow.mapSize.width = shadowRes;
@@ -558,9 +572,10 @@ export class VoxelGameEngine {
     const rainGeo = new THREE.BufferGeometry();
     rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
     this.rainMat = new THREE.LineBasicMaterial({
-      color: 0xaad2ff,
+      color: 0xc2dfff,
       transparent: true,
       opacity: 0,
+      fog: true,
       depthWrite: false,
     });
     this.rainLines = new THREE.LineSegments(rainGeo, this.rainMat);
@@ -568,39 +583,56 @@ export class VoxelGameEngine {
     this.rainLines.visible = false;
     this.scene.add(this.rainLines);
 
-    // Pooled torch lights (nearest 4 torches/glowstones illuminate dusk & caves)
+    // Pooled torch lights (nearest 4 torches/lanterns/glowstones illuminate dusk, rain & caves)
     for (let i = 0; i < 4; i++) {
-      const tl = new THREE.PointLight(0xffa445, 0, 11, 1.8);
+      const tl = new THREE.PointLight(0xffa445, 0, 13, 1.65);
       this.scene.add(tl);
       this.torchLights.push(tl);
     }
 
-    // Textures & materials
-    this.atlasTexture = createVoxelAtlasTexture(this.renderer);
+    // High-resolution 512x512 synchronized PBR voxel texture atlases (zero extra draw calls!)
+    this.pbrAtlases = createVoxelPbrAtlases(this.renderer);
+    this.atlasTexture = this.pbrAtlases.albedo;
     this.opaqueMaterial = new THREE.MeshStandardMaterial({
-      map: this.atlasTexture,
+      map: this.pbrAtlases.albedo,
+      normalMap: this.pbrAtlases.normal,
+      normalScale: new THREE.Vector2(0.88, 0.88),
+      roughnessMap: this.pbrAtlases.roughness,
+      roughness: 1.0,
+      metalness: 0.08,
+      emissive: new THREE.Color(0xffffff),
+      emissiveMap: this.pbrAtlases.emissive,
+      emissiveIntensity: 1.25,
+      envMapIntensity: 0.44,
       vertexColors: true,
-      roughness: 0.96,
-      metalness: 0.0,
     });
     this.transparentMaterial = new THREE.MeshStandardMaterial({
-      map: this.atlasTexture,
-      vertexColors: true,
+      map: this.pbrAtlases.albedo,
+      normalMap: this.pbrAtlases.normal,
+      normalScale: new THREE.Vector2(0.58, 0.58),
       transparent: true,
       opacity: 0.72,
-      roughness: 0.18,
-      metalness: 0.02,
+      roughness: 0.14,
+      metalness: 0.1,
+      envMapIntensity: 0.95,
+      vertexColors: true,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
     this.floraMaterial = new THREE.MeshStandardMaterial({
-      map: this.atlasTexture,
+      map: this.pbrAtlases.albedo,
+      normalMap: this.pbrAtlases.normal,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      emissive: new THREE.Color(0xffffff),
+      emissiveMap: this.pbrAtlases.emissive,
+      emissiveIntensity: 1.15,
+      envMapIntensity: 0.32,
       vertexColors: true,
       transparent: false,
       alphaTest: 0.45,
       depthWrite: true,
       side: THREE.DoubleSide,
-      roughness: 0.92,
+      roughness: 0.88,
       metalness: 0.0,
     });
 
@@ -1245,6 +1277,9 @@ export class VoxelGameEngine {
       if (e.code >= 'Digit1' && e.code <= 'Digit9') {
         const idx = parseInt(e.code.replace('Digit', ''), 10) - 1;
         this.selectHotbarSlot(idx);
+      } else if (e.code === 'KeyQ') {
+        e.preventDefault();
+        this.dropHeldItem(e.shiftKey || e.ctrlKey);
       }
     }
   }
@@ -1363,11 +1398,11 @@ export class VoxelGameEngine {
 
     this.rainLines.visible = true;
     const isThunder = this.weather === 'thunder';
-    this.rainMat.opacity = this.weatherIntensity * (isThunder ? 0.62 : 0.45);
-    const fallSpeed = isThunder ? 27 : 20;
-    const slant = isThunder ? 0.24 : 0.08;
-    const streakLen = isThunder ? 0.88 : 0.68;
-    const drawCount = isThunder ? RAIN_COUNT : 220;
+    this.rainMat.opacity = this.weatherIntensity * (isThunder ? 0.68 : 0.5);
+    const fallSpeed = isThunder ? 28 : 21;
+    const slant = isThunder ? 0.24 : 0.09;
+    const streakLen = isThunder ? 0.95 : 0.72;
+    const drawCount = isThunder ? RAIN_COUNT : 300;
 
     const attr = this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute;
     const arr = attr.array as Float32Array;
@@ -1431,6 +1466,72 @@ export class VoxelGameEngine {
     soundEngine.playTeleport();
     this.emitHud();
     return { x: Math.floor(dest.x), y: Math.floor(safeY), z: Math.floor(dest.z) };
+  }
+
+  public teleportToSettlement(
+    type: SettlementType
+  ): { x: number; y: number; z: number } {
+    const dest = this.world.findSettlementLocation(
+      type,
+      this.playerPos.x,
+      this.playerPos.z
+    );
+    this.playerPos.set(dest.x, dest.y, dest.z);
+    this.prevPlayerPos.set(dest.x, dest.y, dest.z);
+    this.physicsAccum = 0;
+    this.playerVel.set(0, 0, 0);
+    this.onGround = false;
+    this.clearAllChunkMeshes();
+    const pcx = Math.floor(dest.x / CHUNK_SIZE);
+    const pcz = Math.floor(dest.z / CHUNK_SIZE);
+    this.updateChunkStreaming(pcx, pcz, true);
+    const safeY = this.world.getSurfaceY(dest.x, dest.z) + 0.25;
+    this.playerPos.y = safeY;
+    this.prevPlayerPos.y = safeY;
+    this.freeCamPos.set(dest.x, safeY + 3.0, dest.z + 5.0);
+    soundEngine.playTeleport();
+    const label =
+      type === 'castle'
+        ? 'Medieval Castle'
+        : type === 'windmill'
+          ? 'Medieval Windmill'
+          : 'Village';
+    this.showToast(`Teleported to ${label}!`, 2.4);
+    this.emitHud();
+    return { x: Math.floor(dest.x), y: Math.floor(safeY), z: Math.floor(dest.z) };
+  }
+
+  public dropHeldItem(entireStack = false): void {
+    const dropped = this.inventory.dropHeldItem(entireStack);
+    if (!dropped) return;
+    const def = ITEM_DEFS[dropped.itemId];
+    soundEngine.playItemPop(0);
+    if (def?.placeBlock !== undefined) {
+      const fx = Math.floor(this.playerPos.x - Math.sin(this.yaw) * 1.15);
+      const fy = Math.floor(this.playerPos.y + 1.0);
+      const fz = Math.floor(this.playerPos.z - Math.cos(this.yaw) * 1.15);
+      this.spawnBlockParticles(fx, fy, fz, def.placeBlock, Math.min(8, 2 + dropped.count));
+    }
+    this.swingTimer = 0.7;
+    this.refreshHeldModel(true);
+    const suffix = dropped.count > 1 ? ` ×${dropped.count}` : '';
+    this.showToast(`Dropped ${def?.name ?? dropped.itemId}${suffix}`, 1.2);
+    this.emitHud();
+  }
+
+  public giveItem(itemId: ItemId, count?: number): void {
+    const def = ITEM_DEFS[itemId];
+    if (!def) return;
+    const qty = count ?? (def.maxStack === 1 ? 1 : 64);
+    const added = this.inventory.addItem(itemId, qty);
+    soundEngine.playItemPop(0);
+    this.refreshHeldModel(true);
+    if (added > 0) {
+      this.showToast(`Received ${def.name}${added > 1 ? ` ×${added}` : ''}`, 2.0);
+    } else {
+      this.showToast('Inventory is full!', 1.8);
+    }
+    this.emitHud();
   }
 
   private isTouchMouseBlocked(e: MouseEvent): boolean {
@@ -2224,10 +2325,10 @@ export class VoxelGameEngine {
       _cCloudTarget.copy(_cCloudSunset).lerp(_cCloudDay, t);
       sunGlowStrength = 0.8 + t * 0.2;
       this.sunLight.color.copy(_cSunSunset).lerp(_cSunWarm, t);
-      this.sunLight.intensity = 1.35 + t * 0.45;
+      this.sunLight.intensity = 1.55 + t * 0.6;
       this.hemiLight.color.copy(_cSunSunset).lerp(_cHemiSkyDay, t);
       this.hemiLight.groundColor.copy(_cHemiGndDusk).lerp(_cHemiGndDay, t);
-      this.hemiLight.intensity = 0.65 + t * 0.15;
+      this.hemiLight.intensity = 0.72 + t * 0.2;
     } else if (progress < 0.50) {
       // Bright Day
       const t = (progress - 0.16) / 0.34;
@@ -2237,10 +2338,10 @@ export class VoxelGameEngine {
       _cCloudTarget.copy(_cCloudDay);
       sunGlowStrength = 1.0;
       this.sunLight.color.copy(_cSunWarm);
-      this.sunLight.intensity = 1.8;
+      this.sunLight.intensity = 2.15;
       this.hemiLight.color.copy(_cHemiSkyDay);
       this.hemiLight.groundColor.copy(_cHemiGndDay);
-      this.hemiLight.intensity = 0.8;
+      this.hemiLight.intensity = 0.92;
     } else if (progress < 0.62) {
       // Sunset into twilight
       const t = (progress - 0.50) / 0.12;
@@ -2297,29 +2398,41 @@ export class VoxelGameEngine {
     }
 
     // Blend sky, clouds, fog & sunlight cleanly during rain or thunderstorm
-    if (this.weatherIntensity > 0.01 && this.mode !== 'title') {
-      const w = this.weatherIntensity;
+    const wetFactor = this.mode !== 'title' ? this.weatherIntensity : 0;
+    if (wetFactor > 0.01) {
+      const w = wetFactor;
       const isThunder = this.weather === 'thunder';
-      _cFogTarget.lerp(isThunder ? _cSkyThunder : _cSkyRain, w * (isThunder ? 0.88 : 0.72));
+      _cFogTarget.lerp(isThunder ? _cSkyThunder : _cSkyRain, w * (isThunder ? 0.92 : 0.82));
       _cZenithTarget.lerp(
         isThunder ? _cSkyThunderZenith : _cSkyRainZenith,
-        w * (isThunder ? 0.92 : 0.78)
+        w * (isThunder ? 0.95 : 0.86)
       );
-      _cCloudTarget.lerp(isThunder ? _cCloudThunder : _cCloudRain, w * 0.92);
-      sunGlowStrength *= 1 - w * 0.95;
-      this.sunLight.intensity *= 1 - w * (isThunder ? 0.72 : 0.56);
-      this.hemiLight.intensity *= 1 - w * (isThunder ? 0.34 : 0.18);
+      _cCloudTarget.lerp(isThunder ? _cCloudThunder : _cCloudRain, w * 0.94);
+      sunGlowStrength *= 1 - w * 0.96;
+      this.sunLight.intensity *= 1 - w * (isThunder ? 0.72 : 0.54);
+      this.hemiLight.intensity *= 1 - w * (isThunder ? 0.32 : 0.16);
       nightStarOpacity *= 1 - w;
-      this.sunDisc.visible = this.sunDisc.visible && w < 0.75;
+      this.sunDisc.visible = this.sunDisc.visible && w < 0.7;
+    }
+
+    // Dynamic damp-surface wetness in rain (zero shader recompile, zero FPS cost!)
+    if (this.opaqueMaterial) {
+      this.opaqueMaterial.roughness = 1.0 - wetFactor * 0.32;
+      this.opaqueMaterial.envMapIntensity = 0.44 + wetFactor * 0.34;
+    }
+    if (this.transparentMaterial) {
+      const shimmer = Math.sin(this.lastElapsedSec * 2.1) * 0.025;
+      this.transparentMaterial.roughness = 0.14 - wetFactor * 0.06 + shimmer;
+      this.transparentMaterial.envMapIntensity = 0.95 + wetFactor * 0.25;
     }
 
     if (this.lightningFlash > 0.02) {
       const f = this.lightningFlash * this.lightningFlash;
-      _cFogTarget.lerp(_cLightningFlash, f * 0.78);
-      _cZenithTarget.lerp(_cLightningFlash, f * 0.65);
-      _cCloudTarget.lerp(_cLightningFlash, f * 0.7);
-      this.sunLight.intensity += f * 2.8;
-      this.hemiLight.intensity += f * 1.4;
+      _cFogTarget.lerp(_cLightningFlash, f * 0.82);
+      _cZenithTarget.lerp(_cLightningFlash, f * 0.68);
+      _cCloudTarget.lerp(_cLightningFlash, f * 0.72);
+      this.sunLight.intensity += f * 3.1;
+      this.hemiLight.intensity += f * 1.5;
     }
 
     if (this.skyUniforms) {
@@ -2332,7 +2445,7 @@ export class VoxelGameEngine {
     if (this.cloudMat) {
       this.cloudMat.color.copy(_cCloudTarget);
       this.cloudMat.opacity =
-        this.weatherIntensity > 0.2 ? 0.92 : nightStarOpacity > 0.4 ? 0.32 : 0.78;
+        wetFactor > 0.2 ? 0.94 : nightStarOpacity > 0.4 ? 0.32 : 0.8;
     }
 
     (this.starField.material as THREE.PointsMaterial).opacity = nightStarOpacity;
@@ -2341,11 +2454,14 @@ export class VoxelGameEngine {
     (this.scene.background as THREE.Color).copy(_cFogTarget);
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.copy(_cFogTarget);
-      const baseFar = Math.max(36, this.settings.renderDistance * CHUNK_SIZE * 0.98);
-      const baseNear = Math.max(20, this.settings.renderDistance * CHUNK_SIZE * 0.56);
-      const fogTighten = this.weatherIntensity * (this.weather === 'thunder' ? 0.38 : 0.22);
-      this.scene.fog.near = baseNear * (1 - fogTighten);
-      this.scene.fog.far = baseFar * (1 - fogTighten * 0.65);
+      const baseFar = Math.max(42, this.settings.renderDistance * CHUNK_SIZE * 0.98);
+      const baseNear = Math.max(22, this.settings.renderDistance * CHUNK_SIZE * 0.56);
+      // Roll in moody, realistic atmospheric fog during rain & thunderstorms
+      const isThunder = this.weather === 'thunder';
+      const rainNear = isThunder ? 4.5 : 8.0;
+      const rainFar = Math.min(baseFar, isThunder ? 28 : 38);
+      this.scene.fog.near = baseNear + (rainNear - baseNear) * wetFactor;
+      this.scene.fog.far = baseFar + (rainFar - baseFar) * wetFactor;
     }
   }
 
@@ -3618,7 +3734,10 @@ export class VoxelGameEngine {
     soundEngine.setRainLevel(0);
     this.starField?.geometry.dispose();
     (this.starField?.material as THREE.Material)?.dispose();
-    this.atlasTexture.dispose();
+    this.pbrAtlases?.albedo.dispose();
+    this.pbrAtlases?.normal.dispose();
+    this.pbrAtlases?.roughness.dispose();
+    this.pbrAtlases?.emissive.dispose();
     this.crackTextures.forEach((t) => t.dispose());
     this.opaqueMaterial.dispose();
     this.transparentMaterial.dispose();

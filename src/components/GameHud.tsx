@@ -35,6 +35,7 @@ interface GameHudProps {
   onOpenStudio: () => void;
   onTogglePlayAnimation: () => void;
   onSelectHotbar: (idx: number) => void;
+  onDropItem: (entireStack?: boolean) => void;
   onOpenInventory: () => void;
   onPause: () => void;
   onToggleMute: () => void;
@@ -54,6 +55,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onOpenStudio,
   onTogglePlayAnimation,
   onSelectHotbar,
+  onDropItem,
   onOpenInventory,
   onPause,
   onToggleMute,
@@ -362,17 +364,39 @@ export const GameHud: React.FC<GameHudProps> = ({
           )}
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-1 @3xl:gap-1.5 p-1 @3xl:p-2 rounded-xl bg-[#121418]/90 border border-[#363C48] shadow-2xl">
-          {hud.hotbar.map((slot, idx) => (
-            <SlotCell
-              key={idx}
-              slot={slot}
-              selected={idx === hud.selectedHotbarIndex}
-              hotkeyLabel={touchControlsEnabled ? undefined : `${idx + 1}`}
-              size={useCompactSlots ? 'xs' : 'md'}
-              onClick={() => onSelectHotbar(idx)}
-            />
-          ))}
+        <div className="pointer-events-auto flex items-center gap-1.5">
+          <div className="flex items-center gap-1 @3xl:gap-1.5 p-1 @3xl:p-2 rounded-xl bg-[#121418]/90 border border-[#363C48] shadow-2xl">
+            {hud.hotbar.map((slot, idx) => (
+              <SlotCell
+                key={idx}
+                slot={slot}
+                selected={idx === hud.selectedHotbarIndex}
+                hotkeyLabel={touchControlsEnabled ? undefined : `${idx + 1}`}
+                size={useCompactSlots ? 'xs' : 'md'}
+                onClick={() => onSelectHotbar(idx)}
+              />
+            ))}
+          </div>
+          <button
+            type="button"
+            disabled={!heldSlot}
+            onClick={(e) => onDropItem(e.shiftKey)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              if (heldSlot) onDropItem(true);
+            }}
+            className={`flex flex-col items-center justify-center rounded-xl border font-mono font-bold shadow-2xl transition-colors ${
+              useCompactSlots ? 'w-9 h-10 text-xs' : 'w-11 h-12 text-sm'
+            } ${
+              heldSlot
+                ? 'bg-[#261A1A]/92 hover:bg-[#3A2222] active:scale-95 border-[#8F4343] text-[#FFADAD] cursor-pointer'
+                : 'bg-[#121418]/75 border-[#2A2F3A] text-[#5C6472] cursor-default opacity-65'
+            }`}
+            title="Drop Held Item (Q · Shift+Q or Right-Click for stack)"
+            aria-label="Drop Held Item (Q)"
+          >
+            <span>Q</span>
+          </button>
         </div>
       </div>
     </div>

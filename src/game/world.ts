@@ -6,6 +6,9 @@ export const CHUNK_SIZE = 16;
 export const WORLD_Y = 48;
 export const WATER_Y = 12;
 
+export type SettlementType = 'village' | 'castle' | 'windmill';
+export const SETTLEMENT_REGION_CHUNKS = 14;
+
 export type { BiomeType };
 
 export interface VoxelHit {
@@ -639,12 +642,118 @@ export class VoxelWorld {
         }
       }
     }
+    const sy = this.getSurfaceY(startX, startZ);
+    return { x: startX + 0.5, y: sy + 0.2, z: startZ + 0.5 };
+  }
 
-    return {
-      x: this.spawnPoint.x,
-      y: this.spawnPoint.y,
-      z: this.spawnPoint.z,
-    };
+  private getSettlementForRegion(
+    rx: number,
+    rz: number
+  ): {
+    type: SettlementType;
+    centerX: number;
+    centerZ: number;
+    baseY: number;
+    biome: number;
+  } | null {
+    // Region (0,0) gets a welcoming village offset slightly away from spawn overlook
+    const isOriginRegion = rx === 0 && rz === 0;
+    const h = this.nTree.hash(rx * 131 + 17, rz * 197 - 29);
+    const localCx = isOriginRegion ? 4 : 3 + Math.floor(this.nTree.hash(rx * 53 + 7, rz * 71 - 3) * (SETTLEMENT_REGION_CHUNKS - 6));
+    const localCz = isOriginRegion ? 4 : 3 + Math.floor(this.nTree.hash(rx * 89 - 11, rz * 43 + 19) * (SETTLEMENT_REGION_CHUNKS - 6));
+    const scx = rx * SETTLEMENT_REGION_CHUNKS + localCx;
+    const scz = rz * SETTLEMENT_REGION_CHUNKS + localCz;
+    const centerX = scx * CHUNK_SIZE + 8;
+    const centerZ = scz * CHUNK_SIZE + 8;
+    const { biome, surfaceY } = this.getColumnProfile(centerX, centerZ);
+
+    // Keep settlements on dry, buildable terrain
+    const baseY = Math.max(WATER_Y + 1, Math.min(WORLD_Y - 18, surfaceY));
+    if (!isOriginRegion && (surfaceY < WATER_Y || surfaceY >= WORLD_Y - 16)) {
+      return null;
+    }
+
+    let type: SettlementType;
+    if (isOriginRegion) {
+      type = 'village';
+    } else if (biome === 1 || h > 0.72) {
+      type = 'castle';
+    } else if (h > 0.44 && (biome === 11 || biome === 0 || biome === 4)) {
+      type = 'windmill';
+    } else {
+      type = 'village';
+    }
+
+    return { type, centerX, centerZ, baseY, biome };
+  }
+
+  public findSettlementLocation(
+    target: SettlementType,
+    fromX: number,
+    fromZ: number
+  ): { x: number; y: number; z: number; type: SettlementType } {
+    const startRx = Math.floor(Math.floor(fromX / CHUNK_SIZE) / SETTLEMENT_REGION_CHUNKS);
+    const startRz = Math.floor(Math.floor(fromZ / CHUNK_SIZE) / SETTLEMENT_REGION_CHUNKS);
+
+    let foundX = 0;
+    let foundY = 0;
+    let foundZ = 0;
+    let foundDist = Infinity;
+    let hasFound = false;
+    for (let r = 0; r <= 12; r++) {
+      for (let dz = -r; dz <= r; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+          const s = this.getSettlementForRegion(startRx + dx, startRz + dz);
+          if (!s || s.type !== target) continue;
+          const d = Math.hypot(s.centerX - fromX, s.centerZ - fromZ);
+          if (!hasFound || d < foundDist) {
+            hasFound = true;
+            foundDist = d;
+            foundX = s.centerX + 0.5;
+            foundY = s.baseY + 1.2;
+            foundZ = s.centerZ + (target === 'castle' ? 19.5 : 8.5);
+          }
+        }
+      }
+      if (hasFound) {
+        this.ensureChunk(Math.floor(foundX / CHUNK_SIZE), Math.floor(foundZ / CHUNK_SIZE));
+        return { x: foundX, y: foundY, z: foundZ, type: target };
+      }
+    }
+    const sy = this.getSurfaceY(fromX, fromZ);
+    return { x: fromX + 0.5, y: sy + 0.2, z: fromZ + 0.5, type: target };
+  }
+
+  private pickUndergroundBlock(x: number, y: number, z: number, biome: number): BlockId {
+    const oreA = this.nOre.value2D(x * 0.42 + y * 0.67, z * 0.42 - y * 0.31);
+    const oreB = this.nOre.value2D(x * 0.69 - y * 0.41, z * 0.69 + y * 0.53);
+    const patch = this.nOre.value2D(x * 0.14 + y * 0.18, z * 0.14 - y * 0.12);
+
+    // Deepslate strata near the bottom of the world
+    if (y <= 6) {
+      if (y >= 1 && oreB > 0.925) return BlockId.DEEPSLATE_DIAMOND_ORE;
+      if (y >= 2 && oreA > 0.90) return BlockId.DEEPSLATE_GOLD_ORE;
+      if (y >= 2 && oreA > 0.84) return BlockId.DEEPSLATE_IRON_ORE;
+      return BlockId.DEEPSLATE;
+    }
+
+    // Banded Minecraft ores
+    if (y <= 11 && oreB > 0.935) return BlockId.DIAMOND_ORE;
+    if (y <= 11 && oreA > 0.895 && oreB > 0.52) return BlockId.REDSTONE_ORE;
+    if (y <= 15 && oreA > 0.885 && oreB < 0.34) return BlockId.LAPIS_ORE;
+    if (biome === 1 && y >= 4 && y <= 22 && oreB > 0.915) return BlockId.EMERALD_ORE;
+    if (y <= 16 && oreA > 0.88 && oreB >= 0.34 && oreB <= 0.52) return BlockId.GOLD_ORE;
+    if (y <= 24 && oreA > 0.835) return BlockId.IRON_ORE;
+    if (y >= 7 && y <= 28 && oreB > 0.865) return BlockId.COPPER_ORE;
+    if (oreA > 0.805) return BlockId.COAL_ORE;
+
+    // Natural underground stone variants
+    if (patch > 0.84) return BlockId.GRAVEL;
+    if (patch > 0.72) return BlockId.GRANITE;
+    if (patch < 0.14) return BlockId.DIORITE;
+    if (patch < 0.28) return BlockId.ANDESITE;
+    return BlockId.STONE;
   }
 
   public getSurfaceY(x: number, z: number): number {
@@ -698,61 +807,60 @@ export class VoxelWorld {
           let block = BlockId.STONE;
 
           if (y === 0) {
-            block = BlockId.STONE;
+            block = BlockId.DEEPSLATE;
           } else if (biome === 1) {
-            const oreVal = this.nOre.value2D(x * 0.45 + y * 0.7, z * 0.45 - y * 0.3);
-            const diaVal = this.nOre.value2D(x * 0.71 - y * 0.4, z * 0.71 + y * 0.5);
-            if (y >= 2 && y <= 14 && y < surfaceY - 2 && diaVal > 0.915) {
-              block = BlockId.DIAMOND_ORE;
-            } else if (y < surfaceY - 1 && oreVal > 0.80) {
-              block = y > 16 && oreVal > 0.90 ? BlockId.IRON_ORE : BlockId.COAL_ORE;
-            } else if (
+            if (
               y === surfaceY &&
               surfaceY < 22 &&
               this.nOre.value2D(x * 0.3, z * 0.3) > 0.72
             ) {
               block = BlockId.COBBLESTONE;
-            } else {
+            } else if (
+              y === surfaceY &&
+              surfaceY >= 24 &&
+              this.nOre.value2D(x * 0.18 + 2.1, z * 0.18 - 1.4) > 0.74
+            ) {
+              block = BlockId.ANDESITE;
+            } else if (y >= surfaceY - 1 && surfaceY >= 22) {
               block = BlockId.STONE;
+            } else {
+              block = this.pickUndergroundBlock(x, y, z, biome);
             }
           } else if (biome === 2) {
             if (y >= surfaceY - 2) block = BlockId.SAND;
             else if (y >= surfaceY - 4) block = BlockId.DIRT;
-            else {
-              const diaVal = this.nOre.value2D(x * 0.71 - y * 0.4, z * 0.71 + y * 0.5);
-              block = y >= 2 && y <= 12 && diaVal > 0.92 ? BlockId.DIAMOND_ORE : BlockId.STONE;
-            }
+            else block = this.pickUndergroundBlock(x, y, z, biome);
           } else if (biome === 3) {
-            // Herobrine biome: grass/dirt with occasional cobble & coal patches
+            // Herobrine biome: grass/dirt with occasional cobble & coarse dirt
             if (y === surfaceY) {
               const eerie = this.nOre.value2D(x * 0.25, z * 0.25);
               block =
                 surfaceY <= WATER_Y + 1
                   ? BlockId.SAND
-                  : eerie > 0.78
+                  : eerie > 0.80
                     ? BlockId.COBBLESTONE
-                    : BlockId.GRASS;
+                    : eerie > 0.66
+                      ? BlockId.COARSE_DIRT
+                      : BlockId.GRASS;
             } else if (y >= surfaceY - 3) {
               block = BlockId.DIRT;
             } else {
-              const oreVal = this.nOre.value2D(x * 0.5 + y * 0.6, z * 0.5 + y * 0.4);
-              const diaVal = this.nOre.value2D(x * 0.71 - y * 0.4, z * 0.71 + y * 0.5);
-              if (y >= 2 && y <= 14 && diaVal > 0.915) block = BlockId.DIAMOND_ORE;
-              else block = oreVal > 0.83 ? BlockId.COAL_ORE : BlockId.STONE;
+              block = this.pickUndergroundBlock(x, y, z, biome);
             }
           } else if (biome === 5) {
-            // Swamp strata: mud basins & grassy/muddy banks
+            // Swamp strata: mud basins, clay beds & grassy banks
             if (y === surfaceY) {
               const mudPatch = this.nOre.value2D(x * 0.28 + 3.4, z * 0.28 - 2.1);
               block =
-                surfaceY <= WATER_Y || mudPatch > 0.62 ? BlockId.MUD : BlockId.GRASS;
+                surfaceY < WATER_Y && mudPatch > 0.72
+                  ? BlockId.CLAY
+                  : surfaceY <= WATER_Y || mudPatch > 0.62
+                    ? BlockId.MUD
+                    : BlockId.GRASS;
             } else if (y >= surfaceY - 3) {
               block = surfaceY <= WATER_Y + 1 ? BlockId.MUD : BlockId.DIRT;
             } else {
-              const oreVal = this.nOre.value2D(x * 0.5 + y * 0.6, z * 0.5 + y * 0.4);
-              const diaVal = this.nOre.value2D(x * 0.71 - y * 0.4, z * 0.71 + y * 0.5);
-              if (y >= 2 && y <= 14 && diaVal > 0.916) block = BlockId.DIAMOND_ORE;
-              else block = oreVal > 0.84 ? (y < 10 ? BlockId.IRON_ORE : BlockId.COAL_ORE) : BlockId.STONE;
+              block = this.pickUndergroundBlock(x, y, z, biome);
             }
           } else if (biome === 6) {
             // Mushroom Island strata: purple-gray Mycelium turf
@@ -761,33 +869,22 @@ export class VoxelWorld {
             } else if (y >= surfaceY - 3) {
               block = BlockId.DIRT;
             } else {
-              const oreVal = this.nOre.value2D(x * 0.5 + y * 0.6, z * 0.5 + y * 0.4);
-              const diaVal = this.nOre.value2D(x * 0.71 - y * 0.4, z * 0.71 + y * 0.5);
-              if (y >= 2 && y <= 14 && diaVal > 0.916) block = BlockId.DIAMOND_ORE;
-              else block = oreVal > 0.84 ? (y < 10 ? BlockId.IRON_ORE : BlockId.COAL_ORE) : BlockId.STONE;
+              block = this.pickUndergroundBlock(x, y, z, biome);
             }
           } else if (biome === 7) {
             // Snowy Tundra: crisp Snow cap right down to frozen shorelines
             if (y === surfaceY) {
-              block = surfaceY < WATER_Y ? BlockId.DIRT : BlockId.SNOW;
+              block = surfaceY < WATER_Y ? BlockId.GRAVEL : BlockId.SNOW;
             } else if (y >= surfaceY - 3) {
               block = BlockId.DIRT;
             } else {
-              const oreVal = this.nOre.value2D(x * 0.5 + y * 0.6, z * 0.5 + y * 0.4);
-              const diaVal = this.nOre.value2D(x * 0.71 - y * 0.4, z * 0.71 + y * 0.5);
-              if (y >= 2 && y <= 14 && diaVal > 0.915) block = BlockId.DIAMOND_ORE;
-              else block = oreVal > 0.83 ? (y < 10 ? BlockId.IRON_ORE : BlockId.COAL_ORE) : BlockId.STONE;
+              block = this.pickUndergroundBlock(x, y, z, biome);
             }
           } else if (biome === 8) {
             // Desert: deep Sand over Sandstone strata
             if (y >= surfaceY - 2) block = BlockId.SAND;
             else if (y >= surfaceY - 6) block = BlockId.SANDSTONE;
-            else {
-              const oreVal = this.nOre.value2D(x * 0.5 + y * 0.6, z * 0.5 + y * 0.4);
-              const diaVal = this.nOre.value2D(x * 0.71 - y * 0.4, z * 0.71 + y * 0.5);
-              if (y >= 2 && y <= 14 && diaVal > 0.918) block = BlockId.DIAMOND_ORE;
-              else block = oreVal > 0.84 ? BlockId.COAL_ORE : BlockId.STONE;
-            }
+            else block = this.pickUndergroundBlock(x, y, z, biome);
           } else if (biome === 9) {
             // Mesa Canyon: Red Sand surface & banded Terracotta / Sandstone cliffs
             if (y === surfaceY && surfaceY <= 23) {
@@ -796,22 +893,21 @@ export class VoxelWorld {
               const band = floorMod(y + Math.floor(Math.sin(x * 0.06 + z * 0.06) * 1.4), 5);
               block = band === 0 ? BlockId.SANDSTONE : band === 3 ? BlockId.RED_SAND : BlockId.TERRACOTTA;
             } else {
-              const oreVal = this.nOre.value2D(x * 0.5 + y * 0.6, z * 0.5 + y * 0.4);
-              const diaVal = this.nOre.value2D(x * 0.71 - y * 0.4, z * 0.71 + y * 0.5);
-              if (y >= 2 && y <= 14 && diaVal > 0.915) block = BlockId.DIAMOND_ORE;
-              else block = oreVal > 0.82 ? (y < 12 ? BlockId.IRON_ORE : BlockId.COAL_ORE) : BlockId.STONE;
+              block = this.pickUndergroundBlock(x, y, z, biome);
             }
           } else if (biome === 11) {
             // Azure Plains: lush emerald Meadow Grass turf over rich Dirt
             if (y === surfaceY) {
-              block = surfaceY < WATER_Y ? BlockId.SAND : BlockId.MEADOW_GRASS;
+              block =
+                surfaceY < WATER_Y
+                  ? this.nOre.value2D(x * 0.35, z * 0.35) > 0.72
+                    ? BlockId.CLAY
+                    : BlockId.SAND
+                  : BlockId.MEADOW_GRASS;
             } else if (y >= surfaceY - 3) {
               block = surfaceY < WATER_Y ? BlockId.SAND : BlockId.DIRT;
             } else {
-              const oreVal = this.nOre.value2D(x * 0.5 + y * 0.6, z * 0.5 + y * 0.4);
-              const diaVal = this.nOre.value2D(x * 0.71 - y * 0.4, z * 0.71 + y * 0.5);
-              if (y >= 2 && y <= 14 && diaVal > 0.916) block = BlockId.DIAMOND_ORE;
-              else block = oreVal > 0.84 ? (y < 10 ? BlockId.IRON_ORE : BlockId.COAL_ORE) : BlockId.STONE;
+              block = this.pickUndergroundBlock(x, y, z, biome);
             }
           } else {
             if (y === surfaceY) {
@@ -819,15 +915,7 @@ export class VoxelWorld {
             } else if (y >= surfaceY - 3) {
               block = surfaceY <= WATER_Y + 1 ? BlockId.SAND : BlockId.DIRT;
             } else {
-              const oreVal = this.nOre.value2D(x * 0.5 + y * 0.6, z * 0.5 + y * 0.4);
-              const diaVal = this.nOre.value2D(x * 0.71 - y * 0.4, z * 0.71 + y * 0.5);
-              if (y >= 2 && y <= 14 && diaVal > 0.918) {
-                block = BlockId.DIAMOND_ORE;
-              } else if (oreVal > 0.84) {
-                block = y < 10 ? BlockId.IRON_ORE : BlockId.COAL_ORE;
-              } else {
-                block = BlockId.STONE;
-              }
+              block = this.pickUndergroundBlock(x, y, z, biome);
             }
           }
 
@@ -861,7 +949,7 @@ export class VoxelWorld {
         ) {
           const patchNoise = this.nTree.value2D(x * 0.085 + 2.3, z * 0.085 - 4.1);
           const flowerRoll = this.nTree.hash(x * 29 + 7, z * 37 - 11);
-          const threshold = biome === 11 ? (patchNoise > 0.48 ? 0.68 : 0.88) : 0.96;
+          const threshold = biome === 11 ? (patchNoise > 0.52 ? 0.78 : 0.94) : 0.975;
           if (flowerRoll > threshold) {
             const typeRoll = this.nTree.hash(x * 13 - 5, z * 19 + 3);
             let flowerId = BlockId.BLUE_FLOWER;
@@ -877,18 +965,6 @@ export class VoxelWorld {
             }
             data[this.localIdx(lx, surfaceY + 1, lz)] = flowerId;
           }
-        }
-
-        // Surface coal/cobble boulders on Mountain biome
-        if (
-          biome === 1 &&
-          surfaceY > WATER_Y + 2 &&
-          surfaceY < WORLD_Y - 5 &&
-          floorMod(x, 6) === 0 &&
-          floorMod(z, 6) === 0 &&
-          this.nOre.value2D(x * 0.4, z * 0.4) > 0.66
-        ) {
-          data[this.localIdx(lx, surfaceY + 1, lz)] = BlockId.COAL_ORE;
         }
       }
     }
@@ -1009,7 +1085,7 @@ export class VoxelWorld {
             const lx = tx - startX;
             const lz = tz - startZ;
             for (let y = 0; y < trunkH; y++) {
-              if (baseY + y < WORLD_Y) data[this.localIdx(lx, baseY + y, lz)] = BlockId.OAK_LOG;
+              if (baseY + y < WORLD_Y) data[this.localIdx(lx, baseY + y, lz)] = BlockId.SPRUCE_LOG;
             }
           }
           const tiers: Array<{ dy: number; rad: number; cutCorners: boolean; snow: boolean }> = [
@@ -1032,7 +1108,7 @@ export class VoxelWorld {
                 if (tier.cutCorners && Math.abs(dx) === tier.rad && Math.abs(dz) === tier.rad) continue;
                 const idx = this.localIdx(wx - startX, y, wz - startZ);
                 if (data[idx] === BlockId.AIR) {
-                  data[idx] = tier.snow ? BlockId.SNOW : BlockId.OAK_LEAVES;
+                  data[idx] = tier.snow ? BlockId.SNOW : BlockId.SPRUCE_LEAVES;
                 }
               }
             }
@@ -1158,10 +1234,442 @@ export class VoxelWorld {
       }
     }
 
-    // 3. Deterministic single-chunk Structures with Loot Chests
-    this.tryStampChunkStructure(data, cx, cz, startX, startZ);
+    // 3. Cross-chunk Macro Settlements (Villages, Medieval Castles & Windmills)
+    const stampedSettlement = this.tryStampMacroSettlement(data, cx, cz, startX, startZ);
+
+    // 4. Rare single-chunk lone Structures (drastically reduced to fix block spam)
+    if (!stampedSettlement) {
+      this.tryStampChunkStructure(data, cx, cz, startX, startZ);
+    }
 
     return data;
+  }
+
+  private tryStampMacroSettlement(
+    data: Uint8Array,
+    cx: number,
+    cz: number,
+    startX: number,
+    startZ: number
+  ): boolean {
+    const baseRx = Math.floor(cx / SETTLEMENT_REGION_CHUNKS);
+    const baseRz = Math.floor(cz / SETTLEMENT_REGION_CHUNKS);
+    let hitAny = false;
+
+    for (let drz = -1; drz <= 1; drz++) {
+      for (let drx = -1; drx <= 1; drx++) {
+        const s = this.getSettlementForRegion(baseRx + drx, baseRz + drz);
+        if (!s) continue;
+        const radius = s.type === 'castle' ? 20 : s.type === 'village' ? 21 : 12;
+        if (
+          startX + CHUNK_SIZE - 1 < s.centerX - radius ||
+          startX > s.centerX + radius ||
+          startZ + CHUNK_SIZE - 1 < s.centerZ - radius ||
+          startZ > s.centerZ + radius
+        ) {
+          continue;
+        }
+        hitAny = true;
+        this.stampSettlementSlice(data, startX, startZ, s.type, s.centerX, s.centerZ, s.baseY, s.biome);
+      }
+    }
+    return hitAny;
+  }
+
+  private stampSettlementSlice(
+    data: Uint8Array,
+    startX: number,
+    startZ: number,
+    type: SettlementType,
+    cx0: number,
+    cz0: number,
+    baseY: number,
+    biome: number
+  ): void {
+    const setW = (wx: number, wy: number, wz: number, id: BlockId) => {
+      const lx = wx - startX;
+      const lz = wz - startZ;
+      if (lx < 0 || lx >= CHUNK_SIZE || lz < 0 || lz >= CHUNK_SIZE || wy < 1 || wy >= WORLD_Y) return;
+      data[this.localIdx(lx, wy, lz)] = id;
+    };
+    const fillGroundTo = (wx: number, wz: number, topY: number, fillId: BlockId) => {
+      const lx = wx - startX;
+      const lz = wz - startZ;
+      if (lx < 0 || lx >= CHUNK_SIZE || lz < 0 || lz >= CHUNK_SIZE) return;
+      const minY = Math.max(2, topY - 8);
+      for (let y = topY - 1; y >= minY; y--) {
+        const cur = data[this.localIdx(lx, y, lz)] as BlockId;
+        if (cur !== BlockId.AIR && cur !== BlockId.WATER && cur !== BlockId.BLUE_FLOWER && cur !== BlockId.YELLOW_FLOWER && cur !== BlockId.RED_POPPY && cur !== BlockId.WHITE_DAISY && cur !== BlockId.OAK_LEAVES && cur !== BlockId.BLUE_LEAVES && cur !== BlockId.CHERRY_LEAVES && cur !== BlockId.SPRUCE_LEAVES) {
+          break;
+        }
+        data[this.localIdx(lx, y, lz)] = fillId;
+      }
+    };
+    const clearAbove = (wx: number, wz: number, yFrom: number, yTo: number) => {
+      for (let y = yFrom; y <= yTo; y++) setW(wx, y, wz, BlockId.AIR);
+    };
+
+    const pickMedievalBrick = (wx: number, wy: number, wz: number): BlockId => {
+      const r = this.nTree.hash(wx * 17 + wy * 5, wz * 23 - wy * 3);
+      if (r > 0.84) return BlockId.MOSSY_STONE_BRICKS;
+      if (r > 0.72) return BlockId.CRACKED_STONE_BRICKS;
+      return BlockId.STONE_BRICKS;
+    };
+
+    // Helper: stamp a crisp cottage/house relative to (hx, hz)
+    const stampHouse = (
+      hx: number,
+      hz: number,
+      w: number,
+      d: number,
+      h: number,
+      logId: BlockId,
+      plankId: BlockId,
+      roofId: BlockId,
+      doorSide: 'south' | 'north' | 'east' | 'west',
+      hasBed: boolean,
+      hasChest: boolean,
+      hasBooks: boolean
+    ) => {
+      for (let dz = -1; dz <= d; dz++) {
+        for (let dx = -1; dx <= w; dx++) {
+          const wx = hx + dx;
+          const wz = hz + dz;
+          clearAbove(wx, wz, baseY + 1, baseY + h + 4);
+        }
+      }
+      for (let dz = 0; dz < d; dz++) {
+        for (let dx = 0; dx < w; dx++) {
+          const wx = hx + dx;
+          const wz = hz + dz;
+          setW(wx, baseY, wz, BlockId.COBBLESTONE);
+          fillGroundTo(wx, wz, baseY, BlockId.COBBLESTONE);
+          const isCorner = (dx === 0 || dx === w - 1) && (dz === 0 || dz === d - 1);
+          const isWall = dx === 0 || dx === w - 1 || dz === 0 || dz === d - 1;
+          if (isWall) {
+            for (let y = 1; y <= h; y++) {
+              const isDoor =
+                y <= 2 &&
+                ((doorSide === 'south' && dz === d - 1 && dx === Math.floor(w / 2)) ||
+                  (doorSide === 'north' && dz === 0 && dx === Math.floor(w / 2)) ||
+                  (doorSide === 'east' && dx === w - 1 && dz === Math.floor(d / 2)) ||
+                  (doorSide === 'west' && dx === 0 && dz === Math.floor(d / 2)));
+              if (isDoor) {
+                setW(wx, baseY + y, wz, BlockId.AIR);
+                continue;
+              }
+              const isWin =
+                y === 2 &&
+                !isCorner &&
+                ((dx === Math.floor(w / 2) && (dz === 0 || dz === d - 1)) ||
+                  (dz === Math.floor(d / 2) && (dx === 0 || dx === w - 1)));
+              if (isWin) setW(wx, baseY + y, wz, BlockId.GLASS);
+              else setW(wx, baseY + y, wz, isCorner ? logId : y === 1 ? BlockId.COBBLESTONE : plankId);
+            }
+          }
+        }
+      }
+      // Pitched timber roof
+      for (let step = 0; step <= Math.ceil(w / 2); step++) {
+        for (let dz = -1; dz <= d; dz++) {
+          const lx = hx - 1 + step;
+          const rx = hx + w - step;
+          const ry = baseY + h + step;
+          if (lx <= rx) {
+            setW(lx, ry, hz + dz, roofId);
+            setW(rx, ry, hz + dz, roofId);
+            for (let mx = lx + 1; mx < rx; mx++) {
+              setW(mx, ry, hz + dz, dz === 0 || dz === d - 1 ? plankId : BlockId.AIR);
+            }
+          }
+        }
+      }
+      setW(hx + Math.floor(w / 2), baseY + h, hz + Math.floor(d / 2), BlockId.LANTERN);
+      if (hasBed) setW(hx + 1, baseY + 1, hz + 1, BlockId.BED);
+      if (hasChest) setW(hx + w - 2, baseY + 1, hz + 1, BlockId.CHEST);
+      if (hasBooks) setW(hx + 1, baseY + 1, hz + d - 2, BlockId.BOOKSHELF);
+      setW(hx + w - 2, baseY + 1, hz + d - 2, BlockId.CRAFTING_TABLE);
+      setW(hx + 1, baseY + 1, hz + 2, BlockId.BARREL);
+    };
+
+    if (type === 'village') {
+      const logId =
+        biome === 7 ? BlockId.SPRUCE_LOG :
+        biome === 4 || biome === 11 ? BlockId.CHERRY_LOG :
+        biome === 8 ? BlockId.SANDSTONE :
+        biome === 5 || biome === 10 ? BlockId.DARK_OAK_LOG :
+        BlockId.OAK_LOG;
+      const plankId =
+        biome === 7 ? BlockId.SPRUCE_PLANKS :
+        biome === 4 || biome === 11 ? BlockId.CHERRY_PLANKS :
+        biome === 8 ? BlockId.CHISELED_SANDSTONE :
+        biome === 5 || biome === 10 ? BlockId.DARK_OAK_PLANKS :
+        BlockId.OAK_PLANKS;
+      const roofId =
+        biome === 7 ? BlockId.SPRUCE_PLANKS :
+        biome === 11 ? BlockId.DARK_OAK_PLANKS :
+        biome === 4 ? BlockId.CHERRY_PLANKS :
+        biome === 8 ? BlockId.SANDSTONE :
+        BlockId.SPRUCE_PLANKS;
+
+      // Crossroad dirt/gravel paths + lantern lamp posts
+      for (let d = -18; d <= 18; d++) {
+        for (let t = -1; t <= 1; t++) {
+          const pathBlock = Math.abs(t) === 1 && (d & 3) === 0 ? BlockId.GRAVEL : BlockId.DIRT_PATH;
+          setW(cx0 + d, baseY, cz0 + t, pathBlock);
+          fillGroundTo(cx0 + d, cz0 + t, baseY, BlockId.DIRT);
+          clearAbove(cx0 + d, cz0 + t, baseY + 1, baseY + 6);
+          setW(cx0 + t, baseY, cz0 + d, pathBlock);
+          fillGroundTo(cx0 + t, cz0 + d, baseY, BlockId.DIRT);
+          clearAbove(cx0 + t, cz0 + d, baseY + 1, baseY + 6);
+        }
+      }
+      // Street lanterns
+      const lampPos: Array<[number, number]> = [[-6, -2], [6, -2], [-2, 6], [2, -6], [12, 2], [-12, -2]];
+      for (const [lx, lz] of lampPos) {
+        setW(cx0 + lx, baseY + 1, cz0 + lz, BlockId.COBBLESTONE);
+        setW(cx0 + lx, baseY + 2, cz0 + lz, logId);
+        setW(cx0 + lx, baseY + 3, cz0 + lz, logId);
+        setW(cx0 + lx, baseY + 4, cz0 + lz, BlockId.LANTERN);
+      }
+
+      // Central village well + bell
+      for (let dz = -2; dz <= 2; dz++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          setW(cx0 + dx, baseY, cz0 + dz, BlockId.COBBLESTONE);
+          fillGroundTo(cx0 + dx, cz0 + dz, baseY, BlockId.COBBLESTONE);
+          clearAbove(cx0 + dx, cz0 + dz, baseY + 1, baseY + 6);
+          const isRim = Math.abs(dx) === 2 || Math.abs(dz) === 2;
+          if (!isRim) {
+            setW(cx0 + dx, baseY, cz0 + dz, BlockId.WATER);
+          } else if (Math.abs(dx) === 2 && Math.abs(dz) === 2) {
+            setW(cx0 + dx, baseY + 1, cz0 + dz, BlockId.COBBLESTONE);
+            setW(cx0 + dx, baseY + 2, cz0 + dz, logId);
+            setW(cx0 + dx, baseY + 3, cz0 + dz, logId);
+          } else {
+            setW(cx0 + dx, baseY + 1, cz0 + dz, BlockId.MOSSY_COBBLESTONE);
+          }
+          setW(cx0 + dx, baseY + 4, cz0 + dz, roofId);
+        }
+      }
+      setW(cx0, baseY + 3, cz0, BlockId.BELL);
+
+      // 3 Village cottages + Blacksmith Forge
+      stampHouse(cx0 - 11, cz0 - 10, 7, 6, 3, logId, plankId, roofId, 'south', true, true, true);
+      stampHouse(cx0 + 5, cz0 - 10, 7, 6, 3, logId, plankId, roofId, 'south', true, true, false);
+      stampHouse(cx0 - 11, cz0 + 5, 7, 6, 3, logId, plankId, roofId, 'north', false, true, true);
+
+      // Blacksmith forge (NE/SE corner)
+      for (let dz = 4; dz <= 10; dz++) {
+        for (let dx = 4; dx <= 11; dx++) {
+          const wx = cx0 + dx;
+          const wz = cz0 + dz;
+          clearAbove(wx, wz, baseY + 1, baseY + 7);
+          setW(wx, baseY, wz, BlockId.COBBLESTONE);
+          fillGroundTo(wx, wz, baseY, BlockId.COBBLESTONE);
+          const isBack = dx === 11 || dz === 10;
+          if (isBack) {
+            for (let y = 1; y <= 3; y++) setW(wx, baseY + y, wz, pickMedievalBrick(wx, y, wz));
+          }
+          setW(wx, baseY + 4, wz, BlockId.STONE_BRICKS);
+        }
+      }
+      setW(cx0 + 4, baseY + 1, cz0 + 4, BlockId.COBBLESTONE);
+      setW(cx0 + 4, baseY + 2, cz0 + 4, logId);
+      setW(cx0 + 4, baseY + 3, cz0 + 4, logId);
+      setW(cx0 + 9, baseY + 1, cz0 + 8, BlockId.GLOWSTONE);
+      setW(cx0 + 9, baseY + 2, cz0 + 8, BlockId.IRON_BARS);
+      setW(cx0 + 6, baseY + 1, cz0 + 9, BlockId.CHEST);
+      setW(cx0 + 5, baseY + 1, cz0 + 9, BlockId.BARREL);
+      setW(cx0 + 10, baseY + 5, cz0 + 9, BlockId.COBBLESTONE);
+      setW(cx0 + 10, baseY + 6, cz0 + 9, BlockId.COBBLESTONE);
+      setW(cx0 + 5, baseY + 1, cz0 + 5, BlockId.LANTERN);
+
+      // Village Farm Plot (SW outside road)
+      for (let dz = 12; dz <= 17; dz++) {
+        for (let dx = -10; dx <= -3; dx++) {
+          const wx = cx0 + dx;
+          const wz = cz0 + dz;
+          fillGroundTo(wx, wz, baseY, BlockId.DIRT);
+          clearAbove(wx, wz, baseY + 1, baseY + 4);
+          const border = dx === -10 || dx === -3 || dz === 12 || dz === 17;
+          if (border) {
+            setW(wx, baseY, wz, logId);
+          } else if (dx === -6 || dx === -7) {
+            setW(wx, baseY, wz, BlockId.WATER);
+          } else {
+            setW(wx, baseY, wz, BlockId.FARMLAND);
+            setW(wx, baseY + 1, wz, BlockId.WHEAT_CROP);
+          }
+        }
+      }
+      // Hay bales, pumpkins & melons
+      setW(cx0 - 12, baseY + 1, cz0 + 13, BlockId.HAY_BALE);
+      setW(cx0 - 12, baseY + 1, cz0 + 14, BlockId.HAY_BALE);
+      setW(cx0 - 12, baseY + 2, cz0 + 13, BlockId.HAY_BALE);
+      setW(cx0 - 1, baseY + 1, cz0 + 13, BlockId.PUMPKIN);
+      setW(cx0 - 1, baseY + 1, cz0 + 15, BlockId.MELON);
+      return;
+    }
+
+    if (type === 'castle') {
+      const r = 14;
+      // Clear courtyard & level cobble plaza
+      for (let dz = -r; dz <= r; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          const wx = cx0 + dx;
+          const wz = cz0 + dz;
+          clearAbove(wx, wz, baseY + 1, baseY + 14);
+          const floorBlk = (Math.abs(dx) + Math.abs(dz)) % 5 === 0 ? BlockId.MOSSY_COBBLESTONE : BlockId.COBBLESTONE;
+          setW(wx, baseY, wz, floorBlk);
+          fillGroundTo(wx, wz, baseY, BlockId.DEEPSLATE);
+        }
+      }
+      // Outer Curtain Walls with Battlements
+      for (let dz = -r; dz <= r; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          const onWall = Math.abs(dx) === r || Math.abs(dz) === r;
+          const onWalk = Math.abs(dx) === r - 1 || Math.abs(dz) === r - 1;
+          if (!onWall && !onWalk) continue;
+          const wx = cx0 + dx;
+          const wz = cz0 + dz;
+          const isGate = dz === r && Math.abs(dx) <= 2;
+          for (let y = 1; y <= 5; y++) {
+            if (isGate && y <= 3) {
+              setW(wx, baseY + y, wz, y === 3 && onWall ? BlockId.IRON_BARS : BlockId.AIR);
+            } else {
+              setW(wx, baseY + y, wz, pickMedievalBrick(wx, y, wz));
+            }
+          }
+          if (onWall && (dx + dz) % 2 === 0 && !isGate) {
+            setW(wx, baseY + 6, wz, BlockId.STONE_BRICKS);
+          }
+        }
+      }
+      // 4 Corner Watchtowers
+      const towers: Array<[number, number]> = [[-r, -r], [r, -r], [-r, r], [r, r]];
+      for (const [tx, tz] of towers) {
+        for (let dz = -2; dz <= 2; dz++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            const wx = cx0 + tx + dx;
+            const wz = cz0 + tz + dz;
+            const isEdge = Math.abs(dx) === 2 || Math.abs(dz) === 2;
+            fillGroundTo(wx, wz, baseY, BlockId.STONE_BRICKS);
+            for (let y = 1; y <= 8; y++) {
+              if (isEdge) {
+                if ((y === 4 || y === 6) && (dx === 0 || dz === 0)) setW(wx, baseY + y, wz, BlockId.IRON_BARS);
+                else setW(wx, baseY + y, wz, pickMedievalBrick(wx, y, wz));
+              } else {
+                setW(wx, baseY + y, wz, BlockId.AIR);
+              }
+            }
+            setW(wx, baseY + 8, wz, BlockId.DARK_OAK_PLANKS);
+            if (isEdge && (Math.abs(dx) === 2 && Math.abs(dz) === 2 || (dx + dz) % 2 === 0)) {
+              setW(wx, baseY + 9, wz, BlockId.STONE_BRICKS);
+            }
+          }
+        }
+        setW(cx0 + tx, baseY + 9, cz0 + tz, BlockId.LANTERN);
+      }
+      // Gatehouse lanterns
+      setW(cx0 - 3, baseY + 3, cz0 + r + 1, BlockId.LANTERN);
+      setW(cx0 + 3, baseY + 3, cz0 + r + 1, BlockId.LANTERN);
+      // Central Medieval Keep (11x11)
+      for (let dz = -5; dz <= 5; dz++) {
+        for (let dx = -5; dx <= 5; dx++) {
+          const wx = cx0 + dx;
+          const wz = cz0 + dz;
+          const isWall = Math.abs(dx) === 5 || Math.abs(dz) === 5;
+          const isDoor = dz === 5 && Math.abs(dx) <= 1;
+          setW(wx, baseY, wz, BlockId.DARK_OAK_PLANKS);
+          for (let y = 1; y <= 9; y++) {
+            if (isWall) {
+              if (isDoor && y <= 3) setW(wx, baseY + y, wz, BlockId.AIR);
+              else if ((y === 3 || y === 7) && (dx === 0 || dz === 0) && !(dz === 5 && y === 3)) {
+                setW(wx, baseY + y, wz, BlockId.GLASS);
+              } else {
+                setW(wx, baseY + y, wz, pickMedievalBrick(wx, y, wz));
+              }
+            } else if (y === 5) {
+              setW(wx, baseY + y, wz, BlockId.SPRUCE_PLANKS);
+            } else {
+              setW(wx, baseY + y, wz, BlockId.AIR);
+            }
+          }
+          setW(wx, baseY + 9, wz, BlockId.DARK_OAK_PLANKS);
+          if (isWall && (dx + dz) % 2 === 0) setW(wx, baseY + 10, wz, BlockId.STONE_BRICKS);
+        }
+      }
+      // Keep interior treasure, library & lighting
+      for (let dx = -3; dx <= 3; dx++) {
+        setW(cx0 + dx, baseY + 1, cz0 - 4, BlockId.BOOKSHELF);
+        setW(cx0 + dx, baseY + 2, cz0 - 4, BlockId.BOOKSHELF);
+      }
+      setW(cx0, baseY + 1, cz0 - 3, BlockId.GOLD_BLOCK);
+      setW(cx0 - 1, baseY + 1, cz0 - 3, BlockId.IRON_BLOCK);
+      setW(cx0 + 1, baseY + 1, cz0 - 3, BlockId.CHEST);
+      setW(cx0 - 3, baseY + 1, cz0, BlockId.CRAFTING_TABLE);
+      setW(cx0 + 3, baseY + 1, cz0, BlockId.BARREL);
+      setW(cx0 + 3, baseY + 1, cz0 + 1, BlockId.BARREL);
+      setW(cx0 - 3, baseY + 1, cz0 + 3, BlockId.BED);
+      setW(cx0, baseY + 4, cz0, BlockId.LANTERN);
+      setW(cx0, baseY + 8, cz0, BlockId.LANTERN);
+      setW(cx0 - 6, baseY + 1, cz0 + 9, BlockId.HAY_BALE);
+      setW(cx0 - 7, baseY + 1, cz0 + 9, BlockId.HAY_BALE);
+      setW(cx0 + 6, baseY + 1, cz0 + 9, BlockId.BELL);
+      return;
+    }
+
+    // Medieval Windmill & Wheat Farm
+    for (let dz = -9; dz <= 9; dz++) {
+      for (let dx = -9; dx <= 9; dx++) {
+        const wx = cx0 + dx;
+        const wz = cz0 + dz;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 3.6 && dist < 8.5) {
+          fillGroundTo(wx, wz, baseY, BlockId.DIRT);
+          clearAbove(wx, wz, baseY + 1, baseY + 3);
+          setW(wx, baseY, wz, dx === 0 && dz > 0 ? BlockId.DIRT_PATH : BlockId.FARMLAND);
+          if (!(dx === 0 && dz > 0)) setW(wx, baseY + 1, wz, BlockId.WHEAT_CROP);
+        }
+      }
+    }
+    for (let y = 0; y <= 11; y++) {
+      const rad = y < 4 ? 3 : 2;
+      for (let dz = -rad; dz <= rad; dz++) {
+        for (let dx = -rad; dx <= rad; dx++) {
+          const wx = cx0 + dx;
+          const wz = cz0 + dz;
+          if (y === 0) {
+            setW(wx, baseY, wz, BlockId.COBBLESTONE);
+            fillGroundTo(wx, wz, baseY, BlockId.COBBLESTONE);
+          } else {
+            const isEdge = Math.abs(dx) === rad || Math.abs(dz) === rad;
+            const isDoor = dz === rad && dx === 0 && y <= 2;
+            if (isEdge && !isDoor) {
+              setW(wx, baseY + y, wz, y < 4 ? pickMedievalBrick(wx, y, wz) : BlockId.SPRUCE_PLANKS);
+            } else {
+              setW(wx, baseY + y, wz, BlockId.AIR);
+            }
+          }
+        }
+      }
+    }
+    // Windmill pitched roof + sails facing South
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = -2; dx <= 2; dx++) setW(cx0 + dx, baseY + 12, cz0 + dz, BlockId.DARK_OAK_PLANKS);
+    }
+    setW(cx0, baseY + 13, cz0, BlockId.LANTERN);
+    for (let s = -6; s <= 6; s++) {
+      setW(cx0 + s, baseY + 9, cz0 + 3, s === 0 ? BlockId.DARK_OAK_LOG : BlockId.SPRUCE_PLANKS);
+      if (s !== 0) setW(cx0 + s, baseY + 10, cz0 + 3, BlockId.WHITE_WOOL);
+      setW(cx0, baseY + 9 + s, cz0 + 3, s === 0 ? BlockId.DARK_OAK_LOG : BlockId.SPRUCE_PLANKS);
+      if (s !== 0) setW(cx0 + 1, baseY + 9 + s, cz0 + 3, BlockId.WHITE_WOOL);
+    }
+    setW(cx0 - 1, baseY + 1, cz0 - 1, BlockId.CHEST);
+    setW(cx0 + 1, baseY + 1, cz0 - 1, BlockId.BARREL);
+    setW(cx0 + 2, baseY + 1, cz0 + 4, BlockId.HAY_BALE);
+    setW(cx0 - 2, baseY + 1, cz0 + 4, BlockId.JACK_O_LANTERN);
   }
 
   private tryStampChunkStructure(
@@ -1173,9 +1681,13 @@ export class VoxelWorld {
   ): void {
     if (cx === 0 && cz === 0) return;
 
-    const structRoll = this.nTree.hash(cx * 31 + 7, cz * 31 - 13);
     const nearStarterLandmark = cx === 1 && cz === 0;
-    if (!nearStarterLandmark && structRoll > 0.14) return;
+    // Checkerboard spacing + rare 1.8% roll stops chaotic block/structure spam
+    if (!nearStarterLandmark) {
+      if (floorMod(cx, 2) !== 0 || floorMod(cz, 2) !== 0) return;
+      const structRoll = this.nTree.hash(cx * 31 + 7, cz * 31 - 13);
+      if (structRoll > 0.018) return;
+    }
 
     const centerX = startX + 8;
     const centerZ = startZ + 8;
@@ -1877,15 +2389,20 @@ export class VoxelWorld {
             blockId === BlockId.BLUE_FLOWER ||
             blockId === BlockId.YELLOW_FLOWER ||
             blockId === BlockId.RED_POPPY ||
-            blockId === BlockId.WHITE_DAISY
+            blockId === BlockId.WHITE_DAISY ||
+            blockId === BlockId.WHEAT_CROP ||
+            blockId === BlockId.LANTERN
           ) {
+            if (blockId === BlockId.LANTERN) {
+              torches.push({ x, y, z });
+            }
             pushCrossPlant(x, y, z, getBlockTile(blockId, 'side'));
             continue;
           }
 
           const def = BLOCK_DEFS[blockId];
           if (!def) continue;
-          const isGlow = blockId === BlockId.GLOWSTONE;
+          const isGlow = blockId === BlockId.GLOWSTONE || blockId === BlockId.JACK_O_LANTERN;
           if (isGlow) {
             torches.push({ x, y, z });
           }

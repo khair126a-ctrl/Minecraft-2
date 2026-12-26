@@ -105,6 +105,18 @@ export class InventoryManager {
     return true;
   }
 
+  public dropHeldItem(entireStack = false): { itemId: ItemId; count: number } | null {
+    const slot = this.hotbar[this.selectedHotbarIndex];
+    if (!slot || slot.count <= 0) return null;
+    const count = entireStack ? slot.count : 1;
+    const itemId = slot.itemId;
+    slot.count -= count;
+    if (slot.count <= 0) {
+      this.hotbar[this.selectedHotbarIndex] = null;
+    }
+    return { itemId, count };
+  }
+
   public getItemCount(itemId: ItemId): number {
     let total = 0;
     for (const s of this.hotbar) if (s && s.itemId === itemId) total += s.count;

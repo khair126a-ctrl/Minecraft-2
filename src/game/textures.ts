@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BlockId, ItemId } from './types';
+import { BlockId, ITEM_DEFS, ItemId } from './types';
 import {
   drawPngTile,
   extractSpriteFromPng,
@@ -7,9 +7,10 @@ import {
   LoadedWebTexturePack,
   onWebTexturesReady,
 } from './webTextures';
+import { buildPbrAtlasesFromBase, PbrAtlasCanvases } from './pbrAtlas';
 
-// 8x8 tile grid of 16x16px tiles => 128x128px procedural + web PNG atlas
-export const ATLAS_TILES_PER_ROW = 8;
+// 16x16 tile grid of 16x16px tiles => 256x256px procedural + web PNG atlas (256 slots)
+export const ATLAS_TILES_PER_ROW = 16;
 export const TILE_PX = 16;
 
 export enum TileIndex {
@@ -74,6 +75,65 @@ export enum TileIndex {
   YELLOW_FLOWER = 58,
   RED_POPPY = 59,
   WHITE_DAISY = 60,
+  // Ultimate Update Tiles (61..119)
+  GOLD_ORE = 61,
+  REDSTONE_ORE = 62,
+  LAPIS_ORE = 63,
+  EMERALD_ORE = 64,
+  COPPER_ORE = 65,
+  DEEPSLATE = 66,
+  DEEPSLATE_IRON_ORE = 67,
+  DEEPSLATE_GOLD_ORE = 68,
+  DEEPSLATE_DIAMOND_ORE = 69,
+  MOSSY_COBBLESTONE = 70,
+  MOSSY_STONE_BRICKS = 71,
+  CRACKED_STONE_BRICKS = 72,
+  SMOOTH_STONE = 73,
+  GRANITE = 74,
+  DIORITE = 75,
+  ANDESITE = 76,
+  CHISELED_SANDSTONE = 77,
+  GRAVEL = 78,
+  CLAY = 79,
+  DIRT_PATH_TOP = 80,
+  DIRT_PATH_SIDE = 81,
+  COARSE_DIRT = 82,
+  FARMLAND = 83,
+  OBSIDIAN = 84,
+  NETHERRACK = 85,
+  NETHER_BRICKS = 86,
+  BASALT = 87,
+  QUARTZ_BLOCK = 88,
+  AMETHYST_BLOCK = 89,
+  GOLD_BLOCK = 90,
+  IRON_BLOCK = 91,
+  EMERALD_BLOCK = 92,
+  LAPIS_BLOCK = 93,
+  REDSTONE_BLOCK = 94,
+  COPPER_BLOCK = 95,
+  SPRUCE_LOG_SIDE = 96,
+  SPRUCE_LOG_TOP = 97,
+  SPRUCE_PLANKS = 98,
+  SPRUCE_LEAVES = 99,
+  DARK_OAK_LOG_SIDE = 100,
+  DARK_OAK_LOG_TOP = 101,
+  DARK_OAK_PLANKS = 102,
+  BOOKSHELF = 103,
+  HAY_BALE_TOP = 104,
+  HAY_BALE_SIDE = 105,
+  BARREL_TOP = 106,
+  BARREL_SIDE = 107,
+  LANTERN = 108,
+  IRON_BARS = 109,
+  PUMPKIN_SIDE = 110,
+  PUMPKIN_TOP = 111,
+  JACK_O_LANTERN = 112,
+  MELON_SIDE = 113,
+  MELON_TOP = 114,
+  TNT_SIDE = 115,
+  TNT_TOP = 116,
+  WHEAT_CROP = 117,
+  BELL = 118,
 }
 
 export type FaceDir = 'top' | 'bottom' | 'side';
@@ -187,6 +247,70 @@ export function getBlockTile(blockId: BlockId, face: FaceDir): TileIndex {
       return TileIndex.RED_POPPY;
     case BlockId.WHITE_DAISY:
       return TileIndex.WHITE_DAISY;
+    // Ultimate Update blocks
+    case BlockId.GOLD_ORE: return TileIndex.GOLD_ORE;
+    case BlockId.REDSTONE_ORE: return TileIndex.REDSTONE_ORE;
+    case BlockId.LAPIS_ORE: return TileIndex.LAPIS_ORE;
+    case BlockId.EMERALD_ORE: return TileIndex.EMERALD_ORE;
+    case BlockId.COPPER_ORE: return TileIndex.COPPER_ORE;
+    case BlockId.DEEPSLATE: return TileIndex.DEEPSLATE;
+    case BlockId.DEEPSLATE_IRON_ORE: return TileIndex.DEEPSLATE_IRON_ORE;
+    case BlockId.DEEPSLATE_GOLD_ORE: return TileIndex.DEEPSLATE_GOLD_ORE;
+    case BlockId.DEEPSLATE_DIAMOND_ORE: return TileIndex.DEEPSLATE_DIAMOND_ORE;
+    case BlockId.MOSSY_COBBLESTONE: return TileIndex.MOSSY_COBBLESTONE;
+    case BlockId.MOSSY_STONE_BRICKS: return TileIndex.MOSSY_STONE_BRICKS;
+    case BlockId.CRACKED_STONE_BRICKS: return TileIndex.CRACKED_STONE_BRICKS;
+    case BlockId.SMOOTH_STONE: return TileIndex.SMOOTH_STONE;
+    case BlockId.GRANITE: return TileIndex.GRANITE;
+    case BlockId.DIORITE: return TileIndex.DIORITE;
+    case BlockId.ANDESITE: return TileIndex.ANDESITE;
+    case BlockId.CHISELED_SANDSTONE: return TileIndex.CHISELED_SANDSTONE;
+    case BlockId.GRAVEL: return TileIndex.GRAVEL;
+    case BlockId.CLAY: return TileIndex.CLAY;
+    case BlockId.DIRT_PATH:
+      if (face === 'top') return TileIndex.DIRT_PATH_TOP;
+      if (face === 'bottom') return TileIndex.DIRT;
+      return TileIndex.DIRT_PATH_SIDE;
+    case BlockId.COARSE_DIRT: return TileIndex.COARSE_DIRT;
+    case BlockId.FARMLAND:
+      return face === 'top' ? TileIndex.FARMLAND : TileIndex.DIRT;
+    case BlockId.OBSIDIAN: return TileIndex.OBSIDIAN;
+    case BlockId.NETHERRACK: return TileIndex.NETHERRACK;
+    case BlockId.NETHER_BRICKS: return TileIndex.NETHER_BRICKS;
+    case BlockId.BASALT: return TileIndex.BASALT;
+    case BlockId.QUARTZ_BLOCK: return TileIndex.QUARTZ_BLOCK;
+    case BlockId.AMETHYST_BLOCK: return TileIndex.AMETHYST_BLOCK;
+    case BlockId.GOLD_BLOCK: return TileIndex.GOLD_BLOCK;
+    case BlockId.IRON_BLOCK: return TileIndex.IRON_BLOCK;
+    case BlockId.EMERALD_BLOCK: return TileIndex.EMERALD_BLOCK;
+    case BlockId.LAPIS_BLOCK: return TileIndex.LAPIS_BLOCK;
+    case BlockId.REDSTONE_BLOCK: return TileIndex.REDSTONE_BLOCK;
+    case BlockId.COPPER_BLOCK: return TileIndex.COPPER_BLOCK;
+    case BlockId.SPRUCE_LOG:
+      return face === 'side' ? TileIndex.SPRUCE_LOG_SIDE : TileIndex.SPRUCE_LOG_TOP;
+    case BlockId.SPRUCE_PLANKS: return TileIndex.SPRUCE_PLANKS;
+    case BlockId.SPRUCE_LEAVES: return TileIndex.SPRUCE_LEAVES;
+    case BlockId.DARK_OAK_LOG:
+      return face === 'side' ? TileIndex.DARK_OAK_LOG_SIDE : TileIndex.DARK_OAK_LOG_TOP;
+    case BlockId.DARK_OAK_PLANKS: return TileIndex.DARK_OAK_PLANKS;
+    case BlockId.BOOKSHELF:
+      return face === 'side' ? TileIndex.BOOKSHELF : TileIndex.OAK_PLANKS;
+    case BlockId.HAY_BALE:
+      return face === 'side' ? TileIndex.HAY_BALE_SIDE : TileIndex.HAY_BALE_TOP;
+    case BlockId.BARREL:
+      return face === 'side' ? TileIndex.BARREL_SIDE : TileIndex.BARREL_TOP;
+    case BlockId.LANTERN: return TileIndex.LANTERN;
+    case BlockId.IRON_BARS: return TileIndex.IRON_BARS;
+    case BlockId.PUMPKIN:
+      return face === 'side' ? TileIndex.PUMPKIN_SIDE : TileIndex.PUMPKIN_TOP;
+    case BlockId.JACK_O_LANTERN:
+      return face === 'side' ? TileIndex.JACK_O_LANTERN : TileIndex.PUMPKIN_TOP;
+    case BlockId.MELON:
+      return face === 'side' ? TileIndex.MELON_SIDE : TileIndex.MELON_TOP;
+    case BlockId.TNT:
+      return face === 'side' ? TileIndex.TNT_SIDE : TileIndex.TNT_TOP;
+    case BlockId.WHEAT_CROP: return TileIndex.WHEAT_CROP;
+    case BlockId.BELL: return TileIndex.BELL;
     default:
       return TileIndex.STONE;
   }
@@ -2022,6 +2146,312 @@ export function buildAtlasCanvas(): HTMLCanvasElement {
     }
   );
 
+  // ---- Ultimate Update Procedural 16x16 Pixel-Art Tiles (61..118) ----
+  const paintNoisy = (tile: TileIndex, palette: string[], seed: number) => {
+    drawTilePixels(ctx, tile, (x, y) => {
+      const h = hash2D(x, y, seed);
+      return palette[Math.min(palette.length - 1, Math.floor(h * palette.length))];
+    });
+  };
+  const paintOre = (
+    tile: TileIndex,
+    basePalette: string[],
+    oreColors: string[],
+    seed: number
+  ) => {
+    paintNoisy(tile, basePalette, seed);
+    const col = tile % ATLAS_TILES_PER_ROW;
+    const row = Math.floor(tile / ATLAS_TILES_PER_ROW);
+    const ox = col * TILE_PX;
+    const oy = row * TILE_PX;
+    const blobs: Array<[number, number]> = [
+      [3, 3], [4, 3], [3, 4], [10, 4], [11, 4], [11, 5],
+      [6, 8], [7, 8], [7, 9], [12, 11], [13, 11], [3, 12], [4, 12], [4, 13],
+    ];
+    for (let i = 0; i < blobs.length; i++) {
+      const [bx, by] = blobs[i];
+      const jx = (bx + Math.floor(seed)) % 14 + 1;
+      const jy = (by + Math.floor(seed * 3)) % 14 + 1;
+      ctx.fillStyle = oreColors[i % oreColors.length];
+      ctx.fillRect(ox + jx, oy + jy, 1, 1);
+    }
+  };
+  const paintBricks = (
+    tile: TileIndex,
+    brickPalette: string[],
+    mortar: string,
+    seed: number,
+    moss?: string[],
+    cracked = false
+  ) => {
+    drawTilePixels(ctx, tile, (x, y) => {
+      const isRowEdge = y % 4 === 0;
+      const rowIdx = Math.floor(y / 4);
+      const offset = rowIdx % 2 === 0 ? 0 : 4;
+      const isColEdge = (x + offset) % 8 === 0;
+      if (isRowEdge || isColEdge) return mortar;
+      if (cracked && ((x === 5 && y >= 5 && y <= 10) || (x === 11 && y >= 1 && y <= 6) || (y === 9 && x >= 6 && x <= 9))) {
+        return '#3A3A3A';
+      }
+      if (moss && hash2D(x, y, seed + 19) > 0.72) {
+        return moss[Math.floor(hash2D(x, y, seed + 31) * moss.length)];
+      }
+      return brickPalette[Math.floor(hash2D(x, y, seed) * brickPalette.length)];
+    });
+  };
+  const paintPlanks = (tile: TileIndex, palette: string[], seam: string, seed: number) => {
+    drawTilePixels(ctx, tile, (x, y) => {
+      if (y % 4 === 0) return seam;
+      const plank = Math.floor(y / 4);
+      if ((x + plank * 5) % 16 === 0 && hash2D(x, y, seed) > 0.35) return seam;
+      const grain = Math.sin(x * 0.65 + plank * 2.1) * 0.5 + 0.5;
+      const idx = Math.min(palette.length - 1, Math.floor((grain * 0.6 + hash2D(x, y, seed) * 0.4) * palette.length));
+      return palette[idx];
+    });
+  };
+  const paintLogSide = (tile: TileIndex, bark: string[], seed: number) => {
+    drawTilePixels(ctx, tile, (x, y) => {
+      const stripe = (x % 3 === 0 ? 0.25 : 0.7) * 0.6 + hash2D(x, Math.floor(y / 2), seed) * 0.4;
+      return bark[Math.min(bark.length - 1, Math.floor(stripe * bark.length))];
+    });
+  };
+  const paintLogTop = (tile: TileIndex, bark: string, rings: string[]) => {
+    drawTilePixels(ctx, tile, (x, y) => {
+      if (x === 0 || x === 15 || y === 0 || y === 15) return bark;
+      const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
+      return rings[Math.floor(d) % rings.length];
+    });
+  };
+  const paintMetalBlock = (tile: TileIndex, light: string, mid: string, dark: string, border: string) => {
+    drawTilePixels(ctx, tile, (x, y) => {
+      if (x === 0 || x === 15 || y === 0 || y === 15) return border;
+      if (x === 1 || y === 1) return light;
+      if (x === 14 || y === 14) return dark;
+      const diag = (x + y < 14 ? 0 : x + y > 18 ? 2 : 1);
+      if (x >= 3 && x <= 12 && y >= 3 && y <= 12) {
+        return diag === 0 ? light : diag === 2 ? dark : mid;
+      }
+      return mid;
+    });
+  };
+
+  const stoneBase = ['#6B6B6B', '#797979', '#838383', '#8E8E8E'];
+  const deepBase = ['#3C3C42', '#47474E', '#525259', '#5D5D66'];
+
+  paintOre(TileIndex.GOLD_ORE, stoneBase, ['#F9DC5C', '#E8B931', '#FFF0A5'], 11);
+  paintOre(TileIndex.REDSTONE_ORE, stoneBase, ['#E03131', '#A81C1C', '#FF6B6B'], 17);
+  paintOre(TileIndex.LAPIS_ORE, stoneBase, ['#1F4CC2', '#3B71EB', '#15348A'], 23);
+  paintOre(TileIndex.EMERALD_ORE, stoneBase, ['#1FD16A', '#118F45', '#6EF0A5'], 29);
+  paintOre(TileIndex.COPPER_ORE, stoneBase, ['#D97A4A', '#4FA88B', '#A85532'], 31);
+  paintNoisy(TileIndex.DEEPSLATE, deepBase, 37);
+  paintOre(TileIndex.DEEPSLATE_IRON_ORE, deepBase, ['#D8B496', '#B38867', '#EAD0BA'], 41);
+  paintOre(TileIndex.DEEPSLATE_GOLD_ORE, deepBase, ['#F9DC5C', '#D9A726', '#FFF0A5'], 43);
+  paintOre(TileIndex.DEEPSLATE_DIAMOND_ORE, deepBase, ['#4CE0D2', '#82F2E8', '#22A89C'], 47);
+
+  // Stone & medieval masonry
+  paintNoisy(TileIndex.MOSSY_COBBLESTONE, ['#5E685A', '#6D7A67', '#4B7D3B', '#649B48', '#787878', '#5E5E5E'], 53);
+  paintBricks(TileIndex.MOSSY_STONE_BRICKS, ['#7D7D7D', '#8A8A8A', '#727272'], '#525252', 59, ['#4F7D39', '#639448', '#426B2E']);
+  paintBricks(TileIndex.CRACKED_STONE_BRICKS, ['#7A7A7A', '#878787', '#6E6E6E'], '#484848', 61, undefined, true);
+  paintNoisy(TileIndex.SMOOTH_STONE, ['#9B9B9B', '#A4A4A4', '#ADADAD'], 67);
+  drawTilePixels(ctx, TileIndex.SMOOTH_STONE, (x, y) => {
+    if (x === 0 || y === 0) return '#B8B8B8';
+    if (x === 15 || y === 15) return '#7E7E7E';
+    return hash2D(x, y, 67) > 0.5 ? '#A2A2A2' : '#999999';
+  });
+  paintNoisy(TileIndex.GRANITE, ['#8B5E4B', '#9D6E59', '#AF7E68', '#754C3B'], 71);
+  paintNoisy(TileIndex.DIORITE, ['#C9C9C9', '#DEDEDE', '#EFEFEF', '#9E9E9E'], 73);
+  paintNoisy(TileIndex.ANDESITE, ['#76787B', '#878A8D', '#999C9F', '#65676A'], 79);
+  drawTilePixels(ctx, TileIndex.CHISELED_SANDSTONE, (x, y) => {
+    if (y <= 1 || y >= 14) return '#CBB57C';
+    if (x === 0 || x === 15 || y === 2 || y === 13) return '#E8D9A8';
+    if (x >= 5 && x <= 10 && y >= 5 && y <= 10) {
+      return (x === 6 || x === 9) && (y === 6 || y === 9) ? '#B89E60' : '#D9C68C';
+    }
+    return '#DFCFA0';
+  });
+  paintNoisy(TileIndex.GRAVEL, ['#6B6663', '#807A76', '#948E89', '#A8A29C', '#5C5754'], 83);
+  paintNoisy(TileIndex.CLAY, ['#8D97A6', '#9CA6B5', '#ABB5C4', '#949EAD'], 89);
+  paintNoisy(TileIndex.DIRT_PATH_TOP, ['#B89F62', '#C5AD6D', '#A68D52', '#99824A'], 97);
+  drawTilePixels(ctx, TileIndex.DIRT_PATH_SIDE, (x, y) => {
+    if (y < 2) return hash2D(x, y, 97) > 0.5 ? '#B89F62' : '#A68D52';
+    return hash2D(x, y, 99) > 0.5 ? '#866043' : '#6E4B33';
+  });
+  paintNoisy(TileIndex.COARSE_DIRT, ['#684932', '#7D573B', '#8C6242', '#78736E'], 101);
+  drawTilePixels(ctx, TileIndex.FARMLAND, (x, y) => {
+    return y % 4 === 0 || y % 4 === 1 ? '#4E321D' : '#694429';
+  });
+
+  // Mineral, Nether & Special blocks
+  paintNoisy(TileIndex.OBSIDIAN, ['#120B1C', '#1C112B', '#27193A', '#3B2854'], 103);
+  paintNoisy(TileIndex.NETHERRACK, ['#5E2121', '#732B2B', '#8A3636', '#4D1919'], 107);
+  paintBricks(TileIndex.NETHER_BRICKS, ['#381C22', '#44232A', '#2D151A'], '#1F0F12', 109);
+  paintNoisy(TileIndex.BASALT, ['#3E3E44', '#4B4B52', '#5A5A63', '#34343A'], 113);
+  paintMetalBlock(TileIndex.QUARTZ_BLOCK, '#FAF6EE', '#ECE6DB', '#D8D0C2', '#C9C0B0');
+  paintNoisy(TileIndex.AMETHYST_BLOCK, ['#7B4BB3', '#9661D1', '#B384EB', '#663B99'], 127);
+  paintMetalBlock(TileIndex.GOLD_BLOCK, '#FFF18A', '#F5CB42', '#D49E1E', '#B58010');
+  paintMetalBlock(TileIndex.IRON_BLOCK, '#F5F5F5', '#DCDCDC', '#B8B8B8', '#999999');
+  paintMetalBlock(TileIndex.EMERALD_BLOCK, '#7EF5AC', '#2BD974', '#16A352', '#0D783B');
+  paintMetalBlock(TileIndex.LAPIS_BLOCK, '#4A7FF0', '#2452C4', '#16358A', '#0E2461');
+  paintMetalBlock(TileIndex.REDSTONE_BLOCK, '#F04A4A', '#BA2222', '#8A1414', '#630B0B');
+  paintMetalBlock(TileIndex.COPPER_BLOCK, '#E8926E', '#C46F4E', '#9C5033', '#7A3B24');
+
+  // Wood, Village & Farm blocks
+  paintLogSide(TileIndex.SPRUCE_LOG_SIDE, ['#362413', '#422D19', '#4F361F', '#5C4026'], 131);
+  paintLogTop(TileIndex.SPRUCE_LOG_TOP, '#362413', ['#7D5836', '#5C4026']);
+  paintPlanks(TileIndex.SPRUCE_PLANKS, ['#6B4B2B', '#7A5633', '#876039'], '#52381E', 137);
+  paintNoisy(TileIndex.SPRUCE_LEAVES, ['#28452B', '#335737', '#3E6942', '#213823'], 139);
+  paintLogSide(TileIndex.DARK_OAK_LOG_SIDE, ['#2B1D10', '#362516', '#422E1C', '#4D3621'], 149);
+  paintLogTop(TileIndex.DARK_OAK_LOG_TOP, '#2B1D10', ['#593B22', '#422E1C']);
+  paintPlanks(TileIndex.DARK_OAK_PLANKS, ['#3D2614', '#4A2F19', '#57381E'], '#2B1A0D', 151);
+
+  // Bookshelf
+  drawTilePixels(ctx, TileIndex.BOOKSHELF, (x, y) => {
+    if (y === 0 || y === 1 || y === 7 || y === 8 || y === 14 || y === 15) {
+      return hash2D(x, y, 157) > 0.5 ? '#A67C4E' : '#8F683D';
+    }
+    const bookColors = ['#A82828', '#2E5DA8', '#3B8A42', '#C99B2E', '#7E3FA0', '#B85C2E'];
+    if (x === 0 || x === 15) return '#6B4B28';
+    const b = Math.floor((x + (y > 8 ? 3 : 0)) / 2);
+    if ((x + (y > 8 ? 3 : 0)) % 2 === 0 && (y === 2 || y === 9)) return '#302218';
+    return bookColors[b % bookColors.length];
+  });
+  // Hay Bale
+  drawTilePixels(ctx, TileIndex.HAY_BALE_TOP, (x, y) => {
+    return hash2D(x, y, 163) > 0.5 ? '#DFC044' : '#C7A52C';
+  });
+  drawTilePixels(ctx, TileIndex.HAY_BALE_SIDE, (x, y) => {
+    if (y === 4 || y === 11) return '#A82E26';
+    return x % 2 === 0 ? '#DFC044' : '#C4A22A';
+  });
+  // Barrel
+  drawTilePixels(ctx, TileIndex.BARREL_TOP, (x, y) => {
+    const r = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
+    if (r >= 6.5) return '#4A4D52';
+    if (x % 4 === 0) return '#5C4024';
+    return '#8A633C';
+  });
+  drawTilePixels(ctx, TileIndex.BARREL_SIDE, (x, y) => {
+    if (y === 3 || y === 12) return '#4E5258';
+    if (x % 3 === 0) return '#5C4024';
+    return '#876038';
+  });
+  // Lantern (transparent cutout sprite)
+  drawTileGrid(
+    ctx,
+    TileIndex.LANTERN,
+    [
+      '.......II.......',
+      '........I.......',
+      '.......II.......',
+      '.....IIIIII.....',
+      '....IIIIIIII....',
+      '....IYYYYYYI....',
+      '....IYWWGGYI....',
+      '....IYWWGGYI....',
+      '....IYGGGGYI....',
+      '....IYGGGGYI....',
+      '....IYYYYYYI....',
+      '....IIIIIIII....',
+      '.....IIIIII.....',
+      '................',
+      '................',
+      '................',
+    ],
+    { I: '#3C424D', Y: '#FFAD33', W: '#FFF4C2', G: '#FFD166' }
+  );
+  // Iron Bars (transparent cutout)
+  drawTilePixels(ctx, TileIndex.IRON_BARS, (x, y) => {
+    if (x === 2 || x === 3 || x === 7 || x === 8 || x === 12 || x === 13 || y === 2 || y === 13) {
+      return (x + y) % 2 === 0 ? '#9AA0A8' : '#6A707A';
+    }
+    return 'rgba(0,0,0,0)';
+  });
+  // Fix transparent clears for Iron Bars
+  {
+    const col = TileIndex.IRON_BARS % ATLAS_TILES_PER_ROW;
+    const row = Math.floor(TileIndex.IRON_BARS / ATLAS_TILES_PER_ROW);
+    ctx.clearRect(col * TILE_PX, row * TILE_PX, TILE_PX, TILE_PX);
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        if (x === 2 || x === 3 || x === 7 || x === 8 || x === 12 || x === 13 || y === 2 || y === 13) {
+          ctx.fillStyle = (x + y) % 2 === 0 ? '#AEB4BC' : '#676E78';
+          ctx.fillRect(col * TILE_PX + x, row * TILE_PX + y, 1, 1);
+        }
+      }
+    }
+  }
+  // Pumpkin & Jack o'Lantern
+  drawTilePixels(ctx, TileIndex.PUMPKIN_TOP, (x, y) => {
+    if (x >= 7 && x <= 8 && y >= 7 && y <= 8) return '#59411F';
+    return Math.abs(x - 7.5) < 3 && Math.abs(y - 7.5) < 3 ? '#C26E1A' : '#DF8322';
+  });
+  drawTilePixels(ctx, TileIndex.PUMPKIN_SIDE, (x, y) => {
+    return x % 4 === 0 ? '#B86114' : y === 0 || y === 15 ? '#C46C18' : '#E08220';
+  });
+  drawTilePixels(ctx, TileIndex.JACK_O_LANTERN, (x, y) => {
+    if ((y >= 4 && y <= 6 && ((x >= 3 && x <= 5) || (x >= 10 && x <= 12))) ||
+        (y === 8 && x >= 7 && x <= 8) ||
+        (y >= 10 && y <= 12 && x >= 3 && x <= 12 && ((y === 11) || x % 2 === 0))) {
+      return (x + y) % 2 === 0 ? '#FFF3A8' : '#FFC43D';
+    }
+    return x % 4 === 0 ? '#B86114' : '#E08220';
+  });
+  // Melon
+  drawTilePixels(ctx, TileIndex.MELON_TOP, (x, y) => {
+    return hash2D(x, y, 173) > 0.5 ? '#659B34' : '#79B342';
+  });
+  drawTilePixels(ctx, TileIndex.MELON_SIDE, (x, y) => {
+    return x % 4 === 0 ? '#4D7D25' : (y + x) % 5 === 0 ? '#86BD4C' : '#659B34';
+  });
+  // TNT
+  drawTilePixels(ctx, TileIndex.TNT_TOP, (x, y) => {
+    return hash2D(x, y, 179) > 0.45 ? '#C9382E' : '#E0E0E0';
+  });
+  drawTilePixels(ctx, TileIndex.TNT_SIDE, (x, y) => {
+    if (y >= 5 && y <= 10) {
+      if (y >= 6 && y <= 9 && ((x >= 2 && x <= 4 && y === 6) || x === 3 || (x === 6 || x === 9) || (x === 7 && y === 7) || (x === 8 && y === 8) || (x >= 11 && x <= 13 && y === 6) || x === 12)) {
+        return '#1A1A1A';
+      }
+      return '#F2F2F2';
+    }
+    return x % 2 === 0 ? '#D43A2F' : '#B52A21';
+  });
+  // Wheat Crop (transparent cutout)
+  drawTileGrid(
+    ctx,
+    TileIndex.WHEAT_CROP,
+    [
+      '................',
+      '..Y...Y...Y..Y..',
+      '..Y...Y...Y..Y..',
+      '.LY..LY..LY.LY..',
+      '..Y...Y...Y..Y..',
+      '.LY..GY..LY.GY..',
+      '..G...G...G..G..',
+      '..G..LG...G.LG..',
+      '..G...G...G..G..',
+      '.LG...G..LG..G..',
+      '..G...G...G..G..',
+      '..G...G...G..G..',
+      '.GG..GG..GG.GG..',
+      '..G...G...G..G..',
+      '..G...G...G..G..',
+      '..G...G...G..G..',
+    ],
+    { Y: '#F2C94C', L: '#D9B13B', G: '#6B9E38' }
+  );
+  // Village Bell
+  drawTilePixels(ctx, TileIndex.BELL, (x, y) => {
+    if (y <= 2) return '#6B4B2B';
+    if (x >= 4 && x <= 11 && y >= 3 && y <= 12) {
+      if (y === 12 || x === 4 || x === 11) return '#BA8C1E';
+      if (x === 6 || x === 7) return '#FFF099';
+      return '#F2C94C';
+    }
+    if (y === 13 && x >= 3 && x <= 12) return '#D9A726';
+    return '#8A633C';
+  });
+
   return canvas;
 }
 
@@ -2086,13 +2516,37 @@ function applyWebPackToAtlas(canvas: HTMLCanvasElement, pack: LoadedWebTexturePa
   paint(TileIndex.MYCELIUM_TOP, pack.grassTopOverlay, '#7B6A7D');
   paint(TileIndex.MYCELIUM_SIDE, pack.dirt);
   paint(TileIndex.MYCELIUM_SIDE, pack.grassSideOverlay, '#7B6A7D', true);
+  paint(TileIndex.SPRUCE_LOG_SIDE, pack.spruceLogSide);
+  paint(TileIndex.SPRUCE_LEAVES, pack.spruceLeaves, '#5E9A62');
+  paint(TileIndex.BLUE_LEAVES, pack.oakLeaves, '#58A8F0');
+  paint(TileIndex.GRAVEL, pack.gravel);
+}
+
+export interface VoxelPbrAtlasSet {
+  albedo: THREE.CanvasTexture;
+  normal: THREE.CanvasTexture;
+  roughness: THREE.CanvasTexture;
+  emissive: THREE.CanvasTexture;
 }
 
 let sharedAtlasCanvas: HTMLCanvasElement | null = null;
+let sharedPbrCanvases: PbrAtlasCanvases | null = null;
+let sharedPbrTextures: VoxelPbrAtlasSet | null = null;
 let sharedAtlasTexture: THREE.CanvasTexture | null = null;
 const crackTextureEntries: Array<{ canvas: HTMLCanvasElement; tex: THREE.CanvasTexture }> = [];
 const decodedItemSprites = new Map<ItemId, ItemPixelSprite>();
 let webPackHookInitialized = false;
+
+function refreshSharedPbr(): void {
+  if (!sharedAtlasCanvas) return;
+  sharedPbrCanvases = buildPbrAtlasesFromBase(sharedAtlasCanvas, sharedPbrCanvases ?? undefined);
+  if (sharedPbrTextures) {
+    sharedPbrTextures.albedo.needsUpdate = true;
+    sharedPbrTextures.normal.needsUpdate = true;
+    sharedPbrTextures.roughness.needsUpdate = true;
+    sharedPbrTextures.emissive.needsUpdate = true;
+  }
+}
 
 function initWebTextureSync(): void {
   if (webPackHookInitialized) return;
@@ -2103,7 +2557,8 @@ function initWebTextureSync(): void {
       sharedAtlasCanvas = buildAtlasCanvas();
     }
     applyWebPackToAtlas(sharedAtlasCanvas, pack);
-    if (sharedAtlasTexture) {
+    refreshSharedPbr();
+    if (sharedAtlasTexture && sharedAtlasTexture !== sharedPbrTextures?.albedo) {
       sharedAtlasTexture.needsUpdate = true;
     }
 
@@ -2132,22 +2587,43 @@ function initWebTextureSync(): void {
   });
 }
 
-export function createVoxelAtlasTexture(renderer: THREE.WebGLRenderer): THREE.CanvasTexture {
+function configureAtlasTex(
+  canvas: HTMLCanvasElement,
+  isColor: boolean,
+  maxAniso: number
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.anisotropy = maxAniso;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createVoxelPbrAtlases(renderer: THREE.WebGLRenderer): VoxelPbrAtlasSet {
   if (!sharedAtlasCanvas) {
     sharedAtlasCanvas = buildAtlasCanvas();
     const existingPack = getCachedWebTextures();
     if (existingPack) applyWebPackToAtlas(sharedAtlasCanvas, existingPack);
   }
-  const texture = new THREE.CanvasTexture(sharedAtlasCanvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.magFilter = THREE.NearestFilter;
-  texture.minFilter = THREE.NearestFilter;
-  texture.generateMipmaps = false;
-  texture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-  texture.needsUpdate = true;
-  sharedAtlasTexture = texture;
+  sharedPbrCanvases = buildPbrAtlasesFromBase(sharedAtlasCanvas, sharedPbrCanvases ?? undefined);
+  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const set: VoxelPbrAtlasSet = {
+    albedo: configureAtlasTex(sharedPbrCanvases.albedo, true, maxAniso),
+    normal: configureAtlasTex(sharedPbrCanvases.normal, false, maxAniso),
+    roughness: configureAtlasTex(sharedPbrCanvases.roughness, false, maxAniso),
+    emissive: configureAtlasTex(sharedPbrCanvases.emissive, true, maxAniso),
+  };
+  sharedPbrTextures = set;
+  sharedAtlasTexture = set.albedo;
   initWebTextureSync();
-  return texture;
+  return set;
+}
+
+export function createVoxelAtlasTexture(renderer: THREE.WebGLRenderer): THREE.CanvasTexture {
+  return createVoxelPbrAtlases(renderer).albedo;
 }
 
 export function createCrackTextures(): THREE.CanvasTexture[] {
@@ -2720,6 +3196,86 @@ export function getItemIconDataUrl(itemId: ItemId): string {
       case 'white_daisy':
         ctx.drawImage(getTileImageData(TileIndex.WHITE_DAISY), 0, 0, 16, 16, 4, 4, 40, 40);
         break;
+      case 'lantern':
+        ctx.drawImage(getTileImageData(TileIndex.LANTERN), 0, 0, 16, 16, 4, 4, 40, 40);
+        break;
+      case 'iron_bars':
+        ctx.drawImage(getTileImageData(TileIndex.IRON_BARS), 0, 0, 16, 16, 4, 4, 40, 40);
+        break;
+      case 'wheat_crop':
+        ctx.drawImage(getTileImageData(TileIndex.WHEAT_CROP), 0, 0, 16, 16, 4, 4, 40, 40);
+        break;
+      default: {
+        const def = ITEM_DEFS[itemId];
+        if (def?.placeBlock !== undefined) {
+          const topT = getBlockTile(def.placeBlock, 'top');
+          const sideT = getBlockTile(def.placeBlock, 'side');
+          drawIsometricBlockIcon(ctx, topT, sideT, sideT);
+        } else if (def) {
+          // Crisp transparent-background procedural icon fallback for new swords, tools, armor, ingots, gems & foods
+          const col = def.accentColor;
+          if (def.toolKind === 'sword') {
+            ctx.fillStyle = '#6B4828';
+            ctx.fillRect(11, 31, 6, 6);
+            ctx.fillStyle = '#3B2816';
+            ctx.fillRect(14, 24, 10, 4);
+            ctx.fillRect(18, 28, 4, 6);
+            ctx.fillStyle = col;
+            ctx.fillRect(19, 20, 6, 6);
+            ctx.fillRect(23, 16, 6, 6);
+            ctx.fillRect(27, 12, 6, 6);
+            ctx.fillRect(31, 9, 6, 6);
+          } else if (def.toolKind === 'shovel') {
+            ctx.fillStyle = '#7A5430';
+            for (let i = 0; i < 4; i++) ctx.fillRect(11 + i * 4, 31 - i * 4, 4, 4);
+            ctx.fillStyle = col;
+            ctx.fillRect(25, 10, 12, 12);
+          } else if (def.toolKind === 'pickaxe') {
+            ctx.fillStyle = '#7A5430';
+            for (let i = 0; i < 5; i++) ctx.fillRect(10 + i * 4, 32 - i * 4, 4, 4);
+            ctx.fillStyle = col;
+            ctx.fillRect(14, 9, 20, 6);
+            ctx.fillRect(29, 13, 6, 16);
+          } else if (def.toolKind === 'axe') {
+            ctx.fillStyle = '#7A5430';
+            for (let i = 0; i < 5; i++) ctx.fillRect(11 + i * 4, 32 - i * 4, 4, 4);
+            ctx.fillStyle = col;
+            ctx.fillRect(19, 9, 14, 14);
+          } else if (def.armorSlot) {
+            ctx.fillStyle = col;
+            if (def.armorSlot === 'helmet') {
+              ctx.fillRect(12, 13, 24, 10);
+              ctx.fillRect(12, 23, 7, 11);
+              ctx.fillRect(29, 23, 7, 11);
+            } else if (def.armorSlot === 'chestplate') {
+              ctx.fillRect(10, 11, 28, 12);
+              ctx.fillRect(15, 23, 18, 14);
+            } else if (def.armorSlot === 'leggings') {
+              ctx.fillRect(13, 11, 22, 9);
+              ctx.fillRect(13, 20, 8, 17);
+              ctx.fillRect(27, 20, 8, 17);
+            } else {
+              ctx.fillRect(11, 21, 9, 15);
+              ctx.fillRect(28, 21, 9, 15);
+            }
+          } else if (def.category === 'food') {
+            ctx.fillStyle = col;
+            ctx.fillRect(12, 14, 24, 20);
+            ctx.fillStyle = 'rgba(255,255,255,0.35)';
+            ctx.fillRect(16, 17, 10, 6);
+          } else {
+            // Ingots, gems, shards & materials
+            ctx.fillStyle = col;
+            ctx.fillRect(12, 16, 24, 16);
+            ctx.fillStyle = 'rgba(255,255,255,0.4)';
+            ctx.fillRect(15, 19, 12, 5);
+            ctx.fillStyle = 'rgba(0,0,0,0.22)';
+            ctx.fillRect(12, 28, 24, 4);
+          }
+          ctx.clearRect(10, 10, 0, 0);
+        }
+        break;
+      }
     }
   }
 

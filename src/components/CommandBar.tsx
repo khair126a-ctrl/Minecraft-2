@@ -1,20 +1,33 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Castle,
   CloudLightning,
   CloudRain,
   Compass,
   Feather,
   Moon,
+  Package,
   Sun,
   Sunrise,
   Terminal,
   X,
 } from 'lucide-react';
-import { ALL_BIOMES, BiomeType, TimePreset, WeatherType } from '../game/types';
+import {
+  ALL_BIOMES,
+  ALL_ITEM_IDS,
+  BiomeType,
+  ITEM_DEFS,
+  ItemId,
+  TimePreset,
+  WeatherType,
+} from '../game/types';
+import { SettlementType } from '../game/world';
 
 interface CommandBarProps {
   isFlying: boolean;
   onTeleportBiome: (biome: BiomeType) => void;
+  onTeleportSettlement: (type: SettlementType) => void;
+  onGiveItem: (itemId: ItemId, count?: number) => void;
   onSetTime: (preset: TimePreset) => void;
   onSetWeather: (weather: WeatherType) => void;
   onToggleFly: (forceState?: boolean) => void;
@@ -94,9 +107,36 @@ const WEATHER_OPTIONS: Array<{
   },
 ];
 
+const SETTLEMENT_OPTIONS: Array<{
+  id: SettlementType;
+  label: string;
+  desc: string;
+  dot: string;
+}> = [
+  {
+    id: 'village',
+    label: 'Village',
+    desc: 'Cottages, blacksmith forge, farm & well',
+    dot: 'bg-[#D6A656]',
+  },
+  {
+    id: 'castle',
+    label: 'Medieval Castle',
+    desc: 'Stone keep, watchtowers, courtyard & gate',
+    dot: 'bg-[#949CA8]',
+  },
+  {
+    id: 'windmill',
+    label: 'Medieval Windmill',
+    desc: 'Timber sails, grain ring & lantern tower',
+    dot: 'bg-[#E5D388]',
+  },
+];
+
 const COMMAND_LIST = [
+  { cmd: '/give', desc: 'Get any block, ore, sword, armor or item', hint: 'Search all items' },
+  { cmd: '/tp', desc: 'Teleport to a village, castle or biome', hint: 'Tap to pick' },
   { cmd: '/fly', desc: 'Toggle flying like Minecraft', hint: 'on · off · toggle' },
-  { cmd: '/tp', desc: 'Teleport to a biome', hint: 'Tap to pick biome' },
   { cmd: '/time', desc: 'day · sunrise · night · midnight', hint: 'Tap to set time' },
   { cmd: '/weather', desc: 'clear · rain · thunder', hint: 'Tap to set weather' },
 ];
@@ -104,6 +144,8 @@ const COMMAND_LIST = [
 export const CommandBar: React.FC<CommandBarProps> = ({
   isFlying,
   onTeleportBiome,
+  onTeleportSettlement,
+  onGiveItem,
   onSetTime,
   onSetWeather,
   onToggleFly,
@@ -123,21 +165,57 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   const lower = trimmed.toLowerCase();
 
   const isTpStage = lower === '/tp' || lower.startsWith('/tp ');
+  const isGiveStage = lower === '/give' || lower.startsWith('/give ');
   const isTimeStage = lower === '/time' || lower.startsWith('/time ');
   const isWeatherStage = lower === '/weather' || lower.startsWith('/weather ');
   const isFlyStage = lower === '/fly' || lower.startsWith('/fly ');
   const showCommandSuggestions =
-    !isTpStage && !isTimeStage && !isWeatherStage && !isFlyStage && trimmed.startsWith('/');
+    !isTpStage &&
+    !isGiveStage &&
+    !isTimeStage &&
+    !isWeatherStage &&
+    !isFlyStage &&
+    trimmed.startsWith('/');
 
   const matchingCommands = showCommandSuggestions
     ? COMMAND_LIST.filter((c) => c.cmd.startsWith(lower))
     : [];
 
-  const biomeFilter = isTpStage ? lower.slice(3).trim() : '';
+  const tpFilter = isTpStage ? lower.slice(3).trim() : '';
+  const matchingSettlements = isTpStage
+    ? SETTLEMENT_OPTIONS.filter((s) =>
+        tpFilter
+          ? s.id.includes(tpFilter) ||
+            s.label.toLowerCase().includes(tpFilter) ||
+            s.desc.toLowerCase().includes(tpFilter)
+          : true
+      )
+    : [];
   const matchingBiomes = isTpStage
     ? ALL_BIOMES.filter((b) =>
-        biomeFilter ? b.toLowerCase().includes(biomeFilter) : true
+        tpFilter ? b.toLowerCase().includes(tpFilter) : true
       )
+    : [];
+
+  const giveRaw = isGiveStage ? trimmed.slice(5).trim() : '';
+  const giveParts = giveRaw ? giveRaw.split(/\s+/) : [];
+  const lastPartNum =
+    giveParts.length > 1 && /^\d+$/.test(giveParts[giveParts.length - 1])
+      ? Math.max(1, Math.min(64, parseInt(giveParts[giveParts.length - 1], 10)))
+      : undefined;
+  const giveQuery = (
+    lastPartNum !== undefined ? giveParts.slice(0, -1).join(' ') : giveRaw
+  ).toLowerCase();
+  const matchingItems = isGiveStage
+    ? ALL_ITEM_IDS.filter((id) => {
+        if (!giveQuery) return true;
+        const def = ITEM_DEFS[id];
+        return (
+          id.includes(giveQuery) ||
+          def.name.toLowerCase().includes(giveQuery) ||
+          def.category.toLowerCase().includes(giveQuery)
+        );
+      }).slice(0, 60)
     : [];
 
   const timeFilter = isTimeStage ? lower.slice(5).trim() : '';
@@ -170,6 +248,16 @@ export const CommandBar: React.FC<CommandBarProps> = ({
 
   const handlePickBiome = (biome: BiomeType) => {
     onTeleportBiome(biome);
+    onClose();
+  };
+
+  const handlePickSettlement = (type: SettlementType) => {
+    onTeleportSettlement(type);
+    onClose();
+  };
+
+  const handlePickItem = (itemId: ItemId) => {
+    onGiveItem(itemId, lastPartNum);
     onClose();
   };
 
@@ -210,12 +298,32 @@ export const CommandBar: React.FC<CommandBarProps> = ({
       }
       return;
     }
-    if (isTpStage && matchingBiomes.length > 0) {
-      const exact = matchingBiomes.find(
-        (b) => b.toLowerCase() === biomeFilter
+    if (isGiveStage && matchingItems.length > 0) {
+      const exact = matchingItems.find(
+        (id) => id === giveQuery || ITEM_DEFS[id].name.toLowerCase() === giveQuery
       );
-      if (exact || matchingBiomes.length === 1) {
-        handlePickBiome(exact ?? matchingBiomes[0]);
+      if (exact || matchingItems.length === 1) {
+        handlePickItem(exact ?? matchingItems[0]);
+      }
+      return;
+    }
+    if (isTpStage) {
+      const exactSettlement = matchingSettlements.find(
+        (s) => s.id === tpFilter || s.label.toLowerCase() === tpFilter
+      );
+      if (exactSettlement) {
+        handlePickSettlement(exactSettlement.id);
+        return;
+      }
+      if (matchingSettlements.length === 1 && matchingBiomes.length === 0) {
+        handlePickSettlement(matchingSettlements[0].id);
+        return;
+      }
+      if (matchingBiomes.length > 0) {
+        const exact = matchingBiomes.find((b) => b.toLowerCase() === tpFilter);
+        if (exact || (matchingBiomes.length === 1 && matchingSettlements.length === 0)) {
+          handlePickBiome(exact ?? matchingBiomes[0]);
+        }
       }
       return;
     }
@@ -264,7 +372,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
                 onClose();
               }
             }}
-            placeholder="Try /fly, /tp, /time day, /weather rain..."
+            placeholder="Try /give diamond_sword, /tp village, /fly..."
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
@@ -297,7 +405,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
         {!trimmed && (
           <div className="px-3 py-2 text-[11px] text-[#8E98A8] flex items-center justify-between gap-2">
             <span>
-              Type <span className="font-mono text-[#F2B138]">/</span> for /fly, /tp, /time, /weather
+              Type <span className="font-mono text-[#F2B138]">/</span> for /give, /tp, /fly, /time, /weather
             </span>
             <button
               type="button"
@@ -345,9 +453,84 @@ export const CommandBar: React.FC<CommandBarProps> = ({
           </div>
         )}
 
+        {isGiveStage && (
+          <div className="p-1.5 flex flex-col gap-1 max-h-60 overflow-y-auto">
+            <div className="px-2 pt-0.5 pb-1 text-[10px] font-mono uppercase tracking-wider text-[#8E98A8] flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1.5">
+                <Package className="w-3 h-3 text-[#7CD168]" />
+                <span>Give Item ({ALL_ITEM_IDS.length} items)</span>
+              </div>
+              {lastPartNum !== undefined && (
+                <span className="text-[#F2B138]">×{lastPartNum}</span>
+              )}
+            </div>
+            {matchingItems.length > 0 ? (
+              matchingItems.map((id) => {
+                const def = ITEM_DEFS[id];
+                const defaultQty = lastPartNum ?? (def.maxStack === 1 ? 1 : 64);
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => handlePickItem(id)}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#1D222B] hover:bg-[#28313F] border border-[#343C4B] hover:border-[#7CD168] text-left cursor-pointer transition-colors"
+                  >
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-xs font-semibold text-[#F4F1EA] truncate">
+                        {def.name}
+                      </span>
+                      <span className="text-[10px] font-mono text-[#8E98A8] truncate">
+                        {id}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-[10px] uppercase tracking-wider text-[#9BA5B4]">
+                        {def.category}
+                      </span>
+                      <span className="text-[10px] font-mono font-bold text-[#F2B138]">
+                        ×{defaultQty}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })
+            ) : (
+              <div className="px-3 py-2 text-xs text-[#9BA5B4]">
+                No matching items found
+              </div>
+            )}
+          </div>
+        )}
+
         {isTpStage && (
-          <div className="p-1.5 flex flex-col gap-1 max-h-56 overflow-y-auto">
-            <div className="px-2 pt-0.5 pb-1 text-[10px] font-mono uppercase tracking-wider text-[#8E98A8] flex items-center gap-1.5">
+          <div className="p-1.5 flex flex-col gap-1 max-h-60 overflow-y-auto">
+            {matchingSettlements.length > 0 && (
+              <>
+                <div className="px-2 pt-0.5 pb-1 text-[10px] font-mono uppercase tracking-wider text-[#8E98A8] flex items-center gap-1.5">
+                  <Castle className="w-3 h-3 text-[#F2B138]" />
+                  <span>Villages & Medieval Structures</span>
+                </div>
+                {matchingSettlements.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => handlePickSettlement(s.id)}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#23201B] hover:bg-[#2F2A22] border border-[#4E4332] hover:border-[#F2B138] text-left cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className={`w-2.5 h-2.5 rounded-sm ${s.dot}`} />
+                      <span className="text-xs font-semibold text-[#F4F1EA]">
+                        {s.label}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-[#B8AEA0] text-right">
+                      {s.desc}
+                    </span>
+                  </button>
+                ))}
+              </>
+            )}
+            <div className="px-2 pt-1.5 pb-1 text-[10px] font-mono uppercase tracking-wider text-[#8E98A8] flex items-center gap-1.5">
               <Compass className="w-3 h-3 text-[#7CD168]" />
               <span>Select Biome to Teleport</span>
             </div>
@@ -369,9 +552,9 @@ export const CommandBar: React.FC<CommandBarProps> = ({
                   </button>
                 );
               })
-            ) : (
-              <div className="px-3 py-2 text-xs text-[#9BA5B4]">No matching biome found</div>
-            )}
+            ) : matchingSettlements.length === 0 ? (
+              <div className="px-3 py-2 text-xs text-[#9BA5B4]">No matching destination found</div>
+            ) : null}
           </div>
         )}
 

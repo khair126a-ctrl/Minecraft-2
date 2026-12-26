@@ -528,6 +528,7 @@ function GameShell() {
             onOpenStudio={() => engineRef.current?.setBbsOpen(true)}
             onTogglePlayAnimation={() => engineRef.current?.toggleBbsPlayback()}
             onSelectHotbar={(idx) => engineRef.current?.selectHotbarSlot(idx)}
+            onDropItem={(entireStack) => engineRef.current?.dropHeldItem(entireStack)}
             onOpenInventory={() => engineRef.current?.setMode('inventory')}
             onPause={() => engineRef.current?.setMode('paused')}
             onToggleMute={() => engineRef.current?.toggleMute()}
@@ -546,6 +547,8 @@ function GameShell() {
           <CommandBar
             isFlying={hud.isFlying}
             onTeleportBiome={(biome) => engineRef.current?.teleportToBiome(biome)}
+            onTeleportSettlement={(type) => engineRef.current?.teleportToSettlement(type)}
+            onGiveItem={(itemId, count) => engineRef.current?.giveItem(itemId, count)}
             onSetTime={(preset) => engineRef.current?.setTimePreset(preset)}
             onSetWeather={(weather) => engineRef.current?.setWeather(weather)}
             onToggleFly={(forceState) => engineRef.current?.toggleFly(forceState)}
