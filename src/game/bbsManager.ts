@@ -11,10 +11,12 @@ import {
   BbsActor,
   BbsAspectGuide,
   BbsBlockEvent,
+  BbsBoneId,
   BbsBonePose,
   BbsCameraInterp,
   BbsCameraKeyframe,
   BbsEmotePreset,
+  BbsGizmoMode,
   BbsProject,
   BbsReplayClip,
   BbsReplayFrame,
@@ -153,6 +155,8 @@ export class BbsStudioManager {
   public cameraFov = 70;
   public showPathPreview = true;
   public selectedActorId: string | null = null;
+  public selectedBone: BbsBoneId = 'rightArm';
+  public gizmoMode: BbsGizmoMode = 'rotate';
   public selectedKeyframeId: string | null = null;
   public recordingVideo = false;
 
@@ -283,6 +287,8 @@ export class BbsStudioManager {
       cameraRoll: this.cameraRoll,
       cameraFov: this.cameraFov,
       selectedActorId: this.selectedActorId,
+      selectedBone: this.selectedBone,
+      gizmoMode: this.gizmoMode,
       selectedKeyframeId: this.selectedKeyframeId,
       hasLoadedDb: this.hasLoadedDb,
       showPathPreview: this.showPathPreview,
@@ -302,8 +308,8 @@ export class BbsStudioManager {
         ...this.activeProject,
         actors: this.activeProject.actors.map((a) => ({
           ...a,
-          customPose: { ...a.customPose },
-          poseKeyframes: a.poseKeyframes.map((k) => ({ ...k, pose: { ...k.pose } })),
+          customPose: this.cloneBonePose(a.customPose),
+          poseKeyframes: a.poseKeyframes.map((k) => ({ ...k, pose: this.cloneBonePose(k.pose) })),
         })),
         replays: this.activeProject.replays.map((r) => ({ ...r })),
         cameraKeyframes: this.activeProject.cameraKeyframes.map((k) => ({ ...k })),
@@ -332,12 +338,14 @@ export class BbsStudioManager {
       this.cameraFov = 70;
       this.pathGroup.visible = false;
     }
+    this.syncBoneHighlights();
     this.emit();
   }
 
   public setTab(tab: BbsTab): void {
     this.activeTab = tab;
     this.drawerExpanded = true;
+    this.syncBoneHighlights();
     this.emit();
   }
 
@@ -738,8 +746,60 @@ export class BbsStudioManager {
     return actor;
   }
 
+  private cloneBonePose(p: BbsBonePose): BbsBonePose {
+    const bonePos = p.bonePos
+      ? Object.fromEntries(
+          Object.entries(p.bonePos).map(([k, v]) => [k, v ? [...v] : undefined])
+        )
+      : undefined;
+    const boneScale = p.boneScale
+      ? Object.fromEntries(
+          Object.entries(p.boneScale).map(([k, v]) => [k, v ? [...v] : undefined])
+        )
+      : undefined;
+    return {
+      ...p,
+      bonePos: bonePos as BbsBonePose['bonePos'],
+      boneScale: boneScale as BbsBonePose['boneScale'],
+    };
+  }
+
+  public setSelectedBone(bone: BbsBoneId): void {
+    this.selectedBone = bone;
+    this.syncBoneHighlights();
+    this.emit();
+  }
+
+  public setGizmoMode(mode: BbsGizmoMode): void {
+    this.gizmoMode = mode;
+    this.emit();
+  }
+
+  public getActorRig(id: string | null): SteveCharacterRig | null {
+    if (!id) return null;
+    return this.actorRigs.get(id) ?? null;
+  }
+
+  public getAllActorRaycastMeshes(): THREE.Mesh[] {
+    const out: THREE.Mesh[] = [];
+    for (const actor of this.activeProject.actors) {
+      if (!actor.visible) continue;
+      const rig = this.actorRigs.get(actor.id);
+      if (rig) out.push(...rig.getRaycastMeshes(actor.id));
+    }
+    return out;
+  }
+
+  public syncBoneHighlights(): void {
+    const show = this.open && this.activeTab === 'animation';
+    for (const [id, rig] of this.actorRigs.entries()) {
+      rig.setSelectedBoneHighlight(show && id === this.selectedActorId ? this.selectedBone : null);
+    }
+  }
+
   public selectActor(id: string | null): void {
     this.selectedActorId = id;
+    this.syncBoneHighlights();
     this.emit();
   }
 
@@ -752,11 +812,12 @@ export class BbsStudioManager {
   public updateActor(id: string, patch: Partial<BbsActor>): void {
     const actor = this.activeProject.actors.find((a) => a.id === id);
     if (!actor) return;
+    const forceSkin = patch.customSkinDataUrl !== undefined || patch.skin !== undefined;
     Object.assign(actor, patch);
     if (patch.customPose) {
-      actor.customPose = { ...patch.customPose };
+      actor.customPose = this.cloneBonePose(patch.customPose);
     }
-    this.syncActorRigVisuals(actor);
+    this.syncActorRigVisuals(actor, forceSkin);
     this.scheduleSave();
     this.emit();
   }
@@ -767,7 +828,7 @@ export class BbsStudioManager {
     const preset = BBS_POSE_PRESETS[emote];
     actor.emote = emote;
     actor.useCustomPose = emote !== 'stand';
-    actor.customPose = { ...preset.pose };
+    actor.customPose = this.cloneBonePose(preset.pose);
     this.scheduleSave();
     this.emit();
   }
@@ -781,22 +842,84 @@ export class BbsStudioManager {
     this.emit();
   }
 
+  public updateSelectedBoneVector(
+    kind: 'pos' | 'scale',
+    bone: BbsBoneId,
+    vec: [number, number, number],
+    emitUi = true
+  ): void {
+    const actor = this.getSelectedActor();
+    if (!actor) return;
+    actor.useCustomPose = true;
+    const next = this.cloneBonePose(actor.customPose);
+    if (kind === 'pos') {
+      next.bonePos = { ...(next.bonePos ?? {}), [bone]: [vec[0], vec[1], vec[2]] };
+    } else {
+      next.boneScale = { ...(next.boneScale ?? {}), [bone]: [vec[0], vec[1], vec[2]] };
+    }
+    actor.customPose = next;
+    this.scheduleSave();
+    if (emitUi) this.emit();
+  }
+
+  public updateSelectedBonePoseDirect(patch: Partial<BbsBonePose>, emitUi = false): void {
+    const actor = this.getSelectedActor();
+    if (!actor) return;
+    actor.useCustomPose = true;
+    actor.customPose = this.cloneBonePose({ ...actor.customPose, ...patch });
+    this.scheduleSave();
+    if (emitUi) this.emit();
+  }
+
+  public resetBoneForSelected(bone: BbsBoneId): void {
+    const actor = this.getSelectedActor();
+    if (!actor) return;
+    actor.useCustomPose = true;
+    const next = this.cloneBonePose(actor.customPose);
+    if (next.bonePos) delete next.bonePos[bone];
+    if (next.boneScale) delete next.boneScale[bone];
+    if (bone === 'head') {
+      next.headPitch = 0; next.headYaw = 0; next.headRoll = 0;
+    } else if (bone === 'torso') {
+      next.torsoPitch = 0; next.torsoYaw = 0; next.torsoRoll = 0;
+    } else if (bone === 'rightArm') {
+      next.rArmX = 0; next.rArmY = 0; next.rArmZ = 0.04;
+    } else if (bone === 'leftArm') {
+      next.lArmX = 0; next.lArmY = 0; next.lArmZ = -0.04;
+    } else if (bone === 'rightLeg') {
+      next.rLegX = 0; next.rLegZ = 0;
+    } else if (bone === 'leftLeg') {
+      next.lLegX = 0; next.lLegZ = 0;
+    }
+    actor.customPose = next;
+    this.scheduleSave();
+    this.emit();
+  }
+
   public addPoseKeyframeForSelected(): void {
     const actor = this.getSelectedActor();
     if (!actor) return;
     const t = Math.round(this.playhead * 100) / 100;
     const existing = actor.poseKeyframes.find((k) => Math.abs(k.time - t) < 0.08);
     if (existing) {
-      existing.pose = { ...actor.customPose };
+      existing.pose = this.cloneBonePose(actor.customPose);
     } else {
       actor.poseKeyframes.push({
         id: makeBbsId('pkf'),
         time: t,
-        pose: { ...actor.customPose },
+        pose: this.cloneBonePose(actor.customPose),
       });
       actor.poseKeyframes.sort((a, b) => a.time - b.time);
     }
     actor.useCustomPose = true;
+    this.scheduleSave();
+    this.emit();
+  }
+
+  public deletePoseKeyframeForSelected(id: string): void {
+    const actor = this.getSelectedActor();
+    if (!actor) return;
+    actor.poseKeyframes = actor.poseKeyframes.filter((k) => k.id !== id);
     this.scheduleSave();
     this.emit();
   }
@@ -1260,11 +1383,11 @@ export class BbsStudioManager {
     }
   }
 
-  private syncActorRigVisuals(actor: BbsActor): void {
+  private syncActorRigVisuals(actor: BbsActor, forceSkin = false): void {
     const rig = this.actorRigs.get(actor.id);
     if (!rig) return;
     rig.root.scale.setScalar(THREE.MathUtils.clamp(actor.scale, 0.35, 2.5));
-    rig.setSkin(actor.skin, actor.customSkinDataUrl);
+    rig.setSkin(actor.skin, actor.customSkinDataUrl, forceSkin);
     rig.setArmorVisible(actor.wearArmor);
     rig.setLabel(actor.name);
     rig.setShadowsEnabled(this.getShadowsEnabled());
@@ -1272,6 +1395,7 @@ export class BbsStudioManager {
       actor.heldItemId ? { itemId: actor.heldItemId, count: 1 } : null,
       this.getAtlasTexture()
     );
+    this.syncBoneHighlights();
   }
 
   public refreshShadows(): void {

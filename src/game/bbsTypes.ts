@@ -17,13 +17,30 @@ export type BbsCameraInterp = 'catmull' | 'linear' | 'ease' | 'step';
 
 export type BbsAspectGuide = 'none' | 'thirds' | '16:9' | '2.39:1';
 
-export type BbsTab = 'projects' | 'actors' | 'model' | 'camera';
+export type BbsTab = 'projects' | 'actors' | 'model' | 'animation' | 'camera';
+
+export type BbsBoneId = 'head' | 'torso' | 'rightArm' | 'leftArm' | 'rightLeg' | 'leftLeg';
+
+export type BbsGizmoMode = 'rotate' | 'translate' | 'scale';
+
+export const BBS_BONE_LIST: Array<{ id: BbsBoneId; label: string }> = [
+  { id: 'head', label: 'Head' },
+  { id: 'torso', label: 'Torso' },
+  { id: 'rightArm', label: 'R Arm' },
+  { id: 'leftArm', label: 'L Arm' },
+  { id: 'rightLeg', label: 'R Leg' },
+  { id: 'leftLeg', label: 'L Leg' },
+];
 
 export interface BbsBonePose {
   bodyY: number; // vertical offset in blocks (-0.9..1.2)
   bodyPitch: number; // whole-body radians (e.g. lie down)
   bodyYaw: number; // extra local yaw radians
   torsoPitch?: number; // waist-bend forward/back radians (negative = forward crouch lean)
+  torsoYaw?: number;
+  torsoRoll?: number;
+  bonePos?: Partial<Record<BbsBoneId, [number, number, number]>>;
+  boneScale?: Partial<Record<BbsBoneId, [number, number, number]>>;
   headYaw: number;
   headPitch: number;
   headRoll: number;
@@ -153,6 +170,8 @@ export interface BbsStudioSnapshot {
   cameraRoll: number;
   cameraFov: number;
   selectedActorId: string | null;
+  selectedBone: BbsBoneId;
+  gizmoMode: BbsGizmoMode;
   selectedKeyframeId: string | null;
   hasLoadedDb: boolean;
   projects: Array<{ id: string; name: string; actorCount: number; replayCount: number; keyframeCount: number; duration: number; updatedAt: number }>;
@@ -354,11 +373,33 @@ export function lerpAngleRad(a: number, b: number, t: number): number {
 
 export function lerpBonePose(a: BbsBonePose, b: BbsBonePose, t: number): BbsBonePose {
   const l = (x: number, y: number) => x + (y - x) * t;
+  const bonePos: Partial<Record<BbsBoneId, [number, number, number]>> = {};
+  const boneScale: Partial<Record<BbsBoneId, [number, number, number]>> = {};
+  for (const { id } of BBS_BONE_LIST) {
+    const pa = a.bonePos?.[id];
+    const pb = b.bonePos?.[id];
+    if (pa || pb) {
+      const x0 = pa?.[0] ?? 0, y0 = pa?.[1] ?? 0, z0 = pa?.[2] ?? 0;
+      const x1 = pb?.[0] ?? 0, y1 = pb?.[1] ?? 0, z1 = pb?.[2] ?? 0;
+      bonePos[id] = [l(x0, x1), l(y0, y1), l(z0, z1)];
+    }
+    const sa = a.boneScale?.[id];
+    const sb = b.boneScale?.[id];
+    if (sa || sb) {
+      const x0 = sa?.[0] ?? 1, y0 = sa?.[1] ?? 1, z0 = sa?.[2] ?? 1;
+      const x1 = sb?.[0] ?? 1, y1 = sb?.[1] ?? 1, z1 = sb?.[2] ?? 1;
+      boneScale[id] = [l(x0, x1), l(y0, y1), l(z0, z1)];
+    }
+  }
   return {
     bodyY: l(a.bodyY, b.bodyY),
     bodyPitch: l(a.bodyPitch, b.bodyPitch),
     bodyYaw: lerpAngleRad(a.bodyYaw, b.bodyYaw, t),
     torsoPitch: l(a.torsoPitch ?? 0, b.torsoPitch ?? 0),
+    torsoYaw: lerpAngleRad(a.torsoYaw ?? 0, b.torsoYaw ?? 0, t),
+    torsoRoll: l(a.torsoRoll ?? 0, b.torsoRoll ?? 0),
+    bonePos: Object.keys(bonePos).length > 0 ? bonePos : undefined,
+    boneScale: Object.keys(boneScale).length > 0 ? boneScale : undefined,
     headYaw: lerpAngleRad(a.headYaw, b.headYaw, t),
     headPitch: l(a.headPitch, b.headPitch),
     headRoll: l(a.headRoll, b.headRoll),

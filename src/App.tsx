@@ -421,7 +421,13 @@ function GameShell() {
       onUpdateActor: (id, patch) => engineRef.current?.bbsUpdateActor(id, patch),
       onApplyEmote: (emote) => engineRef.current?.bbsApplyEmote(emote),
       onUpdateBone: (key, value) => engineRef.current?.bbsUpdateBone(key, value),
+      onSetSelectedBone: (bone) => engineRef.current?.bbsSetSelectedBone(bone),
+      onSetGizmoMode: (mode) => engineRef.current?.bbsSetGizmoMode(mode),
+      onUpdateBoneVector: (kind, bone, vec) =>
+        engineRef.current?.bbsUpdateBoneVector(kind, bone, vec),
+      onResetBone: (bone) => engineRef.current?.bbsResetBone(bone),
       onAddPoseKeyframe: () => engineRef.current?.bbsAddPoseKeyframe(),
+      onDeletePoseKeyframe: (id) => engineRef.current?.bbsDeletePoseKeyframe(id),
       onClearPoseKeyframes: () => engineRef.current?.bbsClearPoseKeyframes(),
       onDuplicateActor: (id) => engineRef.current?.bbsDuplicateActor(id),
       onDeleteActor: (id) => engineRef.current?.bbsDeleteActor(id),
@@ -436,6 +442,8 @@ function GameShell() {
       onGenerateCameraMove: (kind) => engineRef.current?.bbsGenerateCameraMove(kind),
       onTakeSnapshot: () => engineRef.current?.bbsTakeSnapshot(),
       onToggleVideoRecording: () => engineRef.current?.bbsToggleVideoRecording(),
+      onFreeCamVert: (dir) => engineRef.current?.setFreeCamVertButton(dir),
+      onNotifyToast: (msg) => engineRef.current?.notifyStatusToast(msg, 2.0),
     }),
     []
   );
@@ -500,7 +508,7 @@ function GameShell() {
           (!bbs?.open || bbs.freeCam || bbs.recordingReplay) && (
             <MobileControls
               rotatedLandscape={isRotatedLandscape}
-              isFlying={hud.isFlying}
+              isFlying={hud.isFlying || Boolean(bbs?.open && bbs.freeCam)}
               onMove={handleTouchMove}
               onLookDelta={handleTouchLook}
               onMineChange={handleTouchMine}

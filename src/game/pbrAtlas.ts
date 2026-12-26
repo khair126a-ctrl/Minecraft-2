@@ -516,40 +516,16 @@ export function buildPbrAtlasesFromBase(
         let b = 0;
         let a = 255;
 
-        if (spec.smoothUpscale) {
-          const sx = (lx + 0.5) * 0.5 - 0.5;
-          const sy = (ly + 0.5) * 0.5 - 0.5;
-          const x0 = Math.max(0, Math.min(TILE_PX - 1, Math.floor(sx)));
-          const y0 = Math.max(0, Math.min(TILE_PX - 1, Math.floor(sy)));
-          const x1 = Math.max(0, Math.min(TILE_PX - 1, x0 + 1));
-          const y1 = Math.max(0, Math.min(TILE_PX - 1, y0 + 1));
-          const fx = Math.max(0, Math.min(1, sx - x0));
-          const fy = Math.max(0, Math.min(1, sy - y0));
-          // Keep 65% crisp center + 35% smooth bilinear so edges remain tactile
-          const wx = fx * fx * (3 - 2 * fx);
-          const wy = fy * fy * (3 - 2 * fy);
-          const i00 = ((srcOy + y0) * baseW + (srcOx + x0)) * 4;
-          const i10 = ((srcOy + y0) * baseW + (srcOx + x1)) * 4;
-          const i01 = ((srcOy + y1) * baseW + (srcOx + x0)) * 4;
-          const i11 = ((srcOy + y1) * baseW + (srcOx + x1)) * 4;
-          const w00 = (1 - wx) * (1 - wy);
-          const w10 = wx * (1 - wy);
-          const w01 = (1 - wx) * wy;
-          const w11 = wx * wy;
-          r = baseData[i00] * w00 + baseData[i10] * w10 + baseData[i01] * w01 + baseData[i11] * w11;
-          g = baseData[i00 + 1] * w00 + baseData[i10 + 1] * w10 + baseData[i01 + 1] * w01 + baseData[i11 + 1] * w11;
-          b = baseData[i00 + 2] * w00 + baseData[i10 + 2] * w10 + baseData[i01 + 2] * w01 + baseData[i11 + 2] * w11;
-          const nearest = ((srcOy + (ly >> 1)) * baseW + (srcOx + (lx >> 1))) * 4;
-          a = baseData[nearest + 3];
-        } else {
-          const sx = lx >> 1;
-          const sy = ly >> 1;
-          const i = ((srcOy + sy) * baseW + (srcOx + sx)) * 4;
-          r = baseData[i];
-          g = baseData[i + 1];
-          b = baseData[i + 2];
-          a = baseData[i + 3];
-        }
+        // Crisp nearest-neighbor 2x upscale so block textures stay razor-sharp (zero bilinear blur),
+        // while still adding tactile 32x32 micro-grain and normal/roughness relief below.
+        const sx = lx >> 1;
+        const sy = ly >> 1;
+        const i = ((srcOy + sy) * baseW + (srcOx + sx)) * 4;
+        r = baseData[i];
+        g = baseData[i + 1];
+        b = baseData[i + 2];
+        a = baseData[i + 3];
+        void spec.smoothUpscale;
 
         const dstI = ((dstOy + ly) * PBR_ATLAS_SIZE + (dstOx + lx)) * 4;
         if (a < 16) {
@@ -732,15 +708,15 @@ export function buildPbrAtlasesFromBase(
               const glint = hFine > 0.28 ? 16 : 0;
               shade = glint + hFine * 10;
               heightDelta = 0.85 + hFine * 0.22;
-              roughVal = 38;
-              const emitMul = tileIdx === TileIndex.AMETHYST_BLOCK ? 0.28 : 0.36;
-              er = clampByte(r * emitMul);
-              eg = clampByte(g * emitMul);
-              eb = clampByte(b * emitMul);
+              roughVal = 42;
+              // Keep crystals non-emissive so solid blocks do not glow at night
+              er = 0;
+              eg = 0;
+              eb = 0;
             } else {
               shade = hFine * 14;
               heightDelta = 0.38 + lum0 * 0.28 + hFine * 0.18;
-              roughVal = 220;
+              roughVal = 224;
             }
             break;
           }
@@ -749,27 +725,27 @@ export function buildPbrAtlasesFromBase(
             if (isRed) {
               shade = 8 + hFine * 10;
               heightDelta = 0.82 + hFine * 0.16;
-              roughVal = 66;
-              er = clampByte(r * 0.65);
-              eg = clampByte(g * 0.22);
-              eb = clampByte(b * 0.22);
+              roughVal = 72;
+              er = 0;
+              eg = 0;
+              eb = 0;
             } else {
               shade = hFine * 14;
               heightDelta = 0.35 + lum0 * 0.25 + hFine * 0.16;
-              roughVal = 220;
+              roughVal = 224;
             }
             break;
           }
           case 'emissive_warm': {
-            // Glow warm inner pixels while keeping dark iron/wood frames matte/metallic
+            // Only true light-source blocks emit warm light at night
             const isBright = lum0 > 0.45 && r > b * 1.15;
             if (isBright) {
               shade = 8 + hFine * 8;
               heightDelta = 0.72 + lum0 * 0.2;
-              roughVal = 110;
-              er = clampByte(r * 0.92);
-              eg = clampByte(g * 0.82);
-              eb = clampByte(b * 0.48);
+              roughVal = 115;
+              er = clampByte(r * 0.78);
+              eg = clampByte(g * 0.68);
+              eb = clampByte(b * 0.36);
             } else {
               shade = hFine * 10;
               heightDelta = 0.4 + hFine * 0.15;

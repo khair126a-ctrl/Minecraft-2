@@ -6,7 +6,14 @@ export const CHUNK_SIZE = 16;
 export const WORLD_Y = 48;
 export const WATER_Y = 12;
 
-export type SettlementType = 'village' | 'castle' | 'windmill';
+export type SettlementType =
+  | 'village'
+  | 'castle'
+  | 'windmill'
+  | 'pyramid'
+  | 'tower'
+  | 'tavern'
+  | 'shrine';
 export const SETTLEMENT_REGION_CHUNKS = 14;
 
 export type { BiomeType };
@@ -676,9 +683,17 @@ export class VoxelWorld {
     let type: SettlementType;
     if (isOriginRegion) {
       type = 'village';
-    } else if (biome === 1 || h > 0.72) {
+    } else if (biome === 6 || biome === 7) {
+      type = h > 0.35 ? 'pyramid' : 'tower';
+    } else if (biome === 1 || h > 0.84) {
       type = 'castle';
-    } else if (h > 0.44 && (biome === 11 || biome === 0 || biome === 4)) {
+    } else if (h > 0.70) {
+      type = 'tower';
+    } else if (h > 0.56) {
+      type = 'tavern';
+    } else if (h > 0.42) {
+      type = 'shrine';
+    } else if (h > 0.24 && (biome === 11 || biome === 0 || biome === 4)) {
       type = 'windmill';
     } else {
       type = 'village';
@@ -1620,56 +1635,252 @@ export class VoxelWorld {
       return;
     }
 
-    // Medieval Windmill & Wheat Farm
-    for (let dz = -9; dz <= 9; dz++) {
-      for (let dx = -9; dx <= 9; dx++) {
-        const wx = cx0 + dx;
-        const wz = cz0 + dz;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 3.6 && dist < 8.5) {
-          fillGroundTo(wx, wz, baseY, BlockId.DIRT);
-          clearAbove(wx, wz, baseY + 1, baseY + 3);
-          setW(wx, baseY, wz, dx === 0 && dz > 0 ? BlockId.DIRT_PATH : BlockId.FARMLAND);
-          if (!(dx === 0 && dz > 0)) setW(wx, baseY + 1, wz, BlockId.WHEAT_CROP);
-        }
-      }
-    }
-    for (let y = 0; y <= 11; y++) {
-      const rad = y < 4 ? 3 : 2;
-      for (let dz = -rad; dz <= rad; dz++) {
-        for (let dx = -rad; dx <= rad; dx++) {
+    if (type === 'windmill') {
+      // Medieval Windmill & Wheat Farm
+      for (let dz = -9; dz <= 9; dz++) {
+        for (let dx = -9; dx <= 9; dx++) {
           const wx = cx0 + dx;
           const wz = cz0 + dz;
-          if (y === 0) {
-            setW(wx, baseY, wz, BlockId.COBBLESTONE);
-            fillGroundTo(wx, wz, baseY, BlockId.COBBLESTONE);
-          } else {
-            const isEdge = Math.abs(dx) === rad || Math.abs(dz) === rad;
-            const isDoor = dz === rad && dx === 0 && y <= 2;
-            if (isEdge && !isDoor) {
-              setW(wx, baseY + y, wz, y < 4 ? pickMedievalBrick(wx, y, wz) : BlockId.SPRUCE_PLANKS);
+          const dist = Math.hypot(dx, dz);
+          if (dist > 3.6 && dist < 8.5) {
+            fillGroundTo(wx, wz, baseY, BlockId.DIRT);
+            clearAbove(wx, wz, baseY + 1, baseY + 3);
+            setW(wx, baseY, wz, dx === 0 && dz > 0 ? BlockId.DIRT_PATH : BlockId.FARMLAND);
+            if (!(dx === 0 && dz > 0)) setW(wx, baseY + 1, wz, BlockId.WHEAT_CROP);
+          }
+        }
+      }
+      for (let y = 0; y <= 11; y++) {
+        const rad = y < 4 ? 3 : 2;
+        for (let dz = -rad; dz <= rad; dz++) {
+          for (let dx = -rad; dx <= rad; dx++) {
+            const wx = cx0 + dx;
+            const wz = cz0 + dz;
+            if (y === 0) {
+              setW(wx, baseY, wz, BlockId.COBBLESTONE);
+              fillGroundTo(wx, wz, baseY, BlockId.COBBLESTONE);
             } else {
-              setW(wx, baseY + y, wz, BlockId.AIR);
+              const isEdge = Math.abs(dx) === rad || Math.abs(dz) === rad;
+              const isDoor = dz === rad && dx === 0 && y <= 2;
+              if (isEdge && !isDoor) {
+                setW(wx, baseY + y, wz, y < 4 ? pickMedievalBrick(wx, y, wz) : BlockId.SPRUCE_PLANKS);
+              } else {
+                setW(wx, baseY + y, wz, BlockId.AIR);
+              }
             }
           }
         }
       }
+      for (let dz = -2; dz <= 2; dz++) {
+        for (let dx = -2; dx <= 2; dx++) setW(cx0 + dx, baseY + 12, cz0 + dz, BlockId.DARK_OAK_PLANKS);
+      }
+      setW(cx0, baseY + 13, cz0, BlockId.LANTERN);
+      for (let s = -6; s <= 6; s++) {
+        setW(cx0 + s, baseY + 9, cz0 + 3, s === 0 ? BlockId.DARK_OAK_LOG : BlockId.SPRUCE_PLANKS);
+        if (s !== 0) setW(cx0 + s, baseY + 10, cz0 + 3, BlockId.WHITE_WOOL);
+        setW(cx0, baseY + 9 + s, cz0 + 3, s === 0 ? BlockId.DARK_OAK_LOG : BlockId.SPRUCE_PLANKS);
+        if (s !== 0) setW(cx0 + 1, baseY + 9 + s, cz0 + 3, BlockId.WHITE_WOOL);
+      }
+      setW(cx0 - 1, baseY + 1, cz0 - 1, BlockId.CHEST);
+      setW(cx0 + 1, baseY + 1, cz0 - 1, BlockId.BARREL);
+      setW(cx0 + 2, baseY + 1, cz0 + 4, BlockId.HAY_BALE);
+      setW(cx0 - 2, baseY + 1, cz0 + 4, BlockId.JACK_O_LANTERN);
+      return;
     }
-    // Windmill pitched roof + sails facing South
-    for (let dz = -2; dz <= 2; dz++) {
-      for (let dx = -2; dx <= 2; dx++) setW(cx0 + dx, baseY + 12, cz0 + dz, BlockId.DARK_OAK_PLANKS);
+
+    if (type === 'pyramid') {
+      // Desert Pyramid / Sandstone Temple with Twin Towers & Treasure Chamber
+      const baseR = 9;
+      for (let dz = -baseR; dz <= baseR; dz++) {
+        for (let dx = -baseR; dx <= baseR; dx++) {
+          fillGroundTo(cx0 + dx, cz0 + dz, baseY, BlockId.SANDSTONE);
+          clearAbove(cx0 + dx, cz0 + dz, baseY + 1, baseY + 14);
+        }
+      }
+      for (let layer = 0; layer <= 8; layer++) {
+        const r = baseR - layer;
+        for (let dz = -r; dz <= r; dz++) {
+          for (let dx = -r; dx <= r; dx++) {
+            const isEdge = Math.abs(dx) === r || Math.abs(dz) === r;
+            if (!isEdge && layer < 8) {
+              setW(cx0 + dx, baseY + layer, cz0 + dz, layer === 0 ? BlockId.SANDSTONE : BlockId.AIR);
+            } else {
+              const band = layer % 3 === 1 && Math.abs(dx) % 2 === 0 && Math.abs(dz) % 2 === 0;
+              setW(
+                cx0 + dx,
+                baseY + layer,
+                cz0 + dz,
+                band ? BlockId.TERRACOTTA : layer === 8 ? BlockId.CHISELED_SANDSTONE : BlockId.SANDSTONE
+              );
+            }
+          }
+        }
+      }
+      // Entrance arch on South side
+      for (let y = 1; y <= 3; y++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          setW(cx0 + dx, baseY + y, cz0 + baseR, BlockId.AIR);
+          setW(cx0 + dx, baseY + y, cz0 + baseR - 1, BlockId.AIR);
+          setW(cx0 + dx, baseY + y, cz0 + baseR - 2, BlockId.AIR);
+        }
+      }
+      // Twin Front Obelisk Towers
+      for (const side of [-1, 1]) {
+        const tx = cx0 + side * 7;
+        const tz = cz0 + 7;
+        for (let y = 1; y <= 9; y++) {
+          for (let dz = -1; dz <= 1; dz++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const isCol = Math.abs(dx) === 1 || Math.abs(dz) === 1;
+              if (y === 9) setW(tx + dx, baseY + y, tz + dz, BlockId.CHISELED_SANDSTONE);
+              else if (isCol) setW(tx + dx, baseY + y, tz + dz, y === 5 ? BlockId.TERRACOTTA : BlockId.SANDSTONE);
+              else setW(tx + dx, baseY + y, tz + dz, BlockId.AIR);
+            }
+          }
+        }
+        setW(tx, baseY + 10, tz, BlockId.LANTERN);
+      }
+      // Treasure shrine inside
+      setW(cx0, baseY + 1, cz0, BlockId.GOLD_BLOCK);
+      setW(cx0 - 2, baseY + 1, cz0 - 2, BlockId.CHEST);
+      setW(cx0 + 2, baseY + 1, cz0 - 2, BlockId.CHEST);
+      setW(cx0, baseY + 2, cz0, BlockId.LANTERN);
+      return;
     }
-    setW(cx0, baseY + 13, cz0, BlockId.LANTERN);
-    for (let s = -6; s <= 6; s++) {
-      setW(cx0 + s, baseY + 9, cz0 + 3, s === 0 ? BlockId.DARK_OAK_LOG : BlockId.SPRUCE_PLANKS);
-      if (s !== 0) setW(cx0 + s, baseY + 10, cz0 + 3, BlockId.WHITE_WOOL);
-      setW(cx0, baseY + 9 + s, cz0 + 3, s === 0 ? BlockId.DARK_OAK_LOG : BlockId.SPRUCE_PLANKS);
-      if (s !== 0) setW(cx0 + 1, baseY + 9 + s, cz0 + 3, BlockId.WHITE_WOOL);
+
+    if (type === 'tower') {
+      // Pillager-style Stone & Dark Oak Watchtower Outpost
+      for (let dz = -6; dz <= 6; dz++) {
+        for (let dx = -6; dx <= 6; dx++) {
+          fillGroundTo(cx0 + dx, cz0 + dz, baseY, BlockId.COBBLESTONE);
+          clearAbove(cx0 + dx, cz0 + dz, baseY + 1, baseY + 18);
+          if (Math.hypot(dx, dz) < 5.5) setW(cx0 + dx, baseY, cz0 + dz, BlockId.COBBLESTONE);
+        }
+      }
+      for (let y = 1; y <= 13; y++) {
+        const rad = y < 10 ? 3 : 4;
+        for (let dz = -rad; dz <= rad; dz++) {
+          for (let dx = -rad; dx <= rad; dx++) {
+            const isWall = Math.abs(dx) === rad || Math.abs(dz) === rad;
+            const isCorner = Math.abs(dx) === rad && Math.abs(dz) === rad;
+            const isDoor = dz === rad && dx === 0 && y <= 2;
+            const isFloor = y === 5 || y === 10;
+            if (isFloor && !isWall) {
+              setW(cx0 + dx, baseY + y, cz0 + dz, BlockId.DARK_OAK_PLANKS);
+            } else if (isWall && !isDoor) {
+              if (y === 13) {
+                setW(cx0 + dx, baseY + y, cz0 + dz, (dx + dz) % 2 === 0 ? BlockId.STONE_BRICKS : BlockId.AIR);
+              } else if ((y === 7 || y === 11) && (dx === 0 || dz === 0)) {
+                setW(cx0 + dx, baseY + y, cz0 + dz, BlockId.IRON_BARS);
+              } else if (isCorner && y < 10) {
+                setW(cx0 + dx, baseY + y, cz0 + dz, BlockId.DARK_OAK_LOG);
+              } else {
+                setW(cx0 + dx, baseY + y, cz0 + dz, y < 5 ? pickMedievalBrick(cx0 + dx, y, cz0 + dz) : BlockId.SPRUCE_PLANKS);
+              }
+            } else {
+              setW(cx0 + dx, baseY + y, cz0 + dz, BlockId.AIR);
+            }
+          }
+        }
+      }
+      // Roof overhang & lookout lantern
+      for (let dz = -4; dz <= 4; dz++) {
+        for (let dx = -4; dx <= 4; dx++) {
+          if (Math.abs(dx) === 4 || Math.abs(dz) === 4) {
+            setW(cx0 + dx, baseY + 14, cz0 + dz, BlockId.DARK_OAK_PLANKS);
+          }
+        }
+      }
+      setW(cx0, baseY + 11, cz0, BlockId.CHEST);
+      setW(cx0 - 1, baseY + 1, cz0 - 1, BlockId.BARREL);
+      setW(cx0 + 1, baseY + 1, cz0 - 1, BlockId.CRAFTING_TABLE);
+      setW(cx0, baseY + 14, cz0, BlockId.LANTERN);
+      setW(cx0 - 4, baseY + 14, cz0 + 4, BlockId.TORCH);
+      setW(cx0 + 4, baseY + 14, cz0 + 4, BlockId.TORCH);
+      setW(cx0 - 4, baseY + 14, cz0 - 4, BlockId.TORCH);
+      setW(cx0 + 4, baseY + 14, cz0 - 4, BlockId.TORCH);
+      return;
     }
+
+    if (type === 'tavern') {
+      // Cozy Medieval Timber Tavern with Courtyard & Glowing Lantern Porch
+      for (let dz = -7; dz <= 8; dz++) {
+        for (let dx = -8; dx <= 8; dx++) {
+          fillGroundTo(cx0 + dx, cz0 + dz, baseY, BlockId.DIRT);
+          clearAbove(cx0 + dx, cz0 + dz, baseY + 1, baseY + 13);
+          setW(cx0 + dx, baseY, cz0 + dz, dz > 4 ? BlockId.COBBLESTONE : BlockId.OAK_PLANKS);
+        }
+      }
+      for (let dz = -5; dz <= 4; dz++) {
+        for (let dx = -6; dx <= 6; dx++) {
+          const isWall = Math.abs(dx) === 6 || dz === -5 || dz === 4;
+          const isCorner = Math.abs(dx) === 6 && (dz === -5 || dz === 4);
+          const isDoor = dz === 4 && Math.abs(dx) <= 1;
+          for (let y = 1; y <= 6; y++) {
+            if (isWall && !(isDoor && y <= 2)) {
+              if (isCorner) setW(cx0 + dx, baseY + y, cz0 + dz, BlockId.DARK_OAK_LOG);
+              else if (y === 1) setW(cx0 + dx, baseY + y, cz0 + dz, pickMedievalBrick(cx0 + dx, y, cz0 + dz));
+              else if ((y === 3 || y === 4) && (dx === -3 || dx === 3 || dz === -1 || dz === 0)) {
+                setW(cx0 + dx, baseY + y, cz0 + dz, BlockId.GLASS);
+              } else {
+                setW(cx0 + dx, baseY + y, cz0 + dz, y === 5 ? BlockId.DARK_OAK_PLANKS : BlockId.SPRUCE_PLANKS);
+              }
+            } else {
+              setW(cx0 + dx, baseY + y, cz0 + dz, BlockId.AIR);
+            }
+          }
+        }
+      }
+      // Pitched gable roof
+      for (let r = 0; r <= 5; r++) {
+        for (let dx = -7; dx <= 7; dx++) {
+          setW(cx0 + dx, baseY + 6 + r, cz0 - 5 + r, BlockId.DARK_OAK_PLANKS);
+          setW(cx0 + dx, baseY + 6 + r, cz0 + 4 - r, BlockId.DARK_OAK_PLANKS);
+        }
+      }
+      // Warm interior bar, barrels, beds, lanterns & porch hay
+      for (let dx = -4; dx <= 4; dx++) setW(cx0 + dx, baseY + 1, cz0 - 2, BlockId.OAK_PLANKS);
+      setW(cx0 - 4, baseY + 1, cz0 - 4, BlockId.BARREL);
+      setW(cx0 - 3, baseY + 1, cz0 - 4, BlockId.BARREL);
+      setW(cx0 + 4, baseY + 1, cz0 - 4, BlockId.CRAFTING_TABLE);
+      setW(cx0 + 4, baseY + 1, cz0 + 2, BlockId.BED);
+      setW(cx0 - 4, baseY + 1, cz0 + 2, BlockId.CHEST);
+      setW(cx0, baseY + 4, cz0, BlockId.LANTERN);
+      setW(cx0 - 2, baseY + 2, cz0 + 5, BlockId.LANTERN);
+      setW(cx0 + 2, baseY + 2, cz0 + 5, BlockId.LANTERN);
+      setW(cx0 - 5, baseY + 1, cz0 + 6, BlockId.HAY_BALE);
+      setW(cx0 + 5, baseY + 1, cz0 + 6, BlockId.BELL);
+      return;
+    }
+
+    // Ancient Mossy Stone Shrine with Amethyst/Emerald Altar
+    for (let dz = -5; dz <= 5; dz++) {
+      for (let dx = -5; dx <= 5; dx++) {
+        fillGroundTo(cx0 + dx, cz0 + dz, baseY, BlockId.MOSSY_COBBLESTONE);
+        clearAbove(cx0 + dx, cz0 + dz, baseY + 1, baseY + 10);
+        const dist = Math.hypot(dx, dz);
+        if (dist <= 4.6) {
+          setW(cx0 + dx, baseY, cz0 + dz, dist < 2.2 ? BlockId.MOSSY_STONE_BRICKS : BlockId.MOSSY_COBBLESTONE);
+        }
+      }
+    }
+    const pillars: Array<[number, number]> = [[-3, -3], [3, -3], [-3, 3], [3, 3]];
+    for (const [px, pz] of pillars) {
+      for (let y = 1; y <= 5; y++) {
+        setW(cx0 + px, baseY + y, cz0 + pz, y === 5 ? BlockId.MOSSY_STONE_BRICKS : BlockId.STONE_BRICKS);
+      }
+      setW(cx0 + px, baseY + 6, cz0 + pz, BlockId.LANTERN);
+    }
+    for (let d = -3; d <= 3; d++) {
+      setW(cx0 + d, baseY + 5, cz0 - 3, BlockId.STONE_BRICKS);
+      setW(cx0 + d, baseY + 5, cz0 + 3, BlockId.STONE_BRICKS);
+      setW(cx0 - 3, baseY + 5, cz0 + d, BlockId.STONE_BRICKS);
+      setW(cx0 + 3, baseY + 5, cz0 + d, BlockId.STONE_BRICKS);
+    }
+    setW(cx0, baseY + 1, cz0, BlockId.EMERALD_BLOCK);
+    setW(cx0, baseY + 2, cz0, BlockId.AMETHYST_BLOCK);
+    setW(cx0, baseY + 3, cz0, BlockId.LANTERN);
     setW(cx0 - 1, baseY + 1, cz0 - 1, BlockId.CHEST);
-    setW(cx0 + 1, baseY + 1, cz0 - 1, BlockId.BARREL);
-    setW(cx0 + 2, baseY + 1, cz0 + 4, BlockId.HAY_BALE);
-    setW(cx0 - 2, baseY + 1, cz0 + 4, BlockId.JACK_O_LANTERN);
   }
 
   private tryStampChunkStructure(

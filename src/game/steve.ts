@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BbsBonePose, BbsSkinPreset } from './bbsTypes';
+import { BbsBoneId, BbsBonePose, BbsSkinPreset } from './bbsTypes';
 import { buildHeldItemMesh } from './models';
 import { NullableSlot } from './types';
 import { getCachedWebTextures, onWebTexturesReady } from './webTextures';
@@ -398,11 +398,12 @@ function draw64Or32SkinImage(ctx: CanvasRenderingContext2D, img: HTMLImageElemen
   ctx.clearRect(0, 0, 64, 64);
   const w = img.naturalWidth || img.width || 64;
   const h = img.naturalHeight || img.height || 64;
-  if (h <= 32) {
+  ctx.imageSmoothingEnabled = false;
+  if (Math.abs(w / Math.max(1, h) - 2) < 0.15) {
+    // Legacy 2:1 skin (64x32 or 128x64) -> duplicate right limbs onto left limbs
     ctx.drawImage(img, 0, 0, w, h, 0, 0, 64, 32);
-    // Duplicate Right Leg -> Left Leg & Right Arm -> Left Arm
-    ctx.drawImage(img, 0, (16 * h) / 32, (16 * w) / 64, (16 * h) / 32, 16, 48, 16, 16);
-    ctx.drawImage(img, (40 * w) / 64, (16 * h) / 32, (16 * w) / 64, (16 * h) / 32, 32, 48, 16, 16);
+    ctx.drawImage(img, 0, h * 0.5, w * 0.25, h * 0.5, 16, 48, 16, 16);
+    ctx.drawImage(img, w * (40 / 64), h * 0.5, w * 0.25, h * 0.5, 32, 48, 16, 16);
   } else {
     ctx.drawImage(img, 0, 0, w, h, 0, 0, 64, 64);
   }
@@ -421,6 +422,8 @@ export class SteveCharacterRig {
   private readonly leftLegPivot = new THREE.Group();
   private readonly heldMount = new THREE.Group();
   private readonly armorMeshes: THREE.Mesh[] = [];
+  private readonly boneMeshes: Record<BbsBoneId, THREE.Mesh> = {} as Record<BbsBoneId, THREE.Mesh>;
+  private readonly boneHighlightLine: THREE.LineSegments;
   private labelSprite: THREE.Sprite | null = null;
   private labelTexture: THREE.CanvasTexture | null = null;
   private currentLabel = '';
@@ -480,6 +483,8 @@ export class SteveCharacterRig {
     ]);
     const torsoMesh = new THREE.Mesh(torsoGeo, this.skinMaterial);
     torsoMesh.position.set(0, 6 * PX, 0);
+    torsoMesh.userData.bbsBone = 'torso';
+    this.boneMeshes.torso = torsoMesh;
     this.upperBodyPivot.add(torsoMesh);
 
     // Head (8x8x8 px) pivoted at neck (top of torso = +12px)
@@ -495,6 +500,8 @@ export class SteveCharacterRig {
     ]);
     const headMesh = new THREE.Mesh(headGeo, this.skinMaterial);
     headMesh.position.set(0, 4 * PX, 0);
+    headMesh.userData.bbsBone = 'head';
+    this.boneMeshes.head = headMesh;
     this.headPivot.add(headMesh);
     this.upperBodyPivot.add(this.headPivot);
 
@@ -511,6 +518,8 @@ export class SteveCharacterRig {
     ]);
     const rArmMesh = new THREE.Mesh(rArmGeo, this.skinMaterial);
     rArmMesh.position.set(0, -4 * PX, 0);
+    rArmMesh.userData.bbsBone = 'rightArm';
+    this.boneMeshes.rightArm = rArmMesh;
     this.rightArmPivot.add(rArmMesh);
     this.heldMount.position.set(0, -9.2 * PX, -2.4 * PX);
     this.heldMount.scale.setScalar(0.58);
@@ -530,6 +539,8 @@ export class SteveCharacterRig {
     ]);
     const lArmMesh = new THREE.Mesh(lArmGeo, this.skinMaterial);
     lArmMesh.position.set(0, -4 * PX, 0);
+    lArmMesh.userData.bbsBone = 'leftArm';
+    this.boneMeshes.leftArm = lArmMesh;
     this.leftArmPivot.add(lArmMesh);
     this.upperBodyPivot.add(this.leftArmPivot);
 
@@ -546,6 +557,8 @@ export class SteveCharacterRig {
     ]);
     const rLegMesh = new THREE.Mesh(rLegGeo, this.skinMaterial);
     rLegMesh.position.set(0, -6 * PX, 0);
+    rLegMesh.userData.bbsBone = 'rightLeg';
+    this.boneMeshes.rightLeg = rLegMesh;
     this.rightLegPivot.add(rLegMesh);
     this.bodyTiltGroup.add(this.rightLegPivot);
 
@@ -562,8 +575,24 @@ export class SteveCharacterRig {
     ]);
     const lLegMesh = new THREE.Mesh(lLegGeo, this.skinMaterial);
     lLegMesh.position.set(0, -6 * PX, 0);
+    lLegMesh.userData.bbsBone = 'leftLeg';
+    this.boneMeshes.leftLeg = lLegMesh;
     this.leftLegPivot.add(lLegMesh);
     this.bodyTiltGroup.add(this.leftLegPivot);
+
+    // Crisp selection outline shown on the active body part while animating
+    const hlGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1));
+    this.boneHighlightLine = new THREE.LineSegments(
+      hlGeo,
+      new THREE.LineBasicMaterial({
+        color: 0xf2b138,
+        depthTest: false,
+        transparent: true,
+        opacity: 0.92,
+      })
+    );
+    this.boneHighlightLine.renderOrder = 999;
+    this.boneHighlightLine.visible = false;
 
     // Optional Diamond Armor shell (toggled per BBS actor)
     const armorMat = new THREE.MeshStandardMaterial({
@@ -633,9 +662,9 @@ export class SteveCharacterRig {
     this.skinTexture.needsUpdate = true;
   }
 
-  public setSkin(preset: BbsSkinPreset, customDataUrl?: string): void {
+  public setSkin(preset: BbsSkinPreset, customDataUrl?: string, force = false): void {
     const nextUrl = customDataUrl ?? '';
-    if (preset === this.skinPreset && nextUrl === this.customSkinDataUrl) return;
+    if (!force && preset === this.skinPreset && nextUrl === this.customSkinDataUrl) return;
     this.skinPreset = preset;
     this.customSkinDataUrl = nextUrl;
 
@@ -647,11 +676,68 @@ export class SteveCharacterRig {
           this.redrawSkin();
         }
       };
+      img.onerror = () => {
+        if (this.skinPreset === 'custom' && this.customSkinDataUrl === nextUrl) {
+          this.customSkinImg = null;
+          this.skinPreset = 'steve';
+          this.redrawSkin();
+        }
+      };
       img.src = nextUrl;
       return;
     }
 
+    this.customSkinImg = null;
     this.redrawSkin();
+  }
+
+  public getBonePivot(bone: BbsBoneId): THREE.Group {
+    switch (bone) {
+      case 'head':
+        return this.headPivot;
+      case 'torso':
+        return this.upperBodyPivot;
+      case 'rightArm':
+        return this.rightArmPivot;
+      case 'leftArm':
+        return this.leftArmPivot;
+      case 'rightLeg':
+        return this.rightLegPivot;
+      case 'leftLeg':
+        return this.leftLegPivot;
+    }
+  }
+
+  public getRaycastMeshes(actorId?: string): THREE.Mesh[] {
+    const list = Object.values(this.boneMeshes);
+    if (actorId) {
+      for (const m of list) m.userData.bbsActorId = actorId;
+    }
+    return list;
+  }
+
+  public setSelectedBoneHighlight(bone: BbsBoneId | null): void {
+    if (!bone) {
+      this.boneHighlightLine.visible = false;
+      this.boneHighlightLine.parent?.remove(this.boneHighlightLine);
+      return;
+    }
+    const mesh = this.boneMeshes[bone];
+    if (!mesh) return;
+    if (this.boneHighlightLine.parent !== mesh) {
+      mesh.add(this.boneHighlightLine);
+    }
+    const sizeMap: Record<BbsBoneId, [number, number, number]> = {
+      head: [8.4 * PX, 8.4 * PX, 8.4 * PX],
+      torso: [8.4 * PX, 12.4 * PX, 4.4 * PX],
+      rightArm: [4.4 * PX, 12.4 * PX, 4.4 * PX],
+      leftArm: [4.4 * PX, 12.4 * PX, 4.4 * PX],
+      rightLeg: [4.4 * PX, 12.4 * PX, 4.4 * PX],
+      leftLeg: [4.4 * PX, 12.4 * PX, 4.4 * PX],
+    };
+    const [sx, sy, sz] = sizeMap[bone];
+    this.boneHighlightLine.scale.set(sx, sy, sz);
+    this.boneHighlightLine.visible = true;
   }
 
   public setArmorVisible(visible: boolean): void {
@@ -754,25 +840,70 @@ export class SteveCharacterRig {
     this.root.position.set(state.x, state.y, state.z);
     this.root.rotation.y = state.yaw;
 
-    // Direct BBS bone pose editor override
+    // Direct BBS bone pose editor override (rotation + position + scale per bone)
     if (state.poseOverride) {
       const p = state.poseOverride;
+      const bp = p.bonePos;
+      const bs = p.boneScale;
       const torsoPitch = p.torsoPitch ?? 0;
+      const torsoYaw = p.torsoYaw ?? 0;
+      const torsoRoll = p.torsoRoll ?? 0;
       const crouchHipShift = Math.max(0, -torsoPitch) * 3.8 * PX;
+
+      const addP = (bone: BbsBoneId, bx: number, by: number, bz: number): [number, number, number] => {
+        const o = bp?.[bone];
+        return o ? [bx + o[0], by + o[1], bz + o[2]] : [bx, by, bz];
+      };
+      const applyS = (bone: BbsBoneId, pivot: THREE.Group) => {
+        const s = bs?.[bone];
+        if (s) pivot.scale.set(s[0], s[1], s[2]);
+        else pivot.scale.set(1, 1, 1);
+      };
+
       this.bodyTiltGroup.position.set(0, 12 * PX + p.bodyY, 0);
       this.bodyTiltGroup.rotation.set(p.bodyPitch, p.bodyYaw, 0);
-      this.upperBodyPivot.rotation.set(torsoPitch, 0, 0);
-      this.upperBodyPivot.position.set(0, -Math.abs(torsoPitch) * 0.9 * PX, crouchHipShift);
-      this.headPivot.position.set(0, (12 - Math.max(0, -torsoPitch) * 1.4) * PX, 0);
+
+      const [tx, ty, tz] = addP('torso', 0, -Math.abs(torsoPitch) * 0.9 * PX, crouchHipShift);
+      this.upperBodyPivot.position.set(tx, ty, tz);
+      this.upperBodyPivot.rotation.set(torsoPitch, torsoYaw, torsoRoll);
+      applyS('torso', this.upperBodyPivot);
+
+      const [hx, hy, hz] = addP('head', 0, (12 - Math.max(0, -torsoPitch) * 1.4) * PX, 0);
+      this.headPivot.position.set(hx, hy, hz);
       this.headPivot.rotation.set(p.headPitch, p.headYaw, p.headRoll);
+      applyS('head', this.headPivot);
+
+      const [rax, ray, raz] = addP('rightArm', 6 * PX, 10 * PX, 0);
+      this.rightArmPivot.position.set(rax, ray, raz);
       this.rightArmPivot.rotation.set(p.rArmX, p.rArmY, p.rArmZ);
+      applyS('rightArm', this.rightArmPivot);
+
+      const [lax, lay, laz] = addP('leftArm', -6 * PX, 10 * PX, 0);
+      this.leftArmPivot.position.set(lax, lay, laz);
       this.leftArmPivot.rotation.set(p.lArmX, p.lArmY, p.lArmZ);
-      this.rightLegPivot.position.set(2 * PX, 0, crouchHipShift);
-      this.leftLegPivot.position.set(-2 * PX, 0, crouchHipShift);
+      applyS('leftArm', this.leftArmPivot);
+
+      const [rlx, rly, rlz] = addP('rightLeg', 2 * PX, 0, crouchHipShift);
+      this.rightLegPivot.position.set(rlx, rly, rlz);
       this.rightLegPivot.rotation.set(p.rLegX, 0, p.rLegZ);
+      applyS('rightLeg', this.rightLegPivot);
+
+      const [llx, lly, llz] = addP('leftLeg', -2 * PX, 0, crouchHipShift);
+      this.leftLegPivot.position.set(llx, lly, llz);
       this.leftLegPivot.rotation.set(p.lLegX, 0, p.lLegZ);
+      applyS('leftLeg', this.leftLegPivot);
       return;
     }
+
+    // Reset scales/rest positions when returning to normal animation mode
+    this.upperBodyPivot.scale.set(1, 1, 1);
+    this.headPivot.scale.set(1, 1, 1);
+    this.rightArmPivot.scale.set(1, 1, 1);
+    this.leftArmPivot.scale.set(1, 1, 1);
+    this.rightLegPivot.scale.set(1, 1, 1);
+    this.leftLegPivot.scale.set(1, 1, 1);
+    this.rightArmPivot.position.set(6 * PX, 10 * PX, 0);
+    this.leftArmPivot.position.set(-6 * PX, 10 * PX, 0);
 
     // Crouch / Sneak blend & swim / flight pitch lean
     const isFlying = Boolean(state.flying && !state.onGround && !state.inWater);

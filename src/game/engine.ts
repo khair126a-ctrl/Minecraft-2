@@ -1,11 +1,14 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { soundEngine } from './audio';
 import { BbsStudioManager } from './bbsManager';
 import {
   BbsActor,
+  BbsBoneId,
   BbsBonePose,
   BbsEmotePreset,
+  BbsGizmoMode,
   BbsProject,
   BbsSkinPreset,
   BbsStudioSnapshot,
@@ -251,9 +254,17 @@ export class VoxelGameEngine {
   private bbs!: BbsStudioManager;
   private onBbsUpdate: ((snapshot: BbsStudioSnapshot) => void) | null = null;
   private freeCamPos = new THREE.Vector3(8.5, 22, 12.5);
+  private freeCamVertBtn = 0; // -1 down, 0 neutral, +1 up (from HUD/mobile buttons)
   private bbsUiSyncTimer = 0;
   private videoRecorder: MediaRecorder | null = null;
   private videoChunks: Blob[] = [];
+  private boneGizmo!: TransformControls;
+  private boneGizmoDragging = false;
+  private readonly boneRaycaster = new THREE.Raycaster();
+  private readonly bonePointerNdc = new THREE.Vector2();
+  private mouseDownScreenX = 0;
+  private mouseDownScreenY = 0;
+  private applyingGizmoChange = false;
 
   // Input state
   private keys = new Set<string>();
@@ -431,8 +442,29 @@ export class VoxelGameEngine {
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
 
+    // 3D TransformControls gizmo for clicking & posing BBS actor body parts
+    this.boneGizmo = new TransformControls(this.camera, this.renderer.domElement);
+    this.boneGizmo.setSpace('local');
+    this.boneGizmo.setSize(0.75);
+    this.boneGizmo.enabled = false;
+    this.boneGizmo.getHelper().visible = false;
+    this.scene.add(this.boneGizmo.getHelper());
+    this.boneGizmo.addEventListener('dragging-changed', (event) => {
+      const dragging = Boolean((event as { value?: unknown }).value);
+      this.boneGizmoDragging = dragging;
+      if (dragging) {
+        this.draggingLook = false;
+        this.mouseLeftDown = false;
+      } else {
+        this.bbs?.emit();
+      }
+    });
+    this.boneGizmo.addEventListener('objectChange', () => {
+      this.handleBoneGizmoChange();
+    });
+
     // Warm/cool outdoor lighting rig with rich directional relief so PBR normals pop
-    this.scene.add(new THREE.AmbientLight(0xdcebff, 0.22));
+    this.scene.add(new THREE.AmbientLight(0xdcebff, 0.2));
 
     this.hemiLight = new THREE.HemisphereLight(0xa8deff, 0x4f4738, 0.92);
     this.scene.add(this.hemiLight);
@@ -596,25 +628,25 @@ export class VoxelGameEngine {
     this.opaqueMaterial = new THREE.MeshStandardMaterial({
       map: this.pbrAtlases.albedo,
       normalMap: this.pbrAtlases.normal,
-      normalScale: new THREE.Vector2(0.88, 0.88),
+      normalScale: new THREE.Vector2(0.72, 0.72),
       roughnessMap: this.pbrAtlases.roughness,
       roughness: 1.0,
-      metalness: 0.08,
+      metalness: 0.0,
       emissive: new THREE.Color(0xffffff),
       emissiveMap: this.pbrAtlases.emissive,
-      emissiveIntensity: 1.25,
-      envMapIntensity: 0.44,
+      emissiveIntensity: 0.88,
+      envMapIntensity: 0.36,
       vertexColors: true,
     });
     this.transparentMaterial = new THREE.MeshStandardMaterial({
       map: this.pbrAtlases.albedo,
       normalMap: this.pbrAtlases.normal,
-      normalScale: new THREE.Vector2(0.58, 0.58),
+      normalScale: new THREE.Vector2(0.5, 0.5),
       transparent: true,
       opacity: 0.72,
       roughness: 0.14,
-      metalness: 0.1,
-      envMapIntensity: 0.95,
+      metalness: 0.08,
+      envMapIntensity: 0.85,
       vertexColors: true,
       side: THREE.DoubleSide,
       depthWrite: false,
@@ -622,17 +654,17 @@ export class VoxelGameEngine {
     this.floraMaterial = new THREE.MeshStandardMaterial({
       map: this.pbrAtlases.albedo,
       normalMap: this.pbrAtlases.normal,
-      normalScale: new THREE.Vector2(0.45, 0.45),
+      normalScale: new THREE.Vector2(0.4, 0.4),
       emissive: new THREE.Color(0xffffff),
       emissiveMap: this.pbrAtlases.emissive,
-      emissiveIntensity: 1.15,
-      envMapIntensity: 0.32,
+      emissiveIntensity: 0.85,
+      envMapIntensity: 0.22,
       vertexColors: true,
       transparent: false,
       alphaTest: 0.45,
       depthWrite: true,
       side: THREE.DoubleSide,
-      roughness: 0.88,
+      roughness: 0.9,
       metalness: 0.0,
     });
 
@@ -1252,6 +1284,10 @@ export class VoxelGameEngine {
     this.keys.add(e.code);
 
     if (e.code === 'Space' && this.mode === 'playing') {
+      if (this.bbs?.open && this.bbs.freeCam) {
+        e.preventDefault();
+        return;
+      }
       if (!e.repeat && this.canFly) {
         const now = performance.now();
         if (now - this.lastSpaceTapMs < 300) {
@@ -1546,21 +1582,27 @@ export class VoxelGameEngine {
   private handleMouseDown(e: MouseEvent): void {
     if (this.mode !== 'playing') return;
     if (this.isTouchMouseBlocked(e)) return;
+    if (this.boneGizmoDragging || (this.boneGizmo?.enabled && this.boneGizmo.axis !== null)) return;
+
+    this.mouseDownScreenX = e.clientX;
+    this.mouseDownScreenY = e.clientY;
 
     const canvas = this.renderer.domElement;
     const isLocked = document.pointerLockElement === canvas;
+    const bbsOpenNoRec = Boolean(this.bbs?.open && !this.bbs.recordingReplay);
 
     if (!isLocked) {
       const isFinePointer = window.matchMedia?.('(pointer: fine)').matches ?? true;
-      if (isFinePointer && !this.isMobileDevice) {
+      // Avoid locking the pointer when interacting with BBS Studio actors/gizmo
+      if (isFinePointer && !this.isMobileDevice && !bbsOpenNoRec) {
         this.requestPointerLock();
       }
       if (e.button === 0) {
         this.draggingLook = true;
         this.lastDragX = e.clientX;
         this.lastDragY = e.clientY;
-        this.mouseLeftDown = true;
-      } else if (e.button === 2) {
+        this.mouseLeftDown = !bbsOpenNoRec;
+      } else if (e.button === 2 && !bbsOpenNoRec) {
         this.mouseRightJustPressed = true;
       }
       return;
@@ -1575,6 +1617,16 @@ export class VoxelGameEngine {
 
   private handleMouseUp(e: MouseEvent): void {
     if (e.button === 0) {
+      const moved = Math.hypot(e.clientX - this.mouseDownScreenX, e.clientY - this.mouseDownScreenY);
+      if (
+        moved < 6 &&
+        this.mode === 'playing' &&
+        this.bbs?.open &&
+        !this.bbs.recordingReplay &&
+        !this.boneGizmoDragging
+      ) {
+        this.tryPickActorBoneAtClient(e.clientX, e.clientY);
+      }
       this.mouseLeftDown = false;
       this.draggingLook = false;
       if (!this.touchMineDown) {
@@ -1582,6 +1634,32 @@ export class VoxelGameEngine {
         this.crackBox.visible = false;
       }
     }
+  }
+
+  private tryPickActorBoneAtClient(clientX: number, clientY: number): boolean {
+    if (!this.bbs) return false;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    this.bonePointerNdc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.boneRaycaster.setFromCamera(this.bonePointerNdc, this.camera);
+    const meshes = this.bbs.getAllActorRaycastMeshes();
+    if (meshes.length === 0) return false;
+    const hits = this.boneRaycaster.intersectObjects(meshes, false);
+    if (hits.length === 0) return false;
+    const hitObj = hits[0].object;
+    const actorId = hitObj.userData?.bbsActorId as string | undefined;
+    const bone = hitObj.userData?.bbsBone as BbsBoneId | undefined;
+    if (!actorId || !bone) return false;
+    this.bbs.selectActor(actorId);
+    this.bbs.setSelectedBone(bone);
+    if (this.bbs.activeTab !== 'animation') {
+      this.bbs.setTab('animation');
+    }
+    this.showToast(`Selected ${bone}`, 1.2);
+    return true;
   }
 
   private syncLookAngles(yaw: number, pitch: number): void {
@@ -2228,6 +2306,7 @@ export class VoxelGameEngine {
       }
 
       this.updateCameraTransform(dt);
+      this.syncBoneGizmo();
       this.entityManager.update(dt, this.world, this.playerPos);
       const streamCx = bbsFreeCam ? Math.floor(this.camera.position.x / CHUNK_SIZE) : pcx;
       const streamCz = bbsFreeCam ? Math.floor(this.camera.position.z / CHUNK_SIZE) : pcz;
@@ -2398,9 +2477,8 @@ export class VoxelGameEngine {
     }
 
     // Blend sky, clouds, fog & sunlight cleanly during rain or thunderstorm
-    const wetFactor = this.mode !== 'title' ? this.weatherIntensity : 0;
-    if (wetFactor > 0.01) {
-      const w = wetFactor;
+    if (this.mode !== 'title' && this.weatherIntensity > 0.01) {
+      const w = this.weatherIntensity;
       const isThunder = this.weather === 'thunder';
       _cFogTarget.lerp(isThunder ? _cSkyThunder : _cSkyRain, w * (isThunder ? 0.92 : 0.82));
       _cZenithTarget.lerp(
@@ -2415,15 +2493,23 @@ export class VoxelGameEngine {
       this.sunDisc.visible = this.sunDisc.visible && w < 0.7;
     }
 
+    // Scale IBL environment light down at night so blocks never glow in the dark!
+    const daylight = Math.max(0, Math.min(1, 1 - nightStarOpacity * 1.15));
+    const wetFactor = this.mode !== 'title' ? this.weatherIntensity : 0;
+    this.scene.environmentIntensity = Math.max(0.03, daylight * 0.40 * (1 - wetFactor * 0.35));
+
     // Dynamic damp-surface wetness in rain (zero shader recompile, zero FPS cost!)
     if (this.opaqueMaterial) {
-      this.opaqueMaterial.roughness = 1.0 - wetFactor * 0.32;
-      this.opaqueMaterial.envMapIntensity = 0.44 + wetFactor * 0.34;
+      this.opaqueMaterial.roughness = 1.0 - wetFactor * 0.28;
+      this.opaqueMaterial.envMapIntensity = daylight * (0.36 + wetFactor * 0.28) + 0.04;
     }
     if (this.transparentMaterial) {
       const shimmer = Math.sin(this.lastElapsedSec * 2.1) * 0.025;
       this.transparentMaterial.roughness = 0.14 - wetFactor * 0.06 + shimmer;
-      this.transparentMaterial.envMapIntensity = 0.95 + wetFactor * 0.25;
+      this.transparentMaterial.envMapIntensity = daylight * (0.85 + wetFactor * 0.2) + 0.06;
+    }
+    if (this.floraMaterial) {
+      this.floraMaterial.envMapIntensity = daylight * 0.22 + 0.02;
     }
 
     if (this.lightningFlash > 0.02) {
@@ -2844,13 +2930,13 @@ export class VoxelGameEngine {
       (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
       (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
     const keyVert =
-      (this.keys.has('Space') || this.touchJumpHeld ? 1 : 0) -
-      (this.keys.has('KeyC') || this.touchCrouchActive ? 1 : 0);
+      (this.keys.has('Space') || this.keys.has('KeyE') || this.touchJumpHeld || this.freeCamVertBtn > 0 ? 1 : 0) -
+      (this.keys.has('KeyC') || this.keys.has('KeyQ') || this.touchCrouchActive || this.freeCamVertBtn < 0 ? 1 : 0);
 
     const forwardInput = THREE.MathUtils.clamp(keyForward + this.touchMoveY, -1, 1);
     const strafeInput = THREE.MathUtils.clamp(keyStrafe + this.touchMoveX, -1, 1);
     const sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchSprint;
-    const speed = sprinting ? 11.5 : 6.0;
+    const speed = sprinting ? 14.0 : 7.5;
 
     this.getPlayerAimDirection(_vRayDir);
     _vRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).normalize();
@@ -3017,16 +3103,48 @@ export class VoxelGameEngine {
 
     if (this.mouseLeftDown || this.touchMineDown) {
       if (this.hitSoundCooldown <= 0) {
-        const poke = this.entityManager.pokeMobAtRay(_vEyeOrigin, _vRayDir);
+        const itemId = heldItem?.itemId;
+        const dmg =
+          itemId === 'diamond_sword' ? 7 :
+          itemId === 'iron_sword' ? 6 :
+          itemId === 'stone_sword' ? 5 :
+          itemId === 'wood_sword' || itemId === 'gold_sword' ? 4 :
+          itemId === 'diamond_axe' ? 6 :
+          itemId === 'iron_axe' ? 5 :
+          itemId === 'stone_axe' ? 4 :
+          itemId === 'wood_axe' || itemId === 'gold_axe' ? 3 :
+          2;
+        const poke = this.entityManager.pokeMobAtRay(_vEyeOrigin, _vRayDir, 4.2, dmg);
         if (poke.hit) {
           this.swingTimer = 0.85;
-          this.hitSoundCooldown = 0.35;
+          this.hitSoundCooldown = 0.32;
           soundEngine.playMobHit();
+          const drops: string[] = [];
           if (poke.woolDropped > 0) {
             this.inventory.addItem('white_wool', poke.woolDropped);
-            soundEngine.playItemPop(0.08);
+            drops.push(`+${poke.woolDropped} Wool`);
+          }
+          if (poke.meatDropped > 0) {
+            this.inventory.addItem('cooked_beef', poke.meatDropped);
+            drops.push(`+${poke.meatDropped} Steak`);
+          }
+          if (poke.leatherDropped > 0) {
+            this.inventory.addItem('leather', poke.leatherDropped);
+            drops.push(`+${poke.leatherDropped} Leather`);
+          }
+          if (poke.killed && poke.pos) {
+            this.spawnBlockParticles(
+              Math.floor(poke.pos.x),
+              Math.floor(poke.pos.y + 0.5),
+              Math.floor(poke.pos.z),
+              BlockId.WHITE_WOOL,
+              10
+            );
+            soundEngine.playItemPop(0.06);
+          }
+          if (drops.length > 0) {
             this.refreshHeldModel();
-            this.showToast(`Collected +${poke.woolDropped} White Wool`, 2.0);
+            this.showToast(drops.join(' · '), 2.0);
           }
           return;
         }
@@ -3442,8 +3560,148 @@ export class VoxelGameEngine {
     this.showToast('Pose keyframe saved', 1.6);
   }
 
+  public bbsDeletePoseKeyframe(id: string): void {
+    this.bbs?.deletePoseKeyframeForSelected(id);
+  }
+
   public bbsClearPoseKeyframes(): void {
     this.bbs?.clearPoseKeyframesForSelected();
+  }
+
+  public bbsSetSelectedBone(bone: BbsBoneId): void {
+    this.bbs?.setSelectedBone(bone);
+    this.syncBoneGizmo();
+  }
+
+  public bbsSetGizmoMode(mode: BbsGizmoMode): void {
+    this.bbs?.setGizmoMode(mode);
+    this.syncBoneGizmo();
+  }
+
+  public bbsResetBone(bone: BbsBoneId): void {
+    this.bbs?.resetBoneForSelected(bone);
+    this.syncBoneGizmo();
+  }
+
+  public bbsUpdateBoneVector(kind: 'pos' | 'scale', bone: BbsBoneId, vec: [number, number, number]): void {
+    this.bbs?.updateSelectedBoneVector(kind, bone, vec);
+  }
+
+  public setFreeCamVertButton(dir: -1 | 0 | 1): void {
+    this.freeCamVertBtn = dir;
+  }
+
+  public notifyStatusToast(message: string, duration = 2.0): void {
+    this.showToast(message, duration);
+  }
+
+  private getBoneRestPos(bone: BbsBoneId, pose: BbsBonePose): [number, number, number] {
+    const PX = 1.95 / 32;
+    const torsoPitch = pose.torsoPitch ?? 0;
+    const crouchHipShift = Math.max(0, -torsoPitch) * 3.8 * PX;
+    switch (bone) {
+      case 'torso':
+        return [0, -Math.abs(torsoPitch) * 0.9 * PX, crouchHipShift];
+      case 'head':
+        return [0, (12 - Math.max(0, -torsoPitch) * 1.4) * PX, 0];
+      case 'rightArm':
+        return [6 * PX, 10 * PX, 0];
+      case 'leftArm':
+        return [-6 * PX, 10 * PX, 0];
+      case 'rightLeg':
+        return [2 * PX, 0, crouchHipShift];
+      case 'leftLeg':
+        return [-2 * PX, 0, crouchHipShift];
+    }
+  }
+
+  private syncBoneGizmo(): void {
+    if (!this.boneGizmo || !this.bbs) return;
+    const show =
+      this.mode === 'playing' &&
+      this.bbs.open &&
+      this.bbs.activeTab === 'animation' &&
+      !this.bbs.playing &&
+      !this.bbs.recordingReplay &&
+      Boolean(this.bbs.selectedActorId);
+
+    const helper = this.boneGizmo.getHelper();
+    if (!show) {
+      if (this.boneGizmo.object) this.boneGizmo.detach();
+      this.boneGizmo.enabled = false;
+      helper.visible = false;
+      return;
+    }
+
+    const rig = this.bbs.getActorRig(this.bbs.selectedActorId);
+    const pivot = rig?.getBonePivot(this.bbs.selectedBone) ?? null;
+    if (!pivot) {
+      if (this.boneGizmo.object) this.boneGizmo.detach();
+      this.boneGizmo.enabled = false;
+      helper.visible = false;
+      return;
+    }
+
+    this.applyingGizmoChange = true;
+    this.boneGizmo.setMode(this.bbs.gizmoMode);
+    this.boneGizmo.setSpace('local');
+    if (this.boneGizmo.object !== pivot) {
+      this.boneGizmo.attach(pivot);
+    }
+    this.boneGizmo.enabled = true;
+    helper.visible = true;
+    this.applyingGizmoChange = false;
+  }
+
+  private handleBoneGizmoChange(): void {
+    if (this.applyingGizmoChange || !this.bbs || !this.boneGizmo.object) return;
+    const actor = this.bbs.getSelectedActor();
+    if (!actor) return;
+    const bone = this.bbs.selectedBone;
+    const obj = this.boneGizmo.object;
+    const mode = this.bbs.gizmoMode;
+
+    if (mode === 'rotate') {
+      const rx = THREE.MathUtils.clamp(obj.rotation.x, -Math.PI, Math.PI);
+      const ry = THREE.MathUtils.clamp(obj.rotation.y, -Math.PI, Math.PI);
+      const rz = THREE.MathUtils.clamp(obj.rotation.z, -Math.PI, Math.PI);
+      if (bone === 'head') {
+        this.bbs.updateSelectedBonePoseDirect({ headPitch: rx, headYaw: ry, headRoll: rz });
+      } else if (bone === 'torso') {
+        this.bbs.updateSelectedBonePoseDirect({ torsoPitch: rx, torsoYaw: ry, torsoRoll: rz });
+      } else if (bone === 'rightArm') {
+        this.bbs.updateSelectedBonePoseDirect({ rArmX: rx, rArmY: ry, rArmZ: rz });
+      } else if (bone === 'leftArm') {
+        this.bbs.updateSelectedBonePoseDirect({ lArmX: rx, lArmY: ry, lArmZ: rz });
+      } else if (bone === 'rightLeg') {
+        this.bbs.updateSelectedBonePoseDirect({ rLegX: rx, rLegZ: rz });
+      } else if (bone === 'leftLeg') {
+        this.bbs.updateSelectedBonePoseDirect({ lLegX: rx, lLegZ: rz });
+      }
+    } else if (mode === 'translate') {
+      const [bx, by, bz] = this.getBoneRestPos(bone, actor.customPose);
+      this.bbs.updateSelectedBoneVector(
+        'pos',
+        bone,
+        [
+          THREE.MathUtils.clamp(obj.position.x - bx, -1.5, 1.5),
+          THREE.MathUtils.clamp(obj.position.y - by, -1.5, 1.5),
+          THREE.MathUtils.clamp(obj.position.z - bz, -1.5, 1.5),
+        ],
+        false
+      );
+    } else if (mode === 'scale') {
+      this.bbs.updateSelectedBoneVector(
+        'scale',
+        bone,
+        [
+          THREE.MathUtils.clamp(obj.scale.x, 0.25, 3.0),
+          THREE.MathUtils.clamp(obj.scale.y, 0.25, 3.0),
+          THREE.MathUtils.clamp(obj.scale.z, 0.25, 3.0),
+        ],
+        false
+      );
+    }
   }
 
   public bbsDuplicateActor(id: string): void {
@@ -3698,6 +3956,7 @@ export class VoxelGameEngine {
     document.removeEventListener('pointerlockchange', this.boundPointerLockChange);
 
     this.clearAllChunkMeshes();
+    this.boneGizmo?.dispose();
     this.entityManager?.dispose();
     this.steveRig?.dispose();
     this.bbs?.dispose();

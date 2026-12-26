@@ -131,6 +131,30 @@ const SETTLEMENT_OPTIONS: Array<{
     desc: 'Timber sails, grain ring & lantern tower',
     dot: 'bg-[#E5D388]',
   },
+  {
+    id: 'pyramid',
+    label: 'Desert Pyramid',
+    desc: 'Sandstone temple, twin towers & gold shrine',
+    dot: 'bg-[#E5C97A]',
+  },
+  {
+    id: 'tower',
+    label: 'Watchtower Outpost',
+    desc: 'Stone lookout tower & iron bar windows',
+    dot: 'bg-[#7A8496]',
+  },
+  {
+    id: 'tavern',
+    label: 'Medieval Tavern',
+    desc: 'Warm timber inn with porch & barrels',
+    dot: 'bg-[#B87344]',
+  },
+  {
+    id: 'shrine',
+    label: 'Ancient Shrine',
+    desc: 'Mossy stone altar with emerald & amethyst',
+    dot: 'bg-[#45C77B]',
+  },
 ];
 
 const COMMAND_LIST = [

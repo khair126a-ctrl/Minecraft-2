@@ -27,6 +27,12 @@ export interface AnimalMobEntity {
   stateTimer: number;
   fleeTimer: number;
   hurtTimer: number;
+  hp: number;
+  maxHp: number;
+  dying: boolean;
+  deathTimer: number;
+  meshes: THREE.Mesh[];
+  isHurtMat: boolean;
   walkPhase: number;
   soundCooldown: number;
 }
@@ -540,6 +546,9 @@ export class EntityManager {
   private readonly matPig: THREE.MeshStandardMaterial;
   private readonly matCow: THREE.MeshStandardMaterial;
   private readonly matSheep: THREE.MeshStandardMaterial;
+  private readonly hurtMatPig: THREE.MeshStandardMaterial;
+  private readonly hurtMatCow: THREE.MeshStandardMaterial;
+  private readonly hurtMatSheep: THREE.MeshStandardMaterial;
   private readonly geos: Record<AnimalKind, SpeciesGeometries>;
 
   constructor(scene: THREE.Scene) {
@@ -564,6 +573,20 @@ export class EntityManager {
       roughness: 0.9,
       metalness: 0.01,
     });
+
+    // Shared Minecraft-style red damage flash materials (zero per-mob allocations)
+    const makeHurtMat = (map: THREE.CanvasTexture) =>
+      new THREE.MeshStandardMaterial({
+        map,
+        color: new THREE.Color(0xff5a5a),
+        emissive: new THREE.Color(0xc81414),
+        emissiveIntensity: 0.72,
+        roughness: 0.82,
+        metalness: 0.0,
+      });
+    this.hurtMatPig = makeHurtMat(this.texPig);
+    this.hurtMatCow = makeHurtMat(this.texCow);
+    this.hurtMatSheep = makeHurtMat(this.texSheep);
 
     const pigBodyRect: TexRect = { x: 0, y: 0, w: 16, h: 16 };
     const pigSideHeadRect: TexRect = { x: 24, y: 0, w: 8, h: 8 };
@@ -867,6 +890,12 @@ export class EntityManager {
       }
     }
 
+    const meshes: THREE.Mesh[] = [];
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) meshes.push(obj);
+    });
+    const maxHp = kind === 'sheep' ? 8 : 10;
+
     return {
       id: '',
       type: 'mob',
@@ -888,9 +917,29 @@ export class EntityManager {
       stateTimer: 1,
       fleeTimer: 0,
       hurtTimer: 0,
+      hp: maxHp,
+      maxHp,
+      dying: false,
+      deathTimer: 0,
+      meshes,
+      isHurtMat: false,
       walkPhase: 0,
       soundCooldown: 6,
     };
+  }
+
+  private setMobHurtMaterial(mob: AnimalMobEntity, hurt: boolean): void {
+    if (mob.isHurtMat === hurt) return;
+    mob.isHurtMat = hurt;
+    const mat =
+      mob.kind === 'pig'
+        ? hurt ? this.hurtMatPig : this.matPig
+        : mob.kind === 'cow'
+          ? hurt ? this.hurtMatCow : this.matCow
+          : hurt ? this.hurtMatSheep : this.matSheep;
+    for (const m of mob.meshes) {
+      m.material = mat;
+    }
   }
 
   private acquireEntity(kind: AnimalKind): AnimalMobEntity {
@@ -899,8 +948,14 @@ export class EntityManager {
     entity.active = true;
     entity.sheared = false;
     entity.regrowTimer = 0;
+    entity.hp = entity.maxHp;
+    entity.dying = false;
+    entity.deathTimer = 0;
+    entity.hurtTimer = 0;
+    this.setMobHurtMaterial(entity, false);
     if (entity.woolGroup) entity.woolGroup.visible = true;
     entity.root.scale.set(1, 1, 1);
+    entity.root.rotation.set(0, 0, 0);
     this.scene.add(entity.root);
     return entity;
   }
@@ -1076,34 +1131,65 @@ export class EntityManager {
   public pokeMobAtRay(
     origin: THREE.Vector3,
     dir: THREE.Vector3,
-    maxDist = 3.8
-  ): { hit: boolean; woolDropped: number; kind?: AnimalKind } {
+    maxDist = 4.2,
+    damage = 2
+  ): {
+    hit: boolean;
+    killed: boolean;
+    woolDropped: number;
+    meatDropped: number;
+    leatherDropped: number;
+    kind?: AnimalKind;
+    pos?: THREE.Vector3;
+  } {
     let closest: AnimalMobEntity | null = null;
     let bestDist = maxDist;
 
     for (const mob of this.entities) {
+      if (mob.dying) continue;
       _rayDelta.set(mob.pos.x, mob.pos.y + 0.65, mob.pos.z).sub(origin);
       const proj = _rayDelta.dot(dir);
       if (proj < 0.2 || proj > bestDist) continue;
       const perpSq = _rayDelta.lengthSq() - proj * proj;
-      if (perpSq < 0.64) {
+      if (perpSq < 0.68) {
         bestDist = proj;
         closest = mob;
       }
     }
 
-    if (!closest) return { hit: false, woolDropped: 0 };
-    closest.vel.x = dir.x * 5.0;
-    closest.vel.z = dir.z * 5.0;
+    if (!closest) {
+      return { hit: false, killed: false, woolDropped: 0, meatDropped: 0, leatherDropped: 0 };
+    }
+    closest.vel.x = dir.x * 5.2;
+    closest.vel.z = dir.z * 5.2;
     closest.vel.y = 4.4;
     closest.aiState = 'flee';
     closest.fleeTimer = 3.2;
     closest.hurtTimer = 0.28;
     closest.stateTimer = 3.2;
     closest.targetYaw = Math.atan2(dir.x, dir.z);
+    closest.hp = Math.max(0, closest.hp - Math.max(1, damage));
+    this.setMobHurtMaterial(closest, true);
 
     let woolDropped = 0;
-    if (closest.kind === 'sheep' && !closest.sheared) {
+    let meatDropped = 0;
+    let leatherDropped = 0;
+    let killed = false;
+
+    if (closest.hp <= 0) {
+      killed = true;
+      closest.dying = true;
+      closest.deathTimer = 0.55;
+      closest.hurtTimer = 0.55;
+      meatDropped = 1 + (Math.random() < 0.5 ? 1 : 0);
+      if (closest.kind === 'cow') {
+        leatherDropped = 1 + (Math.random() < 0.45 ? 1 : 0);
+      } else if (closest.kind === 'sheep' && !closest.sheared) {
+        closest.sheared = true;
+        if (closest.woolGroup) closest.woolGroup.visible = false;
+        woolDropped = 1;
+      }
+    } else if (closest.kind === 'sheep' && !closest.sheared) {
       closest.sheared = true;
       closest.regrowTimer = 35;
       if (closest.woolGroup) closest.woolGroup.visible = false;
@@ -1111,7 +1197,15 @@ export class EntityManager {
     }
 
     soundEngine.playMobSound(closest.kind);
-    return { hit: true, woolDropped, kind: closest.kind };
+    return {
+      hit: true,
+      killed,
+      woolDropped,
+      meatDropped,
+      leatherDropped,
+      kind: closest.kind,
+      pos: closest.pos.clone(),
+    };
   }
 
   public update(dt: number, world: VoxelWorld, playerPos: THREE.Vector3): void {
@@ -1128,6 +1222,31 @@ export class EntityManager {
         continue;
       }
       mob.chunkKey = chunkKey(curCx, curCz);
+
+      // Handle Minecraft-style death fall animation (red flash + tip sideways)
+      if (mob.dying) {
+        mob.deathTimer -= dt;
+        this.setMobHurtMaterial(mob, true);
+        const fallProgress = THREE.MathUtils.clamp(1 - mob.deathTimer / 0.55, 0, 1);
+        const eased = fallProgress * fallProgress;
+        mob.vel.y -= 20 * dt;
+        mob.pos.y += mob.vel.y * dt;
+        const groundY = this.getLocalGroundY(world, mob.pos.x, mob.pos.y, mob.pos.z);
+        if (mob.pos.y <= groundY) {
+          mob.pos.y = groundY;
+          mob.vel.y = 0;
+        }
+        mob.pos.x += mob.vel.x * dt;
+        mob.pos.z += mob.vel.z * dt;
+        mob.vel.x *= Math.exp(-7 * dt);
+        mob.vel.z *= Math.exp(-7 * dt);
+        mob.root.position.set(mob.pos.x, mob.pos.y + eased * 0.25, mob.pos.z);
+        mob.root.rotation.set(0, mob.yaw, eased * (Math.PI / 2));
+        if (mob.deathTimer <= 0) {
+          this.despawnAtIndex(i);
+        }
+        continue;
+      }
 
       if (mob.kind === 'sheep' && mob.sheared) {
         mob.regrowTimer -= dt;
@@ -1152,9 +1271,11 @@ export class EntityManager {
 
       if (mob.hurtTimer > 0) {
         mob.hurtTimer = Math.max(0, mob.hurtTimer - dt);
+        this.setMobHurtMaterial(mob, true);
         const s = 1 + Math.sin((mob.hurtTimer / 0.28) * Math.PI) * 0.14;
         mob.root.scale.set(s, 1 / Math.sqrt(s), s);
       } else {
+        this.setMobHurtMaterial(mob, false);
         mob.root.scale.set(1, 1, 1);
       }
 
@@ -1318,6 +1439,9 @@ export class EntityManager {
     this.matPig.dispose();
     this.matCow.dispose();
     this.matSheep.dispose();
+    this.hurtMatPig.dispose();
+    this.hurtMatCow.dispose();
+    this.hurtMatSheep.dispose();
     this.texPig.dispose();
     this.texCow.dispose();
     this.texSheep.dispose();

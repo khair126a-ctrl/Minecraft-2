@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Camera,
+  Check,
   ChevronDown,
   ChevronUp,
   Circle,
@@ -11,10 +14,15 @@ import {
   Film,
   FolderOpen,
   LocateFixed,
+  Maximize2,
+  Move,
   Pause,
+  Pencil,
   Play,
   Plus,
   RotateCcw,
+  RotateCw,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Trash2,
@@ -25,14 +33,17 @@ import {
   X,
 } from 'lucide-react';
 import {
+  BBS_BONE_LIST,
   BBS_HELD_ITEMS,
   BBS_POSE_PRESETS,
   BBS_SKIN_PRESETS,
   BbsActor,
   BbsAspectGuide,
+  BbsBoneId,
   BbsBonePose,
   BbsCameraInterp,
   BbsEmotePreset,
+  BbsGizmoMode,
   BbsProject,
   BbsSkinPreset,
   BbsStudioSnapshot,
@@ -81,7 +92,12 @@ export interface BbsStudioActions {
   onUpdateActor: (id: string, patch: Partial<BbsActor>) => void;
   onApplyEmote: (emote: BbsEmotePreset) => void;
   onUpdateBone: (key: keyof BbsBonePose, value: number) => void;
+  onSetSelectedBone: (bone: BbsBoneId) => void;
+  onSetGizmoMode: (mode: BbsGizmoMode) => void;
+  onUpdateBoneVector: (kind: 'pos' | 'scale', bone: BbsBoneId, vec: [number, number, number]) => void;
+  onResetBone: (bone: BbsBoneId) => void;
   onAddPoseKeyframe: () => void;
+  onDeletePoseKeyframe: (id: string) => void;
   onClearPoseKeyframes: () => void;
   onDuplicateActor: (id: string) => void;
   onDeleteActor: (id: string) => void;
@@ -96,6 +112,8 @@ export interface BbsStudioActions {
   onGenerateCameraMove: (kind: 'orbit' | 'dolly' | 'crane') => void;
   onTakeSnapshot: () => void;
   onToggleVideoRecording: () => void;
+  onFreeCamVert: (dir: -1 | 0 | 1) => void;
+  onNotifyToast: (msg: string) => void;
 }
 
 interface BbsStudioOverlayProps {
@@ -192,6 +210,8 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
   const [newProjectName, setNewProjectName] = useState('');
   const [firstProjectName, setFirstProjectName] = useState('');
   const [renameDraft, setRenameDraft] = useState(project.name);
+  const [renamingActorId, setRenamingActorId] = useState<string | null>(null);
+  const [actorRenameDraft, setActorRenameDraft] = useState('');
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const skinInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -219,20 +239,58 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
   };
 
   const handleSkinUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!selectedActor) return;
+    const targetActor = selectedActor;
     const file = e.target.files?.[0];
-    if (!file) return;
+    e.target.value = '';
+    if (!targetActor || !file) return;
+
     const reader = new FileReader();
+    reader.onerror = () => actions.onNotifyToast('Could not read skin file');
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        actions.onUpdateActor(selectedActor.id, {
-          skin: 'custom',
-          customSkinDataUrl: reader.result,
-        });
-      }
+      if (typeof reader.result !== 'string') return;
+      const img = new Image();
+      img.onerror = () => actions.onNotifyToast('Invalid skin image');
+      img.onload = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = 64;
+          canvas.height = 64;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('no ctx');
+          ctx.imageSmoothingEnabled = false;
+          const w = img.naturalWidth || img.width || 64;
+          const h = img.naturalHeight || img.height || 64;
+          if (Math.abs(w / Math.max(1, h) - 2) < 0.15) {
+            ctx.drawImage(img, 0, 0, w, h, 0, 0, 64, 32);
+            ctx.drawImage(img, 0, h * 0.5, w * 0.25, h * 0.5, 16, 48, 16, 16);
+            ctx.drawImage(img, w * (40 / 64), h * 0.5, w * 0.25, h * 0.5, 32, 48, 16, 16);
+          } else {
+            ctx.drawImage(img, 0, 0, w, h, 0, 0, 64, 64);
+          }
+          const normalizedUrl = canvas.toDataURL('image/png');
+          actions.onUpdateActor(targetActor.id, {
+            skin: 'custom',
+            customSkinDataUrl: normalizedUrl,
+          });
+          actions.onNotifyToast(`Updated skin for ${targetActor.name}`);
+        } catch {
+          actions.onUpdateActor(targetActor.id, {
+            skin: 'custom',
+            customSkinDataUrl: reader.result as string,
+          });
+        }
+      };
+      img.src = reader.result;
     };
     reader.readAsDataURL(file);
-    e.target.value = '';
+  };
+
+  const commitActorRename = (actorId: string) => {
+    const clean = actorRenameDraft.trim().slice(0, 28);
+    if (clean) {
+      actions.onUpdateActor(actorId, { name: clean });
+    }
+    setRenamingActorId(null);
   };
 
   // First-project onboarding prompt when Studio has no saved projects yet
@@ -375,6 +433,7 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
     { id: 'projects', label: 'Projects', icon: <FolderOpen className="w-3.5 h-3.5" /> },
     { id: 'actors', label: 'Actors', icon: <Users className="w-3.5 h-3.5" /> },
     { id: 'model', label: 'Model', icon: <Sparkles className="w-3.5 h-3.5" /> },
+    { id: 'animation', label: 'Animate', icon: <SlidersHorizontal className="w-3.5 h-3.5" /> },
     { id: 'camera', label: 'Camera', icon: <Camera className="w-3.5 h-3.5" /> },
   ];
 
@@ -392,7 +451,7 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
       <input
         ref={skinInputRef}
         type="file"
-        accept="image/png"
+        accept="image/*"
         className="hidden"
         onChange={handleSkinUpload}
       />
@@ -455,17 +514,52 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
 
           <button
             type="button"
-            onClick={() => actions.onSetFreeCam(!bbs.freeCam)}
+            onClick={() => {
+              const next = !bbs.freeCam;
+              actions.onSetFreeCam(next);
+              if (next && bbs.drawerExpanded && (window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 900)) {
+                actions.onSetDrawerExpanded(false);
+              }
+            }}
             className={`inline-flex items-center gap-1 px-2 py-1.5 rounded border text-[11px] font-semibold cursor-pointer shrink-0 ${
               bbs.freeCam
                 ? 'bg-[#2A3328] border-[#5B9A47] text-[#8DE276]'
                 : 'bg-[#1D222B] hover:bg-[#272D38] border-[#3A4250] text-[#D7DDE6]'
             }`}
-            title="Toggle Free Camera"
+            title="Toggle Free Camera (WASD move, E/Space up, Q/C down)"
           >
             <Video className="w-3.5 h-3.5" />
             <span className="hidden @xl:inline">FreeCam</span>
           </button>
+
+          {bbs.freeCam && (
+            <div className="inline-flex items-center gap-0.5 shrink-0" data-no-ui-sound="true">
+              <button
+                type="button"
+                onMouseDown={() => actions.onFreeCamVert(1)}
+                onMouseUp={() => actions.onFreeCamVert(0)}
+                onMouseLeave={() => actions.onFreeCamVert(0)}
+                onTouchStart={(e) => { e.preventDefault(); actions.onFreeCamVert(1); }}
+                onTouchEnd={() => actions.onFreeCamVert(0)}
+                className="p-1.5 rounded bg-[#152836] hover:bg-[#1E3B50] border border-[#5BAFE0]/70 text-[#8FD8FF] cursor-pointer"
+                title="Fly Up (Space / E)"
+              >
+                <ArrowUp className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onMouseDown={() => actions.onFreeCamVert(-1)}
+                onMouseUp={() => actions.onFreeCamVert(0)}
+                onMouseLeave={() => actions.onFreeCamVert(0)}
+                onTouchStart={(e) => { e.preventDefault(); actions.onFreeCamVert(-1); }}
+                onTouchEnd={() => actions.onFreeCamVert(0)}
+                className="p-1.5 rounded bg-[#152836] hover:bg-[#1E3B50] border border-[#5BAFE0]/70 text-[#8FD8FF] cursor-pointer"
+                title="Fly Down (C / Q)"
+              >
+                <ArrowDown className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           <button
             type="button"
@@ -774,6 +868,7 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                     ) : (
                       project.actors.map((a) => {
                         const sel = a.id === bbs.selectedActorId;
+                        const isRenaming = renamingActorId === a.id;
                         return (
                           <div
                             key={a.id}
@@ -783,50 +878,97 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                                 : 'bg-[#1A1E25] border-[#2C3340]'
                             }`}
                           >
-                            <button
-                              type="button"
-                              onClick={() => actions.onSelectActor(a.id)}
-                              className="flex-1 min-w-0 text-left cursor-pointer"
-                            >
-                              <div className="text-[11px] font-semibold text-[#F4F1EA] truncate">
-                                {a.name}
+                            {isRenaming ? (
+                              <div className="flex-1 min-w-0 flex items-center gap-1">
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={actorRenameDraft}
+                                  maxLength={28}
+                                  onChange={(e) => setActorRenameDraft(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') commitActorRename(a.id);
+                                    if (e.key === 'Escape') setRenamingActorId(null);
+                                  }}
+                                  className="flex-1 min-w-0 px-1.5 py-0.5 rounded bg-[#101318] border border-[#F2B138] text-[11px] text-[#F4F1EA]"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => commitActorRename(a.id)}
+                                  className="p-1 rounded bg-[#2A3B26] border border-[#5B9A47] text-[#8DE276] cursor-pointer"
+                                  title="Save Name"
+                                >
+                                  <Check className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setRenamingActorId(null)}
+                                  className="p-1 rounded bg-[#272D38] text-[#9BA5B4] cursor-pointer"
+                                  title="Cancel"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
                               </div>
-                              <div className="text-[9px] font-mono text-[#8B95A5]">
-                                {a.skin} · {a.scale.toFixed(1)}x{a.replayId ? ' · replay' : ''}
-                              </div>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => actions.onUpdateActor(a.id, { visible: !a.visible })}
-                              className="p-1 rounded hover:bg-[#2A313E] text-[#9BA5B4] cursor-pointer"
-                              title="Toggle Visibility"
-                            >
-                              {a.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => actions.onTeleportToActor(a.id)}
-                              className="p-1 rounded hover:bg-[#2A313E] text-[#F2B138] cursor-pointer"
-                              title="Go to Actor"
-                            >
-                              <LocateFixed className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => actions.onDuplicateActor(a.id)}
-                              className="p-1 rounded hover:bg-[#2A313E] text-[#9BA5B4] cursor-pointer"
-                              title="Duplicate"
-                            >
-                              <Copy className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => actions.onDeleteActor(a.id)}
-                              className="p-1 rounded hover:bg-[#3A1619] text-[#9BA5B4] hover:text-[#FF8585] cursor-pointer"
-                              title="Delete"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => actions.onSelectActor(a.id)}
+                                  className="flex-1 min-w-0 text-left cursor-pointer"
+                                >
+                                  <div className="text-[11px] font-semibold text-[#F4F1EA] truncate">
+                                    {a.name}
+                                  </div>
+                                  <div className="text-[9px] font-mono text-[#8B95A5]">
+                                    {a.skin} · {a.scale.toFixed(1)}x{a.replayId ? ' · replay' : ''}
+                                  </div>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    actions.onSelectActor(a.id);
+                                    setActorRenameDraft(a.name);
+                                    setRenamingActorId(a.id);
+                                  }}
+                                  className="p-1 rounded hover:bg-[#2A313E] text-[#F2B138] cursor-pointer"
+                                  title="Rename Actor"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => actions.onUpdateActor(a.id, { visible: !a.visible })}
+                                  className="p-1 rounded hover:bg-[#2A313E] text-[#9BA5B4] cursor-pointer"
+                                  title="Toggle Visibility"
+                                >
+                                  {a.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => actions.onTeleportToActor(a.id)}
+                                  className="p-1 rounded hover:bg-[#2A313E] text-[#F2B138] cursor-pointer"
+                                  title="Go to Actor"
+                                >
+                                  <LocateFixed className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => actions.onDuplicateActor(a.id)}
+                                  className="p-1 rounded hover:bg-[#2A313E] text-[#9BA5B4] cursor-pointer"
+                                  title="Duplicate"
+                                >
+                                  <Copy className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => actions.onDeleteActor(a.id)}
+                                  className="p-1 rounded hover:bg-[#3A1619] text-[#9BA5B4] hover:text-[#FF8585] cursor-pointer"
+                                  title="Delete"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </>
+                            )}
                           </div>
                         );
                       })
@@ -875,7 +1017,7 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                                 : 'bg-[#121418] border-[#343A46] text-[#B8C0CC]'
                             }`}
                           >
-                            {s.id === 'custom' ? 'Upload PNG' : s.label}
+                            {s.id === 'custom' ? 'Upload Skin' : s.label}
                           </button>
                         ))}
                       </div>
@@ -1073,40 +1215,333 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                     </div>
 
                     <div className="grid grid-cols-2 @2xl:grid-cols-4 gap-1.5">
-                      {BONE_SLIDERS.map((s) => (
-                        <label
-                          key={s.key}
-                          className="flex flex-col gap-0.5 px-2 py-1 rounded bg-[#1A1E25] border border-[#2C3340]"
-                        >
-                          <div className="flex items-center justify-between text-[9px] font-mono text-[#B8C0CC]">
-                            <span>{s.label}</span>
-                            <span>{(selectedActor.customPose[s.key] ?? 0).toFixed(2)}</span>
-                          </div>
-                          <input
-                            type="range"
-                            min={s.min}
-                            max={s.max}
-                            step={s.step}
-                            value={selectedActor.customPose[s.key] ?? 0}
-                            onChange={(e) => actions.onUpdateBone(s.key, Number(e.target.value))}
-                            className="w-full accent-[#F2B138]"
-                          />
-                        </label>
-                      ))}
+                      {BONE_SLIDERS.map((s) => {
+                        const raw = selectedActor.customPose[s.key];
+                        const numVal = typeof raw === 'number' ? raw : 0;
+                        return (
+                          <label
+                            key={s.key}
+                            className="flex flex-col gap-0.5 px-2 py-1 rounded bg-[#1A1E25] border border-[#2C3340]"
+                          >
+                            <div className="flex items-center justify-between text-[9px] font-mono text-[#B8C0CC]">
+                              <span>{s.label}</span>
+                              <span>{numVal.toFixed(2)}</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={s.min}
+                              max={s.max}
+                              step={s.step}
+                              value={numVal}
+                              onChange={(e) => actions.onUpdateBone(s.key, Number(e.target.value))}
+                              className="w-full accent-[#F2B138]"
+                            />
+                          </label>
+                        );
+                      })}
                     </div>
                   </>
                 )}
               </div>
             )}
 
-            {/* CAMERA & SCENE TAB */}
-            {bbs.activeTab === 'camera' && (
+            {/* ANIMATE TAB — Click any body part in 3D to attach Rotate / Move / Scale gizmo + Keyframes */}
+            {bbs.activeTab === 'animation' && (
               <div className="space-y-2">
-                {/* Timeline scrubber with keyframe markers */}
-                <div className="px-2 py-1.5 rounded bg-[#1A1E25] border border-[#2C3340] space-y-1">
-                  <div className="relative h-5 flex items-center">
-                    <div className="absolute inset-x-0 h-1 bg-[#2D3542] rounded" />
-                    {project.cameraKeyframes.map((kf) => {
+                {!selectedActor ? (
+                  <div className="p-3 rounded bg-[#1A1E25] border border-[#2C3340] text-[11px] text-[#9BA5B4] text-center">
+                    Spawn or select an actor first, then click any body part to animate it.
+                  </div>
+                ) : (() => {
+                  const bone = bbs.selectedBone;
+                  const mode = bbs.gizmoMode;
+                  const pose = selectedActor.customPose;
+                  const posVec = pose.bonePos?.[bone] ?? [0, 0, 0];
+                  const scaleVec = pose.boneScale?.[bone] ?? [1, 1, 1];
+                  const radToDeg = (r: number) => Math.round((r * 180) / Math.PI);
+                  const degToRad = (d: number) => (d * Math.PI) / 180;
+
+                  const rotConfig: Array<{ axis: string; key: keyof BbsBonePose; val: number }> =
+                    bone === 'head'
+                      ? [
+                          { axis: 'X Pitch', key: 'headPitch', val: pose.headPitch },
+                          { axis: 'Y Yaw', key: 'headYaw', val: pose.headYaw },
+                          { axis: 'Z Roll', key: 'headRoll', val: pose.headRoll },
+                        ]
+                      : bone === 'torso'
+                        ? [
+                            { axis: 'X Pitch', key: 'torsoPitch', val: pose.torsoPitch ?? 0 },
+                            { axis: 'Y Yaw', key: 'torsoYaw', val: pose.torsoYaw ?? 0 },
+                            { axis: 'Z Roll', key: 'torsoRoll', val: pose.torsoRoll ?? 0 },
+                          ]
+                        : bone === 'rightArm'
+                          ? [
+                              { axis: 'X Swing', key: 'rArmX', val: pose.rArmX },
+                              { axis: 'Y Twist', key: 'rArmY', val: pose.rArmY },
+                              { axis: 'Z Spread', key: 'rArmZ', val: pose.rArmZ },
+                            ]
+                          : bone === 'leftArm'
+                            ? [
+                                { axis: 'X Swing', key: 'lArmX', val: pose.lArmX },
+                                { axis: 'Y Twist', key: 'lArmY', val: pose.lArmY },
+                                { axis: 'Z Spread', key: 'lArmZ', val: pose.lArmZ },
+                              ]
+                            : bone === 'rightLeg'
+                              ? [
+                                  { axis: 'X Swing', key: 'rLegX', val: pose.rLegX },
+                                  { axis: 'Z Spread', key: 'rLegZ', val: pose.rLegZ },
+                                ]
+                              : [
+                                  { axis: 'X Swing', key: 'lLegX', val: pose.lLegX },
+                                  { axis: 'Z Spread', key: 'lLegZ', val: pose.lLegZ },
+                                ];
+
+                  return (
+                    <>
+                      {/* Body Part selector + 3D Tool Mode bar */}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {BBS_BONE_LIST.map((b) => (
+                            <button
+                              key={b.id}
+                              type="button"
+                              onClick={() => actions.onSetSelectedBone(b.id)}
+                              className={`px-2 py-1 rounded border text-[10px] font-semibold cursor-pointer ${
+                                bone === b.id
+                                  ? 'bg-[#362E1D] border-[#F2B138] text-[#F2B138]'
+                                  : 'bg-[#1A1E25] border-[#2C3340] text-[#B8C0CC] hover:bg-[#232934]'
+                              }`}
+                            >
+                              {b.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          {([
+                            { id: 'rotate' as BbsGizmoMode, label: 'Rotate', icon: <RotateCw className="w-3 h-3" /> },
+                            { id: 'translate' as BbsGizmoMode, label: 'Move', icon: <Move className="w-3 h-3" /> },
+                            { id: 'scale' as BbsGizmoMode, label: 'Scale', icon: <Maximize2 className="w-3 h-3" /> },
+                          ]).map((t) => (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => actions.onSetGizmoMode(t.id)}
+                              className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[10px] font-semibold cursor-pointer ${
+                                mode === t.id
+                                  ? 'bg-[#17303A] border-[#56D8FF] text-[#8EE6FF]'
+                                  : 'bg-[#1D222B] border-[#3A4250] text-[#B8C0CC] hover:bg-[#28303D]'
+                              }`}
+                            >
+                              {t.icon}
+                              <span>{t.label}</span>
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => actions.onResetBone(bone)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#272D38] hover:bg-[#343C4A] border border-[#454E5E] text-[10px] font-semibold text-[#F4F1EA] cursor-pointer"
+                            title="Reset Selected Bone"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>Reset</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Aligned X / Y / Z sliders for active gizmo mode */}
+                      <div className="grid grid-cols-1 @xl:grid-cols-3 gap-2">
+                        {mode === 'rotate' &&
+                          rotConfig.map((r) => {
+                            const deg = radToDeg(r.val);
+                            return (
+                              <label
+                                key={r.key}
+                                className="flex flex-col gap-1 px-2.5 py-1.5 rounded bg-[#1A1E25] border border-[#2C3340] text-[10px] text-[#D7DDE6]"
+                              >
+                                <div className="flex items-center justify-between">
+                                  <span className="font-semibold">{r.axis}</span>
+                                  <span className="font-mono text-[#F2B138]">{deg}°</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={-180}
+                                  max={180}
+                                  step={1}
+                                  value={deg}
+                                  onChange={(e) =>
+                                    actions.onUpdateBone(r.key, degToRad(Number(e.target.value)))
+                                  }
+                                  className="w-full accent-[#F2B138] cursor-pointer"
+                                />
+                              </label>
+                            );
+                          })}
+
+                        {mode === 'translate' &&
+                          (['X', 'Y', 'Z'] as const).map((axis, idx) => (
+                            <label
+                              key={axis}
+                              className="flex flex-col gap-1 px-2.5 py-1.5 rounded bg-[#1A1E25] border border-[#2C3340] text-[10px] text-[#D7DDE6]"
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="font-semibold">{axis} Offset</span>
+                                <span className="font-mono text-[#56D8FF]">
+                                  {posVec[idx].toFixed(2)}m
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={-1.0}
+                                max={1.0}
+                                step={0.02}
+                                value={posVec[idx]}
+                                onChange={(e) => {
+                                  const next: [number, number, number] = [posVec[0], posVec[1], posVec[2]];
+                                  next[idx] = Number(e.target.value);
+                                  actions.onUpdateBoneVector('pos', bone, next);
+                                }}
+                                className="w-full accent-[#56D8FF] cursor-pointer"
+                              />
+                            </label>
+                          ))}
+
+                        {mode === 'scale' &&
+                          (['X', 'Y', 'Z'] as const).map((axis, idx) => (
+                            <label
+                              key={axis}
+                              className="flex flex-col gap-1 px-2.5 py-1.5 rounded bg-[#1A1E25] border border-[#2C3340] text-[10px] text-[#D7DDE6]"
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="font-semibold">{axis} Scale</span>
+                                <span className="font-mono text-[#8DE276]">
+                                  {scaleVec[idx].toFixed(2)}x
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0.25}
+                                max={2.5}
+                                step={0.05}
+                                value={scaleVec[idx]}
+                                onChange={(e) => {
+                                  const next: [number, number, number] = [scaleVec[0], scaleVec[1], scaleVec[2]];
+                                  next[idx] = Number(e.target.value);
+                                  actions.onUpdateBoneVector('scale', bone, next);
+                                }}
+                                className="w-full accent-[#8DE276] cursor-pointer"
+                              />
+                            </label>
+                          ))}
+                      </div>
+
+                      {/* Pose Keyframe Timeline */}
+                      <div className="px-2.5 py-2 rounded bg-[#1A1E25] border border-[#2C3340] space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="text-[10px] font-semibold text-[#B8C0CC]">
+                            Pose Timeline · {selectedActor.name} ({selectedActor.poseKeyframes.length} KF)
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={actions.onAddPoseKeyframe}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#F2B138] hover:bg-[#F7C35C] text-[#121418] text-[10px] font-bold cursor-pointer"
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Set Keyframe</span>
+                            </button>
+                            {selectedActor.poseKeyframes.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={actions.onClearPoseKeyframes}
+                                className="px-2 py-1 rounded bg-[#3A1619] hover:bg-[#4E1D21] border border-[#E45252]/60 text-[10px] font-semibold text-[#FFB5B5] cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="relative h-6 flex items-center">
+                          <div className="absolute inset-x-0 h-1.5 bg-[#2A3240] rounded-full" />
+                          {selectedActor.poseKeyframes.map((pkf) => {
+                            const pct = (pkf.time / Math.max(0.1, project.duration)) * 100;
+                            const isAt = Math.abs(pkf.time - bbs.playhead) < 0.09;
+                            return (
+                              <button
+                                key={pkf.id}
+                                type="button"
+                                onClick={() => actions.onSetPlayhead(pkf.time)}
+                                style={{ left: `${Math.min(100, Math.max(0, pct))}%` }}
+                                className={`absolute -translate-x-1/2 w-3 h-3 rotate-45 cursor-pointer border z-10 ${
+                                  isAt
+                                    ? 'bg-[#56D8FF] border-white scale-110'
+                                    : 'bg-[#F2B138] border-[#121418]'
+                                }`}
+                                title={`Pose KF at ${pkf.time.toFixed(2)}s`}
+                              />
+                            );
+                          })}
+                          <input
+                            type="range"
+                            min={0}
+                            max={project.duration}
+                            step={0.05}
+                            value={bbs.playhead}
+                            onChange={(e) => actions.onSetPlayhead(Number(e.target.value))}
+                            className="relative w-full accent-[#F2B138] cursor-pointer z-20 opacity-85"
+                          />
+                        </div>
+
+                        {selectedActor.poseKeyframes.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 max-h-14 overflow-y-auto">
+                            {selectedActor.poseKeyframes.map((pkf, i) => (
+                              <span
+                                key={pkf.id}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#121418] border border-[#343A46] text-[10px] font-mono text-[#D7DDE6]"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => actions.onSetPlayhead(pkf.time)}
+                                  className="hover:text-[#F2B138] cursor-pointer"
+                                >
+                                  #{i + 1} · {pkf.time.toFixed(1)}s
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => actions.onDeletePoseKeyframe(pkf.id)}
+                                  className="text-[#8B95A5] hover:text-[#FF8585] cursor-pointer"
+                                  title="Delete Keyframe"
+                                >
+                                  <X className="w-2.5 h-2.5" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  );
+                })()}
+              </div>
+            )}
+
+            {/* REDESIGNED CAMERA ANIMATION EDITOR */}
+            {bbs.activeTab === 'camera' && (
+              <div className="space-y-2.5">
+                {/* Full-width Cinematic Timeline Track */}
+                <div className="p-2.5 rounded-lg bg-[#1A1E25] border border-[#2C3340] space-y-2">
+                  <div className="flex items-center justify-between text-[10px] text-[#8B95A5] font-mono">
+                    <span>0.0s</span>
+                    <span className="text-[#F2B138] font-bold">
+                      Playhead {formatTimecode(bbs.playhead)} / {project.duration.toFixed(1)}s
+                    </span>
+                    <span>{project.duration.toFixed(1)}s</span>
+                  </div>
+
+                  <div className="relative h-7 flex items-center px-0.5">
+                    <div className="absolute inset-x-0 h-2 bg-[#272F3D] rounded-full border border-[#343E50]" />
+                    {project.cameraKeyframes.map((kf, idx) => {
                       const pct = (kf.time / Math.max(0.1, project.duration)) * 100;
                       const sel = kf.id === bbs.selectedKeyframeId;
                       return (
@@ -1115,12 +1550,12 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                           type="button"
                           onClick={() => actions.onSelectKeyframe(kf.id)}
                           style={{ left: `${Math.min(100, Math.max(0, pct))}%` }}
-                          className={`absolute -translate-x-1/2 w-2.5 h-2.5 rotate-45 cursor-pointer border ${
+                          className={`absolute -translate-x-1/2 w-3.5 h-3.5 rotate-45 cursor-pointer border-2 transition-transform z-10 ${
                             sel
-                              ? 'bg-[#56D8FF] border-white'
-                              : 'bg-[#F2B138] border-[#121418]'
+                              ? 'bg-[#56D8FF] border-white scale-115 shadow'
+                              : 'bg-[#F2B138] border-[#121418] hover:scale-110'
                           }`}
-                          title={`KF ${kf.time.toFixed(1)}s`}
+                          title={`KF #${idx + 1} · ${kf.time.toFixed(1)}s`}
                         />
                       );
                     })}
@@ -1131,43 +1566,46 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                       step={0.05}
                       value={bbs.playhead}
                       onChange={(e) => actions.onSetPlayhead(Number(e.target.value))}
-                      className="relative w-full accent-[#F2B138] opacity-90 cursor-pointer"
+                      className="relative w-full accent-[#56D8FF] cursor-pointer z-20 opacity-85"
                     />
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <div className="flex flex-wrap items-center gap-1">
+
+                  {/* Primary Action Toolbar */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         onClick={actions.onAddCameraKeyframe}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#F2B138] hover:bg-[#F7C35C] text-[#121418] text-[10px] font-bold cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-[#F2B138] hover:bg-[#F7C35C] text-[#121418] text-[11px] font-bold cursor-pointer"
                       >
-                        <Plus className="w-3 h-3" />
-                        <span>Add KF</span>
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Keyframe</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => actions.onGenerateCameraMove('orbit')}
-                        className="px-2 py-1 rounded bg-[#1D222B] hover:bg-[#28303D] border border-[#3A4250] text-[10px] font-semibold text-[#F4F1EA] cursor-pointer"
+                        className="px-2.5 py-1.5 rounded bg-[#1D222B] hover:bg-[#28303D] border border-[#3A4250] text-[10px] font-semibold text-[#F4F1EA] cursor-pointer"
                       >
-                        Orbit
+                        Orbit Shot
                       </button>
                       <button
                         type="button"
                         onClick={() => actions.onGenerateCameraMove('dolly')}
-                        className="px-2 py-1 rounded bg-[#1D222B] hover:bg-[#28303D] border border-[#3A4250] text-[10px] font-semibold text-[#F4F1EA] cursor-pointer"
+                        className="px-2.5 py-1.5 rounded bg-[#1D222B] hover:bg-[#28303D] border border-[#3A4250] text-[10px] font-semibold text-[#F4F1EA] cursor-pointer"
                       >
-                        Dolly
+                        Dolly Zoom
                       </button>
                       <button
                         type="button"
                         onClick={() => actions.onGenerateCameraMove('crane')}
-                        className="px-2 py-1 rounded bg-[#1D222B] hover:bg-[#28303D] border border-[#3A4250] text-[10px] font-semibold text-[#F4F1EA] cursor-pointer"
+                        className="px-2.5 py-1.5 rounded bg-[#1D222B] hover:bg-[#28303D] border border-[#3A4250] text-[10px] font-semibold text-[#F4F1EA] cursor-pointer"
                       >
-                        Crane
+                        Crane Rise
                       </button>
                     </div>
-                    <div className="flex items-center gap-2 text-[10px] text-[#B8C0CC]">
-                      <label className="inline-flex items-center gap-1 cursor-pointer">
+
+                    <div className="flex items-center gap-3 text-[11px] text-[#D7DDE6]">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
                         <input
                           type="checkbox"
                           checked={project.useCameraPath}
@@ -1176,58 +1614,81 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                           }
                           className="accent-[#F2B138]"
                         />
-                        <span>Use Path</span>
+                        <span>Play Path</span>
                       </label>
-                      <label className="inline-flex items-center gap-1 cursor-pointer">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
                         <input
                           type="checkbox"
                           checked={bbs.showPathPreview}
                           onChange={(e) => actions.onSetShowPathPreview(e.target.checked)}
-                          className="accent-[#F2B138]"
+                          className="accent-[#56D8FF]"
                         />
-                        <span>Spline</span>
+                        <span>Show Line</span>
                       </label>
                     </div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 @2xl:grid-cols-3 gap-1.5">
-                  {/* Lens & Interp */}
-                  <div className="px-2 py-1.5 rounded bg-[#1A1E25] border border-[#2C3340] space-y-1">
-                    <div className="flex items-center justify-between gap-1 text-[10px] text-[#B8C0CC]">
-                      <span>FOV {Math.round(bbs.cameraFov)}°</span>
-                      <span>Roll {Math.round((bbs.cameraRoll * 180) / Math.PI)}°</span>
+                {/* Spacious 2-column Lens & Scene Controls */}
+                <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-2.5">
+                  <div className="p-2.5 rounded-lg bg-[#1A1E25] border border-[#2C3340] space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-[#F4F1EA]">Lens & Motion</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          actions.onSetCameraFov(70);
+                          actions.onSetCameraRoll(0);
+                        }}
+                        className="text-[10px] text-[#8B95A5] hover:text-[#F2B138] cursor-pointer"
+                      >
+                        Reset Lens
+                      </button>
                     </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <input
-                        type="range"
-                        min={30}
-                        max={110}
-                        step={1}
-                        value={bbs.cameraFov}
-                        onChange={(e) => actions.onSetCameraFov(Number(e.target.value))}
-                        className="w-full accent-[#F2B138]"
-                      />
-                      <input
-                        type="range"
-                        min={-0.6}
-                        max={0.6}
-                        step={0.02}
-                        value={bbs.cameraRoll}
-                        onChange={(e) => actions.onSetCameraRoll(Number(e.target.value))}
-                        className="w-full accent-[#F2B138]"
-                      />
+                    <div className="grid grid-cols-2 gap-3">
+                      <label className="flex flex-col gap-1 text-[10px] text-[#B8C0CC]">
+                        <div className="flex justify-between">
+                          <span>FOV</span>
+                          <span className="font-mono text-[#F2B138]">{Math.round(bbs.cameraFov)}°</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={30}
+                          max={110}
+                          step={1}
+                          value={bbs.cameraFov}
+                          onChange={(e) => actions.onSetCameraFov(Number(e.target.value))}
+                          className="w-full accent-[#F2B138] cursor-pointer"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1 text-[10px] text-[#B8C0CC]">
+                        <div className="flex justify-between">
+                          <span>Dutch Roll</span>
+                          <span className="font-mono text-[#56D8FF]">
+                            {Math.round((bbs.cameraRoll * 180) / Math.PI)}°
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={-0.6}
+                          max={0.6}
+                          step={0.02}
+                          value={bbs.cameraRoll}
+                          onChange={(e) => actions.onSetCameraRoll(Number(e.target.value))}
+                          className="w-full accent-[#56D8FF] cursor-pointer"
+                        />
+                      </label>
                     </div>
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 pt-0.5">
                       {INTERP_OPTIONS.map((opt) => (
                         <button
                           key={opt.id}
                           type="button"
                           onClick={() => actions.onUpdateProjectSettings({ cameraInterp: opt.id })}
-                          className={`flex-1 py-0.5 rounded border text-[9px] font-semibold cursor-pointer ${
+                          className={`flex-1 py-1 rounded border text-[10px] font-semibold cursor-pointer ${
                             project.cameraInterp === opt.id
                               ? 'bg-[#362E1D] border-[#F2B138] text-[#F2B138]'
-                              : 'bg-[#121418] border-[#343A46] text-[#9BA5B4]'
+                              : 'bg-[#121418] border-[#343A46] text-[#9BA5B4] hover:text-[#F4F1EA]'
                           }`}
                         >
                           {opt.label}
@@ -1236,10 +1697,9 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                     </div>
                   </div>
 
-                  {/* Lighting & Aspect */}
-                  <div className="px-2 py-1.5 rounded bg-[#1A1E25] border border-[#2C3340] space-y-1">
-                    <div className="flex items-center justify-between text-[10px] text-[#B8C0CC]">
-                      <label className="inline-flex items-center gap-1 cursor-pointer">
+                  <div className="p-2.5 rounded-lg bg-[#1A1E25] border border-[#2C3340] space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#F4F1EA] cursor-pointer">
                         <input
                           type="checkbox"
                           checked={project.overrideTimeOfDay}
@@ -1250,9 +1710,11 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                           }
                           className="accent-[#F2B138]"
                         />
-                        <span>Time Override</span>
+                        <span>Scene Time</span>
                       </label>
-                      <span className="font-mono">{Math.round(project.timeOfDay * 24)}:00</span>
+                      <span className="text-[11px] font-mono text-[#F2B138]">
+                        {String(Math.floor(project.timeOfDay * 24)).padStart(2, '0')}:00
+                      </span>
                     </div>
                     <input
                       type="range"
@@ -1266,18 +1728,18 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                           timeOfDay: Number(e.target.value),
                         })
                       }
-                      className="w-full accent-[#F2B138]"
+                      className="w-full accent-[#F2B138] cursor-pointer"
                     />
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 pt-0.5">
                       {ASPECT_OPTIONS.map((g) => (
                         <button
                           key={g.id}
                           type="button"
                           onClick={() => actions.onUpdateProjectSettings({ aspectGuide: g.id })}
-                          className={`flex-1 py-0.5 rounded border text-[9px] font-semibold cursor-pointer ${
+                          className={`flex-1 py-1 rounded border text-[10px] font-semibold cursor-pointer ${
                             project.aspectGuide === g.id
                               ? 'bg-[#362E1D] border-[#F2B138] text-[#F2B138]'
-                              : 'bg-[#121418] border-[#343A46] text-[#9BA5B4]'
+                              : 'bg-[#121418] border-[#343A46] text-[#9BA5B4] hover:text-[#F4F1EA]'
                           }`}
                         >
                           {g.label}
@@ -1285,49 +1747,66 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                       ))}
                     </div>
                   </div>
+                </div>
 
-                  {/* Keyframes list */}
-                  <div className="px-2 py-1.5 rounded bg-[#1A1E25] border border-[#2C3340] space-y-1">
-                    <div className="flex items-center justify-between text-[10px] text-[#B8C0CC]">
-                      <span>Keyframes ({project.cameraKeyframes.length})</span>
-                      {project.cameraKeyframes.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={actions.onClearCameraKeyframes}
-                          className="text-[9px] text-[#FF8585] hover:underline cursor-pointer"
-                        >
-                          Clear
-                        </button>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap gap-1 max-h-14 overflow-y-auto">
-                      {project.cameraKeyframes.map((kf, idx) => (
-                        <span
-                          key={kf.id}
-                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9px] font-mono ${
-                            kf.id === bbs.selectedKeyframeId
-                              ? 'bg-[#17303A] border-[#56D8FF] text-[#8EE6FF]'
-                              : 'bg-[#121418] border-[#343A46] text-[#D7DDE6]'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => actions.onSelectKeyframe(kf.id)}
-                            className="cursor-pointer"
-                          >
-                            #{idx + 1} {kf.time.toFixed(1)}s
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => actions.onDeleteKeyframe(kf.id)}
-                            className="text-[#9BA5B4] hover:text-[#FF8585] cursor-pointer"
-                          >
-                            <X className="w-2.5 h-2.5" />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
+                {/* Readable Keyframe Cards Strip */}
+                <div className="p-2.5 rounded-lg bg-[#1A1E25] border border-[#2C3340] space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-bold text-[#F4F1EA]">
+                      Keyframes ({project.cameraKeyframes.length})
+                    </span>
+                    {project.cameraKeyframes.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={actions.onClearCameraKeyframes}
+                        className="text-[10px] text-[#FF8585] hover:underline cursor-pointer"
+                      >
+                        Clear All
+                      </button>
+                    )}
                   </div>
+                  {project.cameraKeyframes.length === 0 ? (
+                    <div className="text-[11px] text-[#8B95A5] py-1.5">
+                      Move the camera where you want it and tap Add Keyframe, or pick Orbit / Dolly / Crane.
+                    </div>
+                  ) : (
+                    <div className="flex gap-2 overflow-x-auto pb-0.5">
+                      {project.cameraKeyframes.map((kf, idx) => {
+                        const sel = kf.id === bbs.selectedKeyframeId;
+                        return (
+                          <div
+                            key={kf.id}
+                            className={`shrink-0 flex items-center gap-2 px-2.5 py-1.5 rounded-md border ${
+                              sel
+                                ? 'bg-[#17303A] border-[#56D8FF] text-[#EAF9FF]'
+                                : 'bg-[#121418] border-[#343A46] text-[#D7DDE6]'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => actions.onSelectKeyframe(kf.id)}
+                              className="text-left cursor-pointer"
+                            >
+                              <div className="text-[10px] font-bold font-mono">
+                                #{idx + 1} · {kf.time.toFixed(1)}s
+                              </div>
+                              <div className="text-[9px] font-mono text-[#9BA5B4]">
+                                {Math.round(kf.fov)}° · {Math.round((kf.roll * 180) / Math.PI)}° roll
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => actions.onDeleteKeyframe(kf.id)}
+                              className="p-0.5 rounded hover:bg-[#3A1619] text-[#8B95A5] hover:text-[#FF8585] cursor-pointer"
+                              title="Delete Keyframe"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
