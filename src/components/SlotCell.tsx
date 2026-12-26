@@ -1,5 +1,9 @@
-import React from 'react';
-import { getItemIconDataUrl } from '../game/textures';
+import React, { useSyncExternalStore } from 'react';
+import {
+  getItemIconDataUrl,
+  getTextureRevision,
+  subscribeTextureReady,
+} from '../game/textures';
 import { ITEM_DEFS, NullableSlot } from '../game/types';
 
 interface SlotCellProps {
@@ -21,6 +25,9 @@ export const SlotCell: React.FC<SlotCellProps> = ({
   onContextMenu,
   titleOverride,
 }) => {
+  const textureRev = useSyncExternalStore(subscribeTextureReady, getTextureRevision);
+  void textureRev;
+
   const sizeClass =
     size === 'xs'
       ? 'w-7.5 h-7.5 @3xl:w-10 @3xl:h-10'
@@ -43,6 +50,7 @@ export const SlotCell: React.FC<SlotCellProps> = ({
   return (
     <button
       type="button"
+      data-no-ui-sound="true"
       onClick={onClick}
       onContextMenu={(e) => {
         e.preventDefault();

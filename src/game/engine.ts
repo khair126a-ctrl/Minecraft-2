@@ -1,6 +1,15 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { soundEngine } from './audio';
+import { BbsStudioManager } from './bbsManager';
+import {
+  BbsActor,
+  BbsBonePose,
+  BbsEmotePreset,
+  BbsProject,
+  BbsSkinPreset,
+  BbsStudioSnapshot,
+  BbsTab,
+} from './bbsTypes';
 import { InventoryManager } from './inventory';
 import { buildHeldItemMesh, createOverlookCampfireGroup } from './models';
 import { EntityManager } from './entities';
@@ -11,7 +20,13 @@ import {
   SavedWorldRecord,
   saveWorldToDB,
 } from './storage';
-import { createCrackTextures, createVoxelAtlasTexture } from './textures';
+import { SteveCharacterRig } from './steve';
+import {
+  createCrackTextures,
+  createVoxelAtlasTexture,
+  getTextureRevision,
+  subscribeTextureReady,
+} from './textures';
 import {
   BiomeType,
   BLOCK_DEFS,
@@ -22,40 +37,73 @@ import {
   HudSnapshot,
   ITEM_DEFS,
   NullableSlot,
+  PovMode,
   SHELTER_BLOCK_IDS,
   TimePhaseLabel,
+  TimePreset,
   ToolKind,
+  WeatherType,
 } from './types';
 import {
+  BED_DIR_VECTORS,
   CHUNK_SIZE,
   chunkKey,
   parseChunkKey,
   VoxelHit,
   VoxelWorld,
   WATER_Y,
+  WORLD_Y,
 } from './world';
 
 // Pre-allocated math helpers (zero GC inside animation loop)
 const _vForward = new THREE.Vector3();
 const _vRight = new THREE.Vector3();
 const _vRayDir = new THREE.Vector3();
+const _vEyeOrigin = new THREE.Vector3();
+const _vCamOffsetDir = new THREE.Vector3();
 const _vMove = new THREE.Vector3();
-const _cSkyMorning = new THREE.Color(0x88c5e8);
-const _cSkyNoon = new THREE.Color(0x78bce8);
-const _cSkySunset = new THREE.Color(0xe08d58);
-const _cSkyDusk = new THREE.Color(0x1f2a48);
-const _cSkyNight = new THREE.Color(0x0b1224);
+const _vRenderPos = new THREE.Vector3();
+const _vFreeMove = new THREE.Vector3();
+const FIXED_PHYSICS_DT = 1 / 60;
+const _cSkyMorning = new THREE.Color(0x9ad4f5);
+const _cSkyMorningZenith = new THREE.Color(0x4a94dc);
+const _cSkyNoon = new THREE.Color(0x88c9f2);
+const _cSkyNoonZenith = new THREE.Color(0x2f7dd4);
+const _cSkySunset = new THREE.Color(0xf09359);
+const _cSkySunsetZenith = new THREE.Color(0x4c4880);
+const _cSkyDusk = new THREE.Color(0x233054);
+const _cSkyDuskZenith = new THREE.Color(0x0f1833);
+const _cSkyNight = new THREE.Color(0x101a33);
+const _cSkyNightZenith = new THREE.Color(0x050916);
 const _cFogTarget = new THREE.Color();
-const _cSunWarm = new THREE.Color(0xfff1d0);
-const _cSunSunset = new THREE.Color(0xff9248);
+const _cZenithTarget = new THREE.Color();
+const _cSunGlowDay = new THREE.Color(0xfff1c2);
+const _cSunGlowSunset = new THREE.Color(0xff9b52);
+const _cSunGlowTarget = new THREE.Color();
+const _cCloudDay = new THREE.Color(0xffffff);
+const _cCloudSunset = new THREE.Color(0xffcbb0);
+const _cCloudNight = new THREE.Color(0x3a4a6e);
+const _cCloudTarget = new THREE.Color();
+const _cSunWarm = new THREE.Color(0xfff3d4);
+const _cSunSunset = new THREE.Color(0xff9750);
 const _cSunDusk = new THREE.Color(0x6378b5);
-const _cSunNight = new THREE.Color(0x8aa7de);
-const _cHemiSkyDay = new THREE.Color(0x9bd3f5);
-const _cHemiSkyDusk = new THREE.Color(0x3a4d7a);
-const _cHemiSkyNight = new THREE.Color(0x1e2c4d);
-const _cHemiGndDay = new THREE.Color(0x524535);
-const _cHemiGndDusk = new THREE.Color(0x1a1c24);
-const _cHemiGndNight = new THREE.Color(0x0d1018);
+const _cSunNight = new THREE.Color(0x92afe6);
+const _cHemiSkyDay = new THREE.Color(0xa6dcff);
+const _cHemiSkyDusk = new THREE.Color(0x3f5484);
+const _cHemiSkyNight = new THREE.Color(0x223257);
+const _cHemiGndDay = new THREE.Color(0x5c5342);
+const _cHemiGndDusk = new THREE.Color(0x1c202c);
+const _cHemiGndNight = new THREE.Color(0x0f131f);
+const _cSkyRain = new THREE.Color(0x596678);
+const _cSkyRainZenith = new THREE.Color(0x2e3746);
+const _cSkyThunder = new THREE.Color(0x2a3140);
+const _cSkyThunderZenith = new THREE.Color(0x131722);
+const _cCloudRain = new THREE.Color(0x7c8799);
+const _cCloudThunder = new THREE.Color(0x3a4252);
+const _cLightningFlash = new THREE.Color(0xeef4ff);
+const RAIN_COUNT = 320;
+const RAIN_SPAN_XZ = 28;
+const RAIN_SPAN_Y = 20;
 
 interface ParticleChip {
   mesh: THREE.Mesh;
@@ -70,6 +118,7 @@ interface ChunkRenderEntry {
   cz: number;
   opaque: THREE.Mesh | null;
   transparent: THREE.Mesh | null;
+  flora: THREE.Mesh | null;
   torches: Array<{ x: number; y: number; z: number }>;
 }
 
@@ -87,6 +136,7 @@ export class VoxelGameEngine {
   private atlasTexture!: THREE.CanvasTexture;
   private opaqueMaterial!: THREE.MeshStandardMaterial;
   private transparentMaterial!: THREE.MeshStandardMaterial;
+  private floraMaterial!: THREE.MeshStandardMaterial;
   private crackTextures: THREE.CanvasTexture[] = [];
   private crackMaterial!: THREE.MeshBasicMaterial;
   private crackBox!: THREE.Mesh;
@@ -97,6 +147,23 @@ export class VoxelGameEngine {
   private sunDisc!: THREE.Mesh;
   private moonDisc!: THREE.Mesh;
   private starField!: THREE.Points;
+  private skyDome!: THREE.Mesh;
+  private skyUniforms!: {
+    uTopColor: { value: THREE.Color };
+    uHorizonColor: { value: THREE.Color };
+    uSunDir: { value: THREE.Vector3 };
+    uSunColor: { value: THREE.Color };
+    uSunStrength: { value: number };
+  };
+  private cloudGroup!: THREE.Group;
+  private cloudMat!: THREE.MeshBasicMaterial;
+  private rainLines!: THREE.LineSegments;
+  private rainMat!: THREE.LineBasicMaterial;
+  private rainOffsets = new Float32Array(RAIN_COUNT * 3);
+  private weather: WeatherType = 'clear';
+  private weatherIntensity = 0;
+  private lightningFlash = 0;
+  private lightningTimer = 5.5;
   private campfireRig!: ReturnType<typeof createOverlookCampfireGroup>;
   private torchLights: THREE.PointLight[] = [];
   private entityManager!: EntityManager;
@@ -115,6 +182,16 @@ export class VoxelGameEngine {
   private heldMesh: THREE.Group | null = null;
   private heldKey = '';
   private swingTimer = 0;
+  private steveRig!: SteveCharacterRig;
+  private povMode: PovMode = 'first';
+  private camDistCurrent = 0;
+  private lastElapsedSec = 0;
+  private isInWater = false;
+  private isSprinting = false;
+  private isCrouching = false;
+  private eyeHeight = 1.68;
+  private textureRevision = getTextureRevision();
+  private unsubWebTex: (() => void) | null = null;
 
   // Pooled break-chip particles
   private particles: ParticleChip[] = [];
@@ -133,7 +210,7 @@ export class VoxelGameEngine {
   private statusToastTimer = 0;
   private commandBarOpen = false;
   private endlessMode = false;
-  private dayElapsed = 24;
+  private dayElapsed = DAY_DURATION_SECONDS * 0.28;
   private goals: ChallengeGoals = {
     logsGathered: 0,
     logsTarget: 6,
@@ -145,18 +222,33 @@ export class VoxelGameEngine {
     shelterTarget: 16,
   };
 
-  // Player physics state
+  // Player physics state (fixed-timestep + smooth render interpolation)
   private playerPos = new THREE.Vector3(8.5, 20, 8.5);
+  private prevPlayerPos = new THREE.Vector3(8.5, 20, 8.5);
   private playerVel = new THREE.Vector3();
+  private physicsAccum = 0;
   private yaw = -0.35;
   private pitch = -0.12;
+  private targetYaw = -0.35;
+  private targetPitch = -0.12;
   private onGround = false;
+  private canFly = false;
+  private isFlying = false;
+  private lastSpaceTapMs = 0;
+  private lastTouchJumpTapMs = 0;
+  private wasInWater = false;
   private coyoteTimer = 0;
   private jumpBuffer = 0;
-  private bobPhase = 0;
   private stepDist = 0;
-  private shakeTimer = 0;
-  private shakeStrength = 0;
+  private camWallHoldTimer = 0;
+
+  // BBS / Blockbuster Studio state
+  private bbs!: BbsStudioManager;
+  private onBbsUpdate: ((snapshot: BbsStudioSnapshot) => void) | null = null;
+  private freeCamPos = new THREE.Vector3(8.5, 22, 12.5);
+  private bbsUiSyncTimer = 0;
+  private videoRecorder: MediaRecorder | null = null;
+  private videoChunks: Blob[] = [];
 
   // Input state
   private keys = new Set<string>();
@@ -174,6 +266,7 @@ export class VoxelGameEngine {
   private touchSprint = false;
   private touchMineDown = false;
   private touchJumpHeld = false;
+  private touchCrouchActive = false;
   private rotatedLandscape = false;
 
   // Mining state
@@ -270,11 +363,11 @@ export class VoxelGameEngine {
   private resolvePixelRatio(): number {
     if (this.isSoftwareGl) return 1;
     const native = window.devicePixelRatio || 1;
-    if (this.settings.resolutionScale === 'fast') return Math.min(0.75, native);
+    if (this.settings.resolutionScale === 'fast') return Math.min(1.0, native);
     if (this.settings.resolutionScale === 'balanced') {
-      return Math.min(this.isMobileDevice ? 1.0 : 1.15, native);
+      return Math.min(1.5, native);
     }
-    return Math.min(this.isMobileDevice ? 1.4 : 2.0, native);
+    return Math.min(2.0, native);
   }
 
   private initRendererAndScene(): void {
@@ -286,13 +379,13 @@ export class VoxelGameEngine {
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isMobileDevice,
-      powerPreference: this.isMobileDevice ? 'default' : 'high-performance',
-      precision: this.isMobileDevice ? 'mediump' : 'highp',
+      powerPreference: 'high-performance',
+      precision: 'highp',
     });
     this.isSoftwareGl = this.detectSoftwareContext(this.renderer.getContext());
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.06;
     this.renderer.setPixelRatio(this.resolvePixelRatio());
     this.renderer.setSize(
       this.container.clientWidth || window.innerWidth,
@@ -303,12 +396,12 @@ export class VoxelGameEngine {
     this.renderer.domElement.style.height = '100%';
     this.renderer.domElement.style.touchAction = 'none';
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.settings.shadows;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x88c5e8);
-    this.scene.fog = new THREE.Fog(0x88c5e8, 28, 68);
+    this.scene.background = new THREE.Color(0x88c9f2);
+    this.scene.fog = new THREE.Fog(0x88c9f2, 26, 72);
 
     const aspect =
       (this.container.clientWidth || window.innerWidth) /
@@ -323,47 +416,102 @@ export class VoxelGameEngine {
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
 
-    // Lightweight environment map on desktop only; mobile uses ambient + hemisphere fill to avoid WebGL VRAM OOM
-    if (!this.isMobileDevice && !this.isSoftwareGl) {
-      try {
-        const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-        this.scene.environment = pmremGenerator.fromScene(
-          new RoomEnvironment(),
-          0.04
-        ).texture;
-        pmremGenerator.dispose();
-      } catch {
-        // Fallback lighting stays active
-      }
-    } else {
-      this.scene.add(new THREE.AmbientLight(0xdceeff, 0.32));
-    }
+    // Clean atmospheric lighting rig (no plastic RoomEnvironment reflections on matte voxels)
+    this.scene.add(new THREE.AmbientLight(0xe4f1ff, 0.36));
 
     // Warm/cool outdoor lighting rig
-    this.hemiLight = new THREE.HemisphereLight(0x9bd3f5, 0x524535, 0.72);
+    this.hemiLight = new THREE.HemisphereLight(0xa6dcff, 0x5c5342, 0.8);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff1d0, 1.85);
+    this.sunLight = new THREE.DirectionalLight(0xfff3d4, 1.8);
     this.sunLight.castShadow = !this.isSoftwareGl && this.settings.shadows;
-    const shadowRes = this.isMobileDevice ? 512 : 1024;
+    const shadowRes = 1024;
     this.sunLight.shadow.mapSize.width = shadowRes;
     this.sunLight.shadow.mapSize.height = shadowRes;
-    const d = 38;
+    const d = 22;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = 140;
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.02;
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.035;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
+
+    // Smooth GLSL Sky Gradient Dome with warm sun glow halo
+    this.skyUniforms = {
+      uTopColor: { value: new THREE.Color(0x2f7dd4) },
+      uHorizonColor: { value: new THREE.Color(0x88c9f2) },
+      uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.25).normalize() },
+      uSunColor: { value: new THREE.Color(0xfff1c2) },
+      uSunStrength: { value: 1.0 },
+    };
+    const skyGeo = new THREE.SphereGeometry(150, 24, 16);
+    const skyMat = new THREE.ShaderMaterial({
+      uniforms: this.skyUniforms,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      vertexShader: `
+        varying vec3 vWorldDir;
+        void main() {
+          vec4 wp = vec4(position, 1.0);
+          vWorldDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uTopColor;
+        uniform vec3 uHorizonColor;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform float uSunStrength;
+        varying vec3 vWorldDir;
+        void main() {
+          vec3 dir = normalize(vWorldDir);
+          float h = clamp(dir.y, 0.0, 1.0);
+          float grad = pow(h, 0.58);
+          vec3 col = mix(uHorizonColor, uTopColor, grad);
+          float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
+          float halo = pow(sunDot, 12.0) * 0.28 + pow(sunDot, 120.0) * 0.65;
+          col += uSunColor * halo * uSunStrength;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    this.skyDome = new THREE.Mesh(skyGeo, skyMat);
+    this.skyDome.frustumCulled = false;
+    this.scene.add(this.skyDome);
+
+    // Lightweight drifting blocky cloud layer
+    this.cloudGroup = new THREE.Group();
+    this.cloudMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      fog: true,
+    });
+    const cloudDefs: Array<[number, number, number, number]> = [
+      [-55, -48, 16, 8], [-22, -52, 22, 10], [18, -45, 18, 9], [52, -50, 14, 7],
+      [-62, -16, 20, 9], [-12, -18, 14, 7], [28, -12, 24, 11], [60, -8, 15, 8],
+      [-45, 22, 18, 8], [4, 24, 20, 9], [44, 18, 16, 8],
+      [-32, 52, 22, 10], [16, 48, 18, 8], [55, 50, 14, 7],
+    ];
+    for (const [cx, cz, cw, cd] of cloudDefs) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(cw, 2.2, cd), this.cloudMat);
+      m.position.set(cx, 0, cz);
+      this.cloudGroup.add(m);
+    }
+    this.cloudGroup.position.set(0, 44, 0);
+    this.scene.add(this.cloudGroup);
 
     // Sun & Moon discs + night starfield
     this.sunDisc = new THREE.Mesh(
       new THREE.BoxGeometry(5.5, 5.5, 5.5),
-      new THREE.MeshBasicMaterial({ color: 0xfff5c0, fog: false })
+      new THREE.MeshBasicMaterial({ color: 0xfff7cc, fog: false })
     );
     this.scene.add(this.sunDisc);
 
@@ -400,9 +548,29 @@ export class VoxelGameEngine {
     );
     this.scene.add(this.starField);
 
-    // Pooled torch lights (nearest 4 torches illuminate dusk)
+    // 1-draw-call falling rain streak volume wrapped around the camera
+    const rainPositions = new Float32Array(RAIN_COUNT * 2 * 3);
+    for (let i = 0; i < RAIN_COUNT; i++) {
+      this.rainOffsets[i * 3] = (Math.random() - 0.5) * RAIN_SPAN_XZ;
+      this.rainOffsets[i * 3 + 1] = Math.random() * RAIN_SPAN_Y;
+      this.rainOffsets[i * 3 + 2] = (Math.random() - 0.5) * RAIN_SPAN_XZ;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+    this.rainMat = new THREE.LineBasicMaterial({
+      color: 0xaad2ff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    this.rainLines = new THREE.LineSegments(rainGeo, this.rainMat);
+    this.rainLines.frustumCulled = false;
+    this.rainLines.visible = false;
+    this.scene.add(this.rainLines);
+
+    // Pooled torch lights (nearest 4 torches/glowstones illuminate dusk & caves)
     for (let i = 0; i < 4; i++) {
-      const tl = new THREE.PointLight(0xff9c3b, 0, 11, 1.8);
+      const tl = new THREE.PointLight(0xffa445, 0, 11, 1.8);
       this.scene.add(tl);
       this.torchLights.push(tl);
     }
@@ -412,18 +580,28 @@ export class VoxelGameEngine {
     this.opaqueMaterial = new THREE.MeshStandardMaterial({
       map: this.atlasTexture,
       vertexColors: true,
-      roughness: 0.88,
-      metalness: 0.02,
+      roughness: 0.96,
+      metalness: 0.0,
     });
     this.transparentMaterial = new THREE.MeshStandardMaterial({
       map: this.atlasTexture,
       vertexColors: true,
       transparent: true,
-      opacity: 0.8,
-      roughness: 0.16,
-      metalness: 0.06,
+      opacity: 0.72,
+      roughness: 0.18,
+      metalness: 0.02,
       side: THREE.DoubleSide,
       depthWrite: false,
+    });
+    this.floraMaterial = new THREE.MeshStandardMaterial({
+      map: this.atlasTexture,
+      vertexColors: true,
+      transparent: false,
+      alphaTest: 0.45,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+      roughness: 0.92,
+      metalness: 0.0,
     });
 
     // Block highlight wireframe
@@ -452,16 +630,39 @@ export class VoxelGameEngine {
     this.crackBox.visible = false;
     this.scene.add(this.crackBox);
 
+    // Classic Steve 3D character rig for third-person POV
+    const shadowsOnInit = !this.isSoftwareGl && this.settings.shadows;
+    this.steveRig = new SteveCharacterRig(shadowsOnInit);
+    this.scene.add(this.steveRig.root);
+
     // Held view-model arm attached to camera
     this.handPivot.position.set(0.36, -0.32, -0.52);
     this.camera.add(this.handPivot);
     this.refreshHeldModel();
 
+    this.unsubWebTex = subscribeTextureReady(() => {
+      this.textureRevision = getTextureRevision();
+      this.refreshHeldModel(true);
+      this.bbs?.refreshHeldItems();
+      this.emitHud();
+    });
+
+    // Blockbuster / BBS Studio manager
+    this.bbs = new BbsStudioManager(
+      this.scene,
+      () => this.atlasTexture,
+      () => !this.isSoftwareGl && this.settings.shadows,
+      4219,
+      (snap) => {
+        this.onBbsUpdate?.(snap);
+      }
+    );
+
     // Composite overlook campfire landmark
     this.campfireRig = createOverlookCampfireGroup();
     this.scene.add(this.campfireRig.group);
 
-    // Chunk-managed animal entity system (pigs & cows)
+    // Chunk-managed animal entity system (pigs, cows & sheep)
     this.entityManager = new EntityManager(this.scene);
 
     // Particle chip pool
@@ -509,6 +710,8 @@ export class VoxelGameEngine {
     this.renderer.shadowMap.needsUpdate = true;
     this.sunLight.castShadow = shadowsOn;
     this.entityManager.setShadowsEnabled(shadowsOn);
+    this.steveRig?.setShadowsEnabled(shadowsOn);
+    this.bbs?.refreshShadows();
 
     for (const entry of this.chunks.values()) {
       if (entry.opaque) {
@@ -521,8 +724,8 @@ export class VoxelGameEngine {
     this.camera.far = viewBlocks + 64;
     this.camera.updateProjectionMatrix();
     if (this.scene.fog instanceof THREE.Fog) {
-      this.scene.fog.near = Math.max(16, viewBlocks * 0.52);
-      this.scene.fog.far = Math.max(28, viewBlocks * 0.96);
+      this.scene.fog.near = Math.max(20, viewBlocks * 0.56);
+      this.scene.fog.far = Math.max(36, viewBlocks * 0.98);
     }
 
     // Trigger chunk stream refresh around current position without rebuilding already-valid chunks
@@ -535,6 +738,13 @@ export class VoxelGameEngine {
     );
   }
 
+  public setWorldNameIfCurrent(id: string, name: string): void {
+    if (this.worldId === id) {
+      this.worldName = name;
+      this.emitHud();
+    }
+  }
+
   private clearAllChunkMeshes(): void {
     for (const entry of this.chunks.values()) {
       if (entry.opaque) {
@@ -544,6 +754,10 @@ export class VoxelGameEngine {
       if (entry.transparent) {
         this.scene.remove(entry.transparent);
         entry.transparent.geometry.dispose();
+      }
+      if (entry.flora) {
+        this.scene.remove(entry.flora);
+        entry.flora.geometry.dispose();
       }
     }
     this.chunks.clear();
@@ -561,15 +775,21 @@ export class VoxelGameEngine {
     this.worldName = name ?? `World #${seed}`;
     this.lastSavedAt = null;
     this.world = new VoxelWorld(seed);
+    this.bbs?.setActiveWorld(this.worldId, this.world.seed);
     this.activeChestCoords = null;
     this.activeChestSlots = null;
     this.statusToast = null;
     this.statusToastTimer = 0;
 
     this.playerPos.copy(this.world.spawnPoint);
+    this.prevPlayerPos.copy(this.world.spawnPoint);
+    this.physicsAccum = 0;
     this.playerVel.set(0, 0, 0);
-    this.yaw = -0.35;
-    this.pitch = -0.12;
+    this.canFly = false;
+    this.isFlying = false;
+    this.lastSpaceTapMs = 0;
+    this.lastTouchJumpTapMs = 0;
+    this.syncLookAngles(-0.35, -0.12);
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
 
     const ox = Math.floor(this.world.overlookPoint.x);
@@ -580,7 +800,7 @@ export class VoxelGameEngine {
     this.inventory.reset();
     this.refreshHeldModel();
 
-    this.dayElapsed = 24;
+    this.dayElapsed = DAY_DURATION_SECONDS * 0.28;
     this.endlessMode = false;
     this.goals = {
       logsGathered: 0,
@@ -615,8 +835,10 @@ export class VoxelGameEngine {
     this.world = new VoxelWorld(
       record.seed,
       record.modifiedChunks,
-      record.chestInventories
+      record.chestInventories,
+      record.bedFacings
     );
+    this.bbs?.setActiveWorld(this.worldId, this.world.seed);
     this.activeChestCoords = null;
     this.activeChestSlots = null;
     this.statusToast = null;
@@ -626,13 +848,20 @@ export class VoxelGameEngine {
     const safeY = Number.isFinite(record.playerPos?.[1]) ? record.playerPos[1] : this.world.spawnPoint.y;
     const safeZ = Number.isFinite(record.playerPos?.[2]) ? record.playerPos[2] : this.world.spawnPoint.z;
     this.playerPos.set(safeX, safeY, safeZ);
+    this.prevPlayerPos.set(safeX, safeY, safeZ);
+    this.physicsAccum = 0;
     this.playerVel.set(0, 0, 0);
-    this.yaw = Number.isFinite(record.yaw) ? record.yaw : -0.35;
-    this.pitch = THREE.MathUtils.clamp(
+    this.canFly = false;
+    this.isFlying = false;
+    this.lastSpaceTapMs = 0;
+    this.lastTouchJumpTapMs = 0;
+    const rYaw = Number.isFinite(record.yaw) ? record.yaw : -0.35;
+    const rPitch = THREE.MathUtils.clamp(
       Number.isFinite(record.pitch) ? record.pitch : -0.12,
       -Math.PI / 2 + 0.04,
       Math.PI / 2 - 0.04
     );
+    this.syncLookAngles(rYaw, rPitch);
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
 
     const ox = Math.floor(this.world.overlookPoint.x);
@@ -663,7 +892,7 @@ export class VoxelGameEngine {
     this.dayElapsed = Number.isFinite(record.dayElapsed)
       ? ((record.dayElapsed % DAY_DURATION_SECONDS) + DAY_DURATION_SECONDS) %
         DAY_DURATION_SECONDS
-      : 24;
+      : DAY_DURATION_SECONDS * 0.28;
     this.endlessMode = Boolean(record.endlessMode);
     this.goals = { ...record.goals };
     this.miningProgress = 0;
@@ -700,6 +929,7 @@ export class VoxelGameEngine {
         bag: inv.bag,
         armor: inv.armor,
         chestInventories: this.world.exportChestInventories(),
+        bedFacings: this.world.exportBedFacings(),
         modifiedChunks: this.world.getModifiedChunks(),
       };
       await saveWorldToDB(record);
@@ -724,12 +954,17 @@ export class VoxelGameEngine {
         this.scene.remove(existing.transparent);
         existing.transparent.geometry.dispose();
       }
+      if (existing.flora) {
+        this.scene.remove(existing.flora);
+        existing.flora.geometry.dispose();
+      }
     }
 
     const built = this.world.buildChunkGeometries(cx, cz);
     const shadowsOn = !this.isSoftwareGl && this.settings.shadows;
     let opMesh: THREE.Mesh | null = null;
     let trMesh: THREE.Mesh | null = null;
+    let flMesh: THREE.Mesh | null = null;
 
     if (built.opaque.getAttribute('position').count > 0) {
       opMesh = new THREE.Mesh(built.opaque, this.opaqueMaterial);
@@ -748,11 +983,20 @@ export class VoxelGameEngine {
       built.transparent.dispose();
     }
 
+    if (built.flora.getAttribute('position').count > 0) {
+      flMesh = new THREE.Mesh(built.flora, this.floraMaterial);
+      flMesh.receiveShadow = shadowsOn;
+      this.scene.add(flMesh);
+    } else {
+      built.flora.dispose();
+    }
+
     this.chunks.set(key, {
       cx,
       cz,
       opaque: opMesh,
       transparent: trMesh,
+      flora: flMesh,
       torches: built.torches,
     });
 
@@ -782,6 +1026,10 @@ export class VoxelGameEngine {
           if (entry.transparent) {
             this.scene.remove(entry.transparent);
             entry.transparent.geometry.dispose();
+          }
+          if (entry.flora) {
+            this.scene.remove(entry.flora);
+            entry.flora.geometry.dispose();
           }
           this.chunks.delete(key);
           this.entityManager.onChunkUnloaded(entry.cx, entry.cz);
@@ -959,6 +1207,23 @@ export class VoxelGameEngine {
     this.keys.add(e.code);
 
     if (e.code === 'Space' && this.mode === 'playing') {
+      if (!e.repeat && this.canFly) {
+        const now = performance.now();
+        if (now - this.lastSpaceTapMs < 300) {
+          this.lastSpaceTapMs = 0;
+          this.isFlying = !this.isFlying;
+          this.playerVel.y = 0;
+          if (this.isFlying && this.onGround) {
+            this.playerPos.y += 0.2;
+            this.onGround = false;
+          }
+          soundEngine.playUiClick(this.isFlying ? 1.25 : 0.85, 0.08);
+          this.emitHud();
+          e.preventDefault();
+          return;
+        }
+        this.lastSpaceTapMs = now;
+      }
       this.jumpBuffer = 0.12;
       e.preventDefault();
     }
@@ -987,8 +1252,147 @@ export class VoxelGameEngine {
       this.touchSprint = false;
       this.touchMineDown = false;
       this.touchJumpHeld = false;
+      if (this.isFlying) this.touchCrouchActive = false;
       this.exitPointerLock();
     }
+  }
+
+  public toggleFly(forceState?: boolean): void {
+    const next = forceState !== undefined ? forceState : !this.isFlying;
+    this.canFly = next;
+    this.isFlying = next;
+    this.playerVel.y = 0;
+    this.lastSpaceTapMs = 0;
+    this.lastTouchJumpTapMs = 0;
+    this.touchCrouchActive = false;
+    if (next && this.onGround) {
+      this.playerPos.y += 0.35;
+      this.prevPlayerPos.y = this.playerPos.y;
+      this.onGround = false;
+    }
+    soundEngine.playUiClick(next ? 1.22 : 0.88, 0.1);
+    this.showToast(
+      next
+        ? 'Fly enabled · Jump up · Down/C descend · Double-tap Jump to land'
+        : 'Fly disabled',
+      2.8
+    );
+    this.emitHud();
+  }
+
+  public setTimePreset(preset: TimePreset): void {
+    const map: Record<TimePreset, { progress: number; label: string }> = {
+      day: { progress: 0.26, label: 'Day' },
+      sunrise: { progress: 0.03, label: 'Sunrise' },
+      night: { progress: 0.67, label: 'Night' },
+      midnight: { progress: 0.75, label: 'Midnight' },
+    };
+    const target = map[preset];
+    this.dayElapsed = DAY_DURATION_SECONDS * target.progress;
+    this.updateDaySky(target.progress);
+    soundEngine.playUiClick(1.1, 0.1);
+    this.showToast(`Time set to ${target.label}`, 2.2);
+  }
+
+  public setWeather(weather: WeatherType): void {
+    this.weather = weather;
+    if (weather === 'thunder') {
+      this.lightningFlash = 0.95;
+      this.lightningTimer = 4.2 + Math.random() * 4.0;
+      soundEngine.playThunder();
+      this.showToast('Weather set to Thunder', 2.4);
+    } else if (weather === 'rain') {
+      this.lightningFlash = 0;
+      soundEngine.playUiClick(0.95, 0.1);
+      this.showToast('Weather set to Rain', 2.2);
+    } else {
+      this.lightningFlash = 0;
+      soundEngine.setRainLevel(0);
+      soundEngine.playUiClick(1.15, 0.1);
+      this.showToast('Weather set to Clear', 2.2);
+    }
+  }
+
+  private updateRain(dt: number): void {
+    const activeTarget = this.weather === 'clear' || this.mode === 'title' ? 0 : 1;
+    this.weatherIntensity = THREE.MathUtils.damp(
+      this.weatherIntensity,
+      activeTarget,
+      activeTarget > this.weatherIntensity ? 2.6 : 2.0,
+      dt
+    );
+
+    if (this.mode === 'title' || this.weatherIntensity <= 0.01) {
+      soundEngine.setRainLevel(0);
+    } else {
+      soundEngine.setRainLevel(
+        this.weatherIntensity * (this.weather === 'thunder' ? 1.0 : 0.7)
+      );
+    }
+
+    if (this.weather === 'thunder' && this.mode !== 'title') {
+      this.lightningTimer -= dt;
+      if (this.lightningTimer <= 0) {
+        this.lightningFlash = 1.0;
+        this.lightningTimer = 4.5 + Math.random() * 5.0;
+        soundEngine.playThunder();
+      }
+    }
+    if (this.lightningFlash > 0) {
+      this.lightningFlash = Math.max(0, this.lightningFlash - dt * 2.8);
+    }
+
+    if (!this.rainLines || !this.rainMat) return;
+    if (this.weatherIntensity <= 0.02 || this.mode === 'title') {
+      this.rainLines.visible = false;
+      return;
+    }
+
+    this.rainLines.visible = true;
+    const isThunder = this.weather === 'thunder';
+    this.rainMat.opacity = this.weatherIntensity * (isThunder ? 0.62 : 0.45);
+    const fallSpeed = isThunder ? 27 : 20;
+    const slant = isThunder ? 0.24 : 0.08;
+    const streakLen = isThunder ? 0.88 : 0.68;
+    const drawCount = isThunder ? RAIN_COUNT : 220;
+
+    const attr = this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const arr = attr.array as Float32Array;
+    const cx = this.camera.position.x;
+    const cy = this.camera.position.y;
+    const cz = this.camera.position.z;
+    const halfXZ = RAIN_SPAN_XZ * 0.5;
+    const halfY = RAIN_SPAN_Y * 0.5;
+
+    for (let i = 0; i < drawCount; i++) {
+      const oi = i * 3;
+      let ox = this.rainOffsets[oi];
+      let oy = this.rainOffsets[oi + 1] - fallSpeed * dt;
+      let oz = this.rainOffsets[oi + 2] + slant * fallSpeed * dt * 0.22;
+
+      if (oy < 0) oy += RAIN_SPAN_Y;
+      if (ox > halfXZ) ox -= RAIN_SPAN_XZ;
+      if (ox < -halfXZ) ox += RAIN_SPAN_XZ;
+      if (oz > halfXZ) oz -= RAIN_SPAN_XZ;
+      if (oz < -halfXZ) oz += RAIN_SPAN_XZ;
+
+      this.rainOffsets[oi] = ox;
+      this.rainOffsets[oi + 1] = oy;
+      this.rainOffsets[oi + 2] = oz;
+
+      const x = cx + ox;
+      const y = cy + oy - halfY;
+      const z = cz + oz;
+      const vi = i * 6;
+      arr[vi] = x;
+      arr[vi + 1] = y;
+      arr[vi + 2] = z;
+      arr[vi + 3] = x - slant * streakLen * 0.4;
+      arr[vi + 4] = y + streakLen;
+      arr[vi + 5] = z - slant * streakLen;
+    }
+    this.rainLines.geometry.setDrawRange(0, drawCount * 2);
+    attr.needsUpdate = true;
   }
 
   public teleportToBiome(biome: BiomeType): { x: number; y: number; z: number } {
@@ -998,6 +1402,8 @@ export class VoxelGameEngine {
       this.playerPos.z
     );
     this.playerPos.set(dest.x, dest.y, dest.z);
+    this.prevPlayerPos.set(dest.x, dest.y, dest.z);
+    this.physicsAccum = 0;
     this.playerVel.set(0, 0, 0);
     this.onGround = false;
     this.clearAllChunkMeshes();
@@ -1007,7 +1413,9 @@ export class VoxelGameEngine {
     // Re-evaluate exact surface height once chunk terrain is guaranteed built
     const safeY = this.world.getSurfaceY(dest.x, dest.z) + 0.15;
     this.playerPos.y = safeY;
-    soundEngine.playCraft('none');
+    this.prevPlayerPos.y = safeY;
+    this.freeCamPos.set(dest.x, safeY + 2.4, dest.z + 3.5);
+    soundEngine.playTeleport();
     this.emitHud();
     return { x: Math.floor(dest.x), y: Math.floor(safeY), z: Math.floor(dest.z) };
   }
@@ -1062,6 +1470,13 @@ export class VoxelGameEngine {
     }
   }
 
+  private syncLookAngles(yaw: number, pitch: number): void {
+    this.yaw = yaw;
+    this.pitch = pitch;
+    this.targetYaw = yaw;
+    this.targetPitch = pitch;
+  }
+
   private handleMouseMove(e: MouseEvent): void {
     if (this.mode !== 'playing') return;
     if (this.isTouchMouseBlocked(e)) return;
@@ -1074,9 +1489,12 @@ export class VoxelGameEngine {
       if (Math.abs(e.movementX) > 150 || Math.abs(e.movementY) > 150) return;
       const mx = THREE.MathUtils.clamp(e.movementX, -65, 65);
       const my = THREE.MathUtils.clamp(e.movementY, -65, 65);
-      this.yaw -= mx * 0.0022 * sens;
-      this.pitch -= my * 0.0022 * sens;
-      this.pitch = Math.max(-Math.PI / 2 + 0.04, Math.min(Math.PI / 2 - 0.04, this.pitch));
+      const nextYaw = this.yaw - mx * 0.0022 * sens;
+      const nextPitch = Math.max(
+        -Math.PI / 2 + 0.04,
+        Math.min(Math.PI / 2 - 0.04, this.pitch - my * 0.0022 * sens)
+      );
+      this.syncLookAngles(nextYaw, nextPitch);
     } else if (this.draggingLook) {
       const rawDx = e.clientX - this.lastDragX;
       const rawDy = e.clientY - this.lastDragY;
@@ -1084,9 +1502,12 @@ export class VoxelGameEngine {
       this.lastDragY = e.clientY;
       const dx = THREE.MathUtils.clamp(this.rotatedLandscape ? rawDy : rawDx, -65, 65);
       const dy = THREE.MathUtils.clamp(this.rotatedLandscape ? -rawDx : rawDy, -65, 65);
-      this.yaw -= dx * 0.004 * sens;
-      this.pitch -= dy * 0.004 * sens;
-      this.pitch = Math.max(-Math.PI / 2 + 0.04, Math.min(Math.PI / 2 - 0.04, this.pitch));
+      const nextYaw = this.yaw - dx * 0.004 * sens;
+      const nextPitch = Math.max(
+        -Math.PI / 2 + 0.04,
+        Math.min(Math.PI / 2 - 0.04, this.pitch - dy * 0.004 * sens)
+      );
+      this.syncLookAngles(nextYaw, nextPitch);
     }
   }
 
@@ -1114,12 +1535,19 @@ export class VoxelGameEngine {
   public addLookDelta(dx: number, dy: number): void {
     if (this.mode !== 'playing') return;
     this.notifyTouchActivity();
+    // Filter tiny capacitive touch micro-jitter so camera never vibrates when holding thumb still
+    const fx = Math.abs(dx) < 0.45 ? 0 : dx;
+    const fy = Math.abs(dy) < 0.45 ? 0 : dy;
+    if (fx === 0 && fy === 0) return;
     const sens = this.settings.lookSensitivity;
-    const cx = THREE.MathUtils.clamp(dx, -65, 65);
-    const cy = THREE.MathUtils.clamp(dy, -65, 65);
-    this.yaw -= cx * 0.0052 * sens;
-    this.pitch -= cy * 0.0046 * sens;
-    this.pitch = Math.max(-Math.PI / 2 + 0.04, Math.min(Math.PI / 2 - 0.04, this.pitch));
+    const cx = THREE.MathUtils.clamp(fx, -60, 60);
+    const cy = THREE.MathUtils.clamp(fy, -60, 60);
+    const nextYaw = this.yaw - cx * 0.0046 * sens;
+    const nextPitch = Math.max(
+      -Math.PI / 2 + 0.04,
+      Math.min(Math.PI / 2 - 0.04, this.pitch - cy * 0.0040 * sens)
+    );
+    this.syncLookAngles(nextYaw, nextPitch);
   }
 
   public setTouchMine(active: boolean): void {
@@ -1140,9 +1568,32 @@ export class VoxelGameEngine {
   public setTouchJump(active: boolean): void {
     this.notifyTouchActivity();
     if (active && !this.touchJumpHeld && this.mode === 'playing') {
+      if (this.canFly) {
+        const now = performance.now();
+        if (now - this.lastTouchJumpTapMs < 320) {
+          this.lastTouchJumpTapMs = 0;
+          this.isFlying = !this.isFlying;
+          this.playerVel.y = 0;
+          this.touchCrouchActive = false;
+          if (this.isFlying && this.onGround) {
+            this.playerPos.y += 0.25;
+            this.onGround = false;
+          }
+          soundEngine.playUiClick(this.isFlying ? 1.25 : 0.85, 0.08);
+          this.emitHud();
+          this.touchJumpHeld = active;
+          return;
+        }
+        this.lastTouchJumpTapMs = now;
+      }
       this.jumpBuffer = 0.14;
     }
     this.touchJumpHeld = active;
+  }
+
+  public setTouchCrouch(active: boolean): void {
+    this.notifyTouchActivity();
+    this.touchCrouchActive = active;
   }
 
   private handleWheel(e: WheelEvent): void {
@@ -1198,7 +1649,7 @@ export class VoxelGameEngine {
 
   public openCraftingTable(): void {
     if (this.mode !== 'playing') return;
-    soundEngine.playPlace(BlockId.CRAFTING_TABLE);
+    soundEngine.playUiClick();
     this.setMode('inventory', true);
   }
 
@@ -1214,7 +1665,7 @@ export class VoxelGameEngine {
     const dayProgress =
       (this.dayElapsed % DAY_DURATION_SECONDS) / DAY_DURATION_SECONDS;
     if (dayProgress >= 0.52 && dayProgress <= 0.94) {
-      this.dayElapsed = DAY_DURATION_SECONDS * 0.06;
+      this.dayElapsed = DAY_DURATION_SECONDS * 0.18;
       soundEngine.playSleep();
       this.showToast('Slept until Dawn — Good Morning!', 3.2);
       void this.saveCurrentWorld(false);
@@ -1252,6 +1703,7 @@ export class VoxelGameEngine {
     this.touchSprint = false;
     this.touchMineDown = false;
     this.touchJumpHeld = false;
+    this.touchCrouchActive = false;
 
     if (next === 'playing') {
       this.camera.up.set(0, 1, 0);
@@ -1286,8 +1738,27 @@ export class VoxelGameEngine {
     this.emitHud();
   }
 
+  public cyclePovMode(): void {
+    if (this.povMode === 'first') {
+      this.povMode = 'third_back';
+      this.showToast('Camera: Third Person Back', 1.6);
+    } else if (this.povMode === 'third_back') {
+      this.povMode = 'third_front';
+      this.showToast('Camera: Third Person Front', 1.6);
+    } else {
+      this.povMode = 'first';
+      this.showToast('Camera: First Person', 1.6);
+    }
+    soundEngine.playUiClick();
+    this.emitHud();
+  }
+
   public selectHotbarSlot(index: number): void {
-    this.inventory.selectedHotbarIndex = Math.max(0, Math.min(8, index));
+    const next = Math.max(0, Math.min(8, index));
+    if (this.mode === 'playing' && next !== this.inventory.selectedHotbarIndex) {
+      soundEngine.playHotbarClick();
+    }
+    this.inventory.selectedHotbarIndex = next;
     this.refreshHeldModel();
     this.emitHud();
   }
@@ -1297,12 +1768,32 @@ export class VoxelGameEngine {
     index: number,
     rightClick: boolean
   ): void {
+    const prevCursorItem = this.inventory.cursor?.itemId ?? null;
+    const prevCursorCount = this.inventory.cursor?.count ?? 0;
+    const prevArmorItem =
+      zone === 'armor' ? this.inventory.armor[index]?.itemId ?? null : null;
+
     this.inventory.clickSlot(
       zone,
       index,
       rightClick,
       this.activeChestSlots ?? undefined
     );
+
+    const nextCursorItem = this.inventory.cursor?.itemId ?? null;
+    const nextCursorCount = this.inventory.cursor?.count ?? 0;
+    const nextArmorItem =
+      zone === 'armor' ? this.inventory.armor[index]?.itemId ?? null : null;
+
+    if (zone === 'armor' && nextArmorItem && nextArmorItem !== prevArmorItem) {
+      soundEngine.playArmorEquip();
+    } else if (
+      nextCursorItem !== prevCursorItem ||
+      nextCursorCount !== prevCursorCount
+    ) {
+      soundEngine.playSlotClick(Boolean(nextCursorItem));
+    }
+
     this.refreshHeldModel();
     this.emitHud();
   }
@@ -1311,7 +1802,7 @@ export class VoxelGameEngine {
     if (!this.activeChestSlots) return;
     const moved = this.inventory.transferAllFromChest(this.activeChestSlots);
     if (moved > 0) {
-      soundEngine.playChest(false);
+      soundEngine.playItemPop();
       this.refreshHeldModel();
       this.emitHud();
     }
@@ -1361,17 +1852,22 @@ export class VoxelGameEngine {
     });
   }
 
-  private refreshHeldModel(): void {
+  private refreshHeldModel(force = false): void {
     const held = this.inventory.getHeldItem();
+    this.steveRig?.setHeldItem(held, this.atlasTexture, force);
     const key = held ? held.itemId : 'empty';
-    if (key === this.heldKey && this.heldMesh) return;
+    if (!force && key === this.heldKey && this.heldMesh) return;
     this.heldKey = key;
     if (this.heldMesh) {
       this.handPivot.remove(this.heldMesh);
       this.disposeObject3D(this.heldMesh);
       this.heldMesh = null;
     }
-    this.heldMesh = buildHeldItemMesh(held, this.atlasTexture);
+    this.heldMesh = buildHeldItemMesh(
+      held,
+      this.atlasTexture,
+      this.steveRig?.skinTexture
+    );
     this.handPivot.add(this.heldMesh);
   }
 
@@ -1488,12 +1984,14 @@ export class VoxelGameEngine {
   }
 
   private update(dt: number, elapsedSec: number): void {
+    this.lastElapsedSec = elapsedSec;
     const flicker =
       0.85 + Math.sin(elapsedSec * 11) * 0.12 + Math.cos(elapsedSec * 17) * 0.08;
     this.campfireRig.flameMesh.scale.set(1, flicker, 1);
     this.campfireRig.fireLight.intensity = 2.1 * flicker;
 
     this.updateParticles(dt);
+    this.updateRain(dt);
 
     if (this.mode === 'title') {
       const orbitAngle = elapsedSec * 0.11;
@@ -1506,9 +2004,10 @@ export class VoxelGameEngine {
       this.camera.position.set(cx, cy, cz);
       this.camera.lookAt(ox, this.world.spawnPoint.y - 1.5, oz);
       this.handPivot.visible = false;
+      this.steveRig.root.visible = false;
       this.highlightBox.visible = false;
       this.crackBox.visible = false;
-      this.updateDaySky(0.18);
+      this.updateDaySky(0.28);
       this.updateChunkStreaming(Math.floor(ox / CHUNK_SIZE), Math.floor(oz / CHUNK_SIZE));
       return;
     }
@@ -1521,7 +2020,8 @@ export class VoxelGameEngine {
       }
     }
 
-    this.handPivot.visible = true;
+    this.handPivot.visible = this.povMode === 'first';
+    this.steveRig.root.visible = this.povMode !== 'first';
 
     if (
       this.mode === 'playing' ||
@@ -1538,20 +2038,94 @@ export class VoxelGameEngine {
       }
     }
 
-    const dayProgress =
-      (this.dayElapsed % DAY_DURATION_SECONDS) / DAY_DURATION_SECONDS;
-    this.updateDaySky(dayProgress);
+    if (this.mode === 'playing' && this.bbs?.open && this.bbs.activeProject.overrideTimeOfDay) {
+      this.updateDaySky(this.bbs.activeProject.timeOfDay);
+    } else {
+      const dayProgress =
+        (this.dayElapsed % DAY_DURATION_SECONDS) / DAY_DURATION_SECONDS;
+      this.updateDaySky(dayProgress);
+    }
+
+    // Look angles are applied directly 1:1 on input so camera rotation is crisp and jitter-free
+    this.targetYaw = this.yaw;
+    this.targetPitch = this.pitch;
+
+    const bbsOpen = Boolean(this.bbs?.open);
+    const bbsFreeCam = bbsOpen && this.bbs.freeCam;
+    const bbsCameraPathActive =
+      bbsOpen &&
+      !bbsFreeCam &&
+      this.bbs.activeProject.useCameraPath &&
+      this.bbs.activeProject.cameraKeyframes.length > 0 &&
+      !this.bbs.recordingReplay;
+
+    this.handPivot.visible =
+      this.povMode === 'first' && !bbsFreeCam && !bbsCameraPathActive && !(bbsOpen && this.bbs.hideUi);
+    this.steveRig.root.visible =
+      this.povMode !== 'first' || bbsFreeCam || bbsCameraPathActive;
 
     const pcx = Math.floor(this.playerPos.x / CHUNK_SIZE);
     const pcz = Math.floor(this.playerPos.z / CHUNK_SIZE);
 
     if (this.mode === 'playing') {
-      this.updatePlayerPhysics(dt);
+      if (bbsFreeCam) {
+        this.updateFreeCamMovement(dt);
+        this.physicsAccum = 0;
+        this.prevPlayerPos.copy(this.playerPos);
+      } else {
+        // Fixed-timestep physics accumulator (60 Hz) eliminates frame-delta stutter & shaking
+        this.physicsAccum = Math.min(this.physicsAccum + dt, FIXED_PHYSICS_DT * 4);
+        while (this.physicsAccum >= FIXED_PHYSICS_DT) {
+          this.prevPlayerPos.copy(this.playerPos);
+          this.updatePlayerPhysics(FIXED_PHYSICS_DT);
+          this.physicsAccum -= FIXED_PHYSICS_DT;
+        }
+      }
+
+      if (this.bbs?.recordingReplay) {
+        const held = this.inventory.getHeldItem();
+        this.bbs.samplePlayerForRecording(dt, {
+          x: this.playerPos.x,
+          y: this.playerPos.y,
+          z: this.playerPos.z,
+          yaw: this.yaw,
+          pitch: this.pitch,
+          horizSpeed: Math.hypot(this.playerVel.x, this.playerVel.z),
+          onGround: this.onGround,
+          inWater: this.isInWater,
+          sprinting: this.isSprinting,
+          crouching: this.isCrouching,
+          swinging: this.swingTimer > 0.15,
+          heldItemId: held?.itemId ?? null,
+        });
+      }
+
+      const playheadMoved = this.bbs ? this.bbs.update(dt, elapsedSec) : false;
+
+      if (bbsCameraPathActive || bbsFreeCam) {
+        this.highlightBox.visible = false;
+        this.crackBox.visible = false;
+      } else if (!bbsOpen || this.bbs.recordingReplay) {
+        this.updateInteraction(dt);
+      } else {
+        this.highlightBox.visible = false;
+        this.crackBox.visible = false;
+      }
+
       this.updateCameraTransform(dt);
-      this.updateInteraction(dt);
       this.entityManager.update(dt, this.world, this.playerPos);
-      this.updateChunkStreaming(pcx, pcz);
+      const streamCx = bbsFreeCam ? Math.floor(this.camera.position.x / CHUNK_SIZE) : pcx;
+      const streamCz = bbsFreeCam ? Math.floor(this.camera.position.z / CHUNK_SIZE) : pcz;
+      this.updateChunkStreaming(streamCx, streamCz);
       this.updateNearestTorchLights();
+
+      if ((bbsOpen || this.bbs?.playing) && (playheadMoved || this.bbs.recordingReplay)) {
+        this.bbsUiSyncTimer += dt;
+        if (this.bbsUiSyncTimer >= 0.08) {
+          this.bbsUiSyncTimer = 0;
+          this.bbs.emit();
+        }
+      }
     } else {
       this.updateCameraTransform(dt);
     }
@@ -1597,53 +2171,81 @@ export class VoxelGameEngine {
       this.camera.position.z + moonDirZ * 1.4
     );
     this.starField.position.copy(this.camera.position);
+    if (this.skyDome) {
+      this.skyDome.position.copy(this.camera.position);
+    }
+    if (this.cloudGroup) {
+      const drift = (this.lastElapsedSec * 1.15) % 120;
+      const baseCloudX = Math.floor((this.camera.position.x - drift) / 120) * 120 + drift;
+      const baseCloudZ = Math.floor(this.camera.position.z / 120) * 120;
+      this.cloudGroup.position.set(baseCloudX, 44, baseCloudZ);
+    }
 
+    // Snap shadow target to 1-block grid so directional shadow edges never shimmer while walking
+    const snapX = Math.round(this.playerPos.x);
+    const snapZ = Math.round(this.playerPos.z);
     if (sunUp) {
       this.sunLight.position.set(
-        this.playerPos.x + sunDirX * 0.65,
+        snapX + sunDirX * 0.65,
         Math.max(8, sunDirY),
-        this.playerPos.z + sunDirZ * 0.65
+        snapZ + sunDirZ * 0.65
       );
     } else {
       this.sunLight.position.set(
-        this.playerPos.x + moonDirX * 0.65,
+        snapX + moonDirX * 0.65,
         Math.max(12, moonDirY),
-        this.playerPos.z + moonDirZ * 0.65
+        snapZ + moonDirZ * 0.65
       );
     }
-    this.sunLight.target.position.set(this.playerPos.x, 12, this.playerPos.z);
+    this.sunLight.target.position.set(snapX, 12, snapZ);
 
     let nightStarOpacity = 0;
+    let sunGlowStrength = 0;
     if (progress < 0.16) {
       // Morning rise
       const t = progress / 0.16;
       _cFogTarget.copy(_cSkySunset).lerp(_cSkyMorning, t);
+      _cZenithTarget.copy(_cSkySunsetZenith).lerp(_cSkyMorningZenith, t);
+      _cSunGlowTarget.copy(_cSunGlowSunset).lerp(_cSunGlowDay, t);
+      _cCloudTarget.copy(_cCloudSunset).lerp(_cCloudDay, t);
+      sunGlowStrength = 0.8 + t * 0.2;
       this.sunLight.color.copy(_cSunSunset).lerp(_cSunWarm, t);
-      this.sunLight.intensity = 1.15 + t * 0.7;
+      this.sunLight.intensity = 1.35 + t * 0.45;
       this.hemiLight.color.copy(_cSunSunset).lerp(_cHemiSkyDay, t);
       this.hemiLight.groundColor.copy(_cHemiGndDusk).lerp(_cHemiGndDay, t);
-      this.hemiLight.intensity = 0.55 + t * 0.18;
-    } else if (progress < 0.48) {
+      this.hemiLight.intensity = 0.65 + t * 0.15;
+    } else if (progress < 0.50) {
       // Bright Day
-      const t = (progress - 0.16) / 0.32;
+      const t = (progress - 0.16) / 0.34;
       _cFogTarget.copy(_cSkyMorning).lerp(_cSkyNoon, t);
+      _cZenithTarget.copy(_cSkyMorningZenith).lerp(_cSkyNoonZenith, t);
+      _cSunGlowTarget.copy(_cSunGlowDay);
+      _cCloudTarget.copy(_cCloudDay);
+      sunGlowStrength = 1.0;
       this.sunLight.color.copy(_cSunWarm);
-      this.sunLight.intensity = 1.85;
+      this.sunLight.intensity = 1.8;
       this.hemiLight.color.copy(_cHemiSkyDay);
       this.hemiLight.groundColor.copy(_cHemiGndDay);
-      this.hemiLight.intensity = 0.74;
+      this.hemiLight.intensity = 0.8;
     } else if (progress < 0.62) {
       // Sunset into twilight
-      const t = (progress - 0.48) / 0.14;
+      const t = (progress - 0.50) / 0.12;
       _cFogTarget.copy(_cSkyNoon).lerp(_cSkySunset, Math.min(1, t * 1.4));
+      _cZenithTarget.copy(_cSkyNoonZenith).lerp(_cSkySunsetZenith, Math.min(1, t * 1.4));
+      _cSunGlowTarget.copy(_cSunGlowDay).lerp(_cSunGlowSunset, t);
+      _cCloudTarget.copy(_cCloudDay).lerp(_cCloudSunset, Math.min(1, t * 1.2));
       if (t > 0.65) {
-        _cFogTarget.lerp(_cSkyDusk, (t - 0.65) / 0.35);
+        const dt2 = (t - 0.65) / 0.35;
+        _cFogTarget.lerp(_cSkyDusk, dt2);
+        _cZenithTarget.lerp(_cSkyDuskZenith, dt2);
+        _cCloudTarget.lerp(_cCloudNight, dt2);
       }
+      sunGlowStrength = Math.max(0, 1.0 - t * 0.85);
       this.sunLight.color.copy(_cSunWarm).lerp(_cSunSunset, t);
-      this.sunLight.intensity = 1.85 - t * 1.05;
+      this.sunLight.intensity = 1.8 - t * 1.0;
       this.hemiLight.color.copy(_cHemiSkyDay).lerp(_cHemiSkyDusk, t * 0.75);
       this.hemiLight.groundColor.copy(_cHemiGndDay).lerp(_cHemiGndDusk, t);
-      this.hemiLight.intensity = 0.7 - t * 0.32;
+      this.hemiLight.intensity = 0.74 - t * 0.34;
       nightStarOpacity = Math.max(0, (t - 0.55) / 0.45) * 0.55;
     } else if (progress < 0.90) {
       // Full Night (moonlit so terrain & mobs remain readable)
@@ -1654,22 +2256,69 @@ export class VoxelGameEngine {
             ? 1 - (progress - 0.84) / 0.06
             : 1;
       _cFogTarget.copy(_cSkyDusk).lerp(_cSkyNight, nightMid);
+      _cZenithTarget.copy(_cSkyDuskZenith).lerp(_cSkyNightZenith, nightMid);
+      _cSunGlowTarget.copy(_cSunNight);
+      _cCloudTarget.copy(_cCloudNight);
+      sunGlowStrength = 0;
       this.sunLight.color.copy(_cSunNight);
-      this.sunLight.intensity = 0.42;
+      this.sunLight.intensity = 0.46;
       this.hemiLight.color.copy(_cHemiSkyDusk).lerp(_cHemiSkyNight, nightMid);
       this.hemiLight.groundColor.copy(_cHemiGndNight);
-      this.hemiLight.intensity = 0.34;
+      this.hemiLight.intensity = 0.38;
       nightStarOpacity = 0.55 + nightMid * 0.4;
     } else {
       // Dawn
       const t = (progress - 0.90) / 0.10;
       _cFogTarget.copy(_cSkyDusk).lerp(_cSkySunset, t);
+      _cZenithTarget.copy(_cSkyDuskZenith).lerp(_cSkySunsetZenith, t);
+      _cSunGlowTarget.copy(_cSunGlowSunset);
+      _cCloudTarget.copy(_cCloudNight).lerp(_cCloudSunset, t);
+      sunGlowStrength = t * 0.75;
       this.sunLight.color.copy(_cSunDusk).lerp(_cSunSunset, t);
-      this.sunLight.intensity = 0.45 + t * 0.7;
+      this.sunLight.intensity = 0.48 + t * 0.72;
       this.hemiLight.color.copy(_cHemiSkyDusk).lerp(_cSunSunset, t * 0.5);
       this.hemiLight.groundColor.copy(_cHemiGndNight).lerp(_cHemiGndDusk, t);
-      this.hemiLight.intensity = 0.34 + t * 0.2;
+      this.hemiLight.intensity = 0.38 + t * 0.22;
       nightStarOpacity = Math.max(0, (1 - t) * 0.55);
+    }
+
+    // Blend sky, clouds, fog & sunlight cleanly during rain or thunderstorm
+    if (this.weatherIntensity > 0.01 && this.mode !== 'title') {
+      const w = this.weatherIntensity;
+      const isThunder = this.weather === 'thunder';
+      _cFogTarget.lerp(isThunder ? _cSkyThunder : _cSkyRain, w * (isThunder ? 0.88 : 0.72));
+      _cZenithTarget.lerp(
+        isThunder ? _cSkyThunderZenith : _cSkyRainZenith,
+        w * (isThunder ? 0.92 : 0.78)
+      );
+      _cCloudTarget.lerp(isThunder ? _cCloudThunder : _cCloudRain, w * 0.92);
+      sunGlowStrength *= 1 - w * 0.95;
+      this.sunLight.intensity *= 1 - w * (isThunder ? 0.72 : 0.56);
+      this.hemiLight.intensity *= 1 - w * (isThunder ? 0.34 : 0.18);
+      nightStarOpacity *= 1 - w;
+      this.sunDisc.visible = this.sunDisc.visible && w < 0.75;
+    }
+
+    if (this.lightningFlash > 0.02) {
+      const f = this.lightningFlash * this.lightningFlash;
+      _cFogTarget.lerp(_cLightningFlash, f * 0.78);
+      _cZenithTarget.lerp(_cLightningFlash, f * 0.65);
+      _cCloudTarget.lerp(_cLightningFlash, f * 0.7);
+      this.sunLight.intensity += f * 2.8;
+      this.hemiLight.intensity += f * 1.4;
+    }
+
+    if (this.skyUniforms) {
+      this.skyUniforms.uTopColor.value.copy(_cZenithTarget);
+      this.skyUniforms.uHorizonColor.value.copy(_cFogTarget);
+      this.skyUniforms.uSunDir.value.set(sunDirX, sunDirY, sunDirZ).normalize();
+      this.skyUniforms.uSunColor.value.copy(_cSunGlowTarget);
+      this.skyUniforms.uSunStrength.value = sunGlowStrength;
+    }
+    if (this.cloudMat) {
+      this.cloudMat.color.copy(_cCloudTarget);
+      this.cloudMat.opacity =
+        this.weatherIntensity > 0.2 ? 0.92 : nightStarOpacity > 0.4 ? 0.32 : 0.78;
     }
 
     (this.starField.material as THREE.PointsMaterial).opacity = nightStarOpacity;
@@ -1678,6 +2327,11 @@ export class VoxelGameEngine {
     (this.scene.background as THREE.Color).copy(_cFogTarget);
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.copy(_cFogTarget);
+      const baseFar = Math.max(36, this.settings.renderDistance * CHUNK_SIZE * 0.98);
+      const baseNear = Math.max(20, this.settings.renderDistance * CHUNK_SIZE * 0.56);
+      const fogTighten = this.weatherIntensity * (this.weather === 'thunder' ? 0.38 : 0.22);
+      this.scene.fog.near = baseNear * (1 - fogTighten);
+      this.scene.fog.far = baseFar * (1 - fogTighten * 0.65);
     }
   }
 
@@ -1713,11 +2367,11 @@ export class VoxelGameEngine {
 
   private collidesAt(px: number, py: number, pz: number): boolean {
     const hw = 0.29;
-    const h = 1.76;
+    const h = 1.88;
     const minX = Math.floor(px - hw);
     const maxX = Math.floor(px + hw);
-    const minY = Math.floor(py);
-    const maxY = Math.floor(py + h);
+    const minY = Math.floor(py + 0.001);
+    const maxY = Math.floor(py + h - 0.001);
     const minZ = Math.floor(pz - hw);
     const maxZ = Math.floor(pz + hw);
 
@@ -1726,6 +2380,47 @@ export class VoxelGameEngine {
         for (let x = minX; x <= maxX; x++) {
           if (this.isBlockSolidAt(x, y, z)) return true;
         }
+      }
+    }
+    return false;
+  }
+
+  private findSupportingBlockTop(
+    px: number,
+    prevY: number,
+    probeY: number,
+    pz: number
+  ): number | null {
+    const hw = 0.29;
+    const minX = Math.floor(px - hw);
+    const maxX = Math.floor(px + hw);
+    const minZ = Math.floor(pz - hw);
+    const maxZ = Math.floor(pz + hw);
+    const lowY = Math.floor(probeY + 0.001);
+    const highY = Math.floor(prevY + 0.001);
+
+    for (let y = highY; y >= lowY; y--) {
+      for (let z = minZ; z <= maxZ; z++) {
+        for (let x = minX; x <= maxX; x++) {
+          if (this.isBlockSolidAt(x, y, z) && y + 1 <= prevY + 0.02) {
+            return y + 1;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  private hasSolidSupportAt(px: number, py: number, pz: number): boolean {
+    const hw = 0.24;
+    const minX = Math.floor(px - hw);
+    const maxX = Math.floor(px + hw);
+    const minZ = Math.floor(pz - hw);
+    const maxZ = Math.floor(pz + hw);
+    const checkY = Math.floor(py - 0.15);
+    for (let z = minZ; z <= maxZ; z++) {
+      for (let x = minX; x <= maxX; x++) {
+        if (this.isBlockSolidAt(x, checkY, z)) return true;
       }
     }
     return false;
@@ -1741,8 +2436,12 @@ export class VoxelGameEngine {
 
     const forwardInput = THREE.MathUtils.clamp(keyForward + this.touchMoveY, -1, 1);
     const strafeInput = THREE.MathUtils.clamp(keyStrafe + this.touchMoveX, -1, 1);
+    const crouching = this.keys.has('KeyC') || this.touchCrouchActive;
+    this.isCrouching = crouching;
     const sprinting =
-      this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchSprint;
+      !crouching &&
+      (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchSprint);
+    this.isSprinting = sprinting;
 
     const feetBlock = this.world.getBlock(
       Math.floor(this.playerPos.x),
@@ -1750,6 +2449,7 @@ export class VoxelGameEngine {
       Math.floor(this.playerPos.z)
     );
     const inWater = feetBlock === BlockId.WATER;
+    this.isInWater = inWater;
 
     _vForward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).normalize();
     _vRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).normalize();
@@ -1759,13 +2459,96 @@ export class VoxelGameEngine {
     _vMove.addScaledVector(_vRight, strafeInput);
     if (_vMove.lengthSq() > 1) _vMove.normalize();
 
-    const targetSpeed = inWater ? 3.2 : sprinting ? 6.9 : 4.8;
-    const accel = this.onGround ? 18 : 8;
+    const targetSpeed = this.isFlying
+      ? sprinting
+        ? 21.6
+        : 10.8
+      : inWater
+        ? 3.2
+        : crouching
+          ? 2.1
+          : sprinting
+            ? 6.9
+            : 4.8;
+    const accel = this.isFlying
+      ? _vMove.lengthSq() > 0.01
+        ? 10
+        : 6
+      : this.onGround
+        ? 20
+        : 8;
     const targetVx = _vMove.x * targetSpeed;
     const targetVz = _vMove.z * targetSpeed;
 
     this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, targetVx, accel, dt);
     this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, targetVz, accel, dt);
+
+    if (this.isFlying) {
+      const upHeld = this.keys.has('Space') || this.touchJumpHeld;
+      const downHeld = crouching;
+      const vertInput = (upHeld ? 1 : 0) - (downHeld ? 1 : 0);
+      const vertSpeed = sprinting ? 10.5 : 7.5;
+      this.playerVel.y = THREE.MathUtils.damp(
+        this.playerVel.y,
+        vertInput * vertSpeed,
+        vertInput !== 0 ? 14 : 12,
+        dt
+      );
+      this.coyoteTimer = 0;
+      this.jumpBuffer = 0;
+      this.onGround = false;
+
+      const nextX = this.playerPos.x + this.playerVel.x * dt;
+      if (!this.collidesAt(nextX, this.playerPos.y, this.playerPos.z)) {
+        this.playerPos.x = nextX;
+      } else {
+        this.playerVel.x = 0;
+      }
+
+      const nextZ = this.playerPos.z + this.playerVel.z * dt;
+      if (!this.collidesAt(this.playerPos.x, this.playerPos.y, nextZ)) {
+        this.playerPos.z = nextZ;
+      } else {
+        this.playerVel.z = 0;
+      }
+
+      const maxFlyY = WORLD_Y + 96;
+      const nextY = Math.min(maxFlyY, this.playerPos.y + this.playerVel.y * dt);
+      if (this.playerVel.y < 0) {
+        const probeY = Math.min(nextY, this.playerPos.y - 0.002);
+        if (this.collidesAt(this.playerPos.x, probeY, this.playerPos.z)) {
+          const supportTop = this.findSupportingBlockTop(
+            this.playerPos.x,
+            this.playerPos.y,
+            probeY,
+            this.playerPos.z
+          );
+          if (supportTop !== null) {
+            this.playerPos.y = supportTop;
+          }
+          this.playerVel.y = 0;
+          this.onGround = true;
+          this.isFlying = false;
+          this.touchCrouchActive = false;
+          this.emitHud();
+        } else {
+          this.playerPos.y = nextY;
+        }
+      } else if (this.playerVel.y > 0) {
+        if (!this.collidesAt(this.playerPos.x, nextY, this.playerPos.z)) {
+          this.playerPos.y = nextY;
+        } else {
+          this.playerVel.y = 0;
+        }
+      }
+
+      if (this.playerPos.y < 1) {
+        this.playerPos.y = 1;
+        this.playerVel.y = 0;
+      }
+      this.wasInWater = inWater;
+      return;
+    }
 
     if (this.onGround) {
       this.coyoteTimer = 0.11;
@@ -1775,6 +2558,9 @@ export class VoxelGameEngine {
     if (this.jumpBuffer > 0) this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
 
     if (inWater) {
+      if (!this.wasInWater && (this.playerVel.y < -1.8 || Math.hypot(this.playerVel.x, this.playerVel.z) > 1.0)) {
+        soundEngine.playSplash(Math.min(1, Math.max(0.4, Math.abs(this.playerVel.y) / 10)));
+      }
       this.playerVel.y -= 7.5 * dt;
       this.playerVel.y *= Math.exp(-3.5 * dt);
       if (this.keys.has('Space') || this.touchJumpHeld) {
@@ -1787,8 +2573,10 @@ export class VoxelGameEngine {
         this.onGround = false;
         this.coyoteTimer = 0;
         this.jumpBuffer = 0;
+        soundEngine.playJump();
       }
     }
+    this.wasInWater = inWater;
 
     // Unlimited world movement on X & Z (+ optional Auto Jump onto 1-block ledges)
     let autoJumpedThisFrame = false;
@@ -1816,9 +2604,19 @@ export class VoxelGameEngine {
       return false;
     };
 
+    const ledgeGuard =
+      crouching &&
+      this.onGround &&
+      !inWater &&
+      this.hasSolidSupportAt(this.playerPos.x, this.playerPos.y, this.playerPos.z);
+
     const nextX = this.playerPos.x + this.playerVel.x * dt;
     if (!this.collidesAt(nextX, this.playerPos.y, this.playerPos.z)) {
-      this.playerPos.x = nextX;
+      if (!ledgeGuard || this.hasSolidSupportAt(nextX, this.playerPos.y, this.playerPos.z)) {
+        this.playerPos.x = nextX;
+      } else {
+        this.playerVel.x = 0;
+      }
     } else {
       tryAutoJump(nextX, this.playerPos.z);
       this.playerVel.x = 0;
@@ -1826,27 +2624,54 @@ export class VoxelGameEngine {
 
     const nextZ = this.playerPos.z + this.playerVel.z * dt;
     if (!this.collidesAt(this.playerPos.x, this.playerPos.y, nextZ)) {
-      this.playerPos.z = nextZ;
+      if (!ledgeGuard || this.hasSolidSupportAt(this.playerPos.x, this.playerPos.y, nextZ)) {
+        this.playerPos.z = nextZ;
+      } else {
+        this.playerVel.z = 0;
+      }
     } else {
       tryAutoJump(this.playerPos.x, nextZ);
       this.playerVel.z = 0;
     }
 
-    // Move Y
+    // Move Y with deterministic ground-plane snapping to avoid sub-pixel jitter
     const prevYVel = this.playerVel.y;
+    const wasOnGround = this.onGround;
     const nextY = this.playerPos.y + this.playerVel.y * dt;
-    if (!this.collidesAt(this.playerPos.x, nextY, this.playerPos.z)) {
-      this.playerPos.y = nextY;
-      this.onGround = false;
-    } else {
-      if (this.playerVel.y < 0) {
-        if (!this.onGround && prevYVel < -11) {
-          this.shakeTimer = 0.14;
-          this.shakeStrength = 0.04;
+
+    if (this.playerVel.y <= 0) {
+      const probeY = Math.min(nextY, this.playerPos.y - 0.002);
+      if (this.collidesAt(this.playerPos.x, probeY, this.playerPos.z)) {
+        const supportTop = this.findSupportingBlockTop(
+          this.playerPos.x,
+          this.playerPos.y,
+          probeY,
+          this.playerPos.z
+        );
+        if (supportTop !== null) {
+          this.playerPos.y = supportTop;
+        }
+        if (!wasOnGround && prevYVel < -6.5 && !inWater) {
+          const landBlock = this.world.getBlock(
+            Math.floor(this.playerPos.x),
+            Math.floor(this.playerPos.y - 0.15),
+            Math.floor(this.playerPos.z)
+          );
+          soundEngine.playLand(landBlock, Math.abs(prevYVel));
         }
         this.onGround = true;
+        this.playerVel.y = 0;
+      } else {
+        this.playerPos.y = nextY;
+        this.onGround = false;
       }
-      this.playerVel.y = 0;
+    } else {
+      if (!this.collidesAt(this.playerPos.x, nextY, this.playerPos.z)) {
+        this.playerPos.y = nextY;
+      } else {
+        this.playerVel.y = 0;
+      }
+      this.onGround = false;
     }
 
     // Safety floor recovery
@@ -1857,7 +2682,6 @@ export class VoxelGameEngine {
 
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
     if ((this.onGround || inWater) && horizSpeed > 0.6) {
-      this.bobPhase += dt * horizSpeed * 2.1;
       this.stepDist += horizSpeed * dt;
       if (this.stepDist >= 2.15) {
         this.stepDist = 0;
@@ -1868,47 +2692,193 @@ export class VoxelGameEngine {
         );
         soundEngine.playStep(groundB, inWater);
       }
-    } else {
-      this.bobPhase = 0;
     }
+  }
+
+  private getPlayerAimDirection(out: THREE.Vector3): THREE.Vector3 {
+    const cosPitch = Math.cos(this.pitch);
+    return out
+      .set(
+        -Math.sin(this.yaw) * cosPitch,
+        Math.sin(this.pitch),
+        -Math.cos(this.yaw) * cosPitch
+      )
+      .normalize();
+  }
+
+  private updateFreeCamMovement(dt: number): void {
+    const keyForward =
+      (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
+      (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
+    const keyStrafe =
+      (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
+      (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
+    const keyVert =
+      (this.keys.has('Space') || this.touchJumpHeld ? 1 : 0) -
+      (this.keys.has('KeyC') || this.touchCrouchActive ? 1 : 0);
+
+    const forwardInput = THREE.MathUtils.clamp(keyForward + this.touchMoveY, -1, 1);
+    const strafeInput = THREE.MathUtils.clamp(keyStrafe + this.touchMoveX, -1, 1);
+    const sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchSprint;
+    const speed = sprinting ? 11.5 : 6.0;
+
+    this.getPlayerAimDirection(_vRayDir);
+    _vRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).normalize();
+    _vFreeMove.set(0, 0, 0);
+    _vFreeMove.addScaledVector(_vRayDir, forwardInput);
+    _vFreeMove.addScaledVector(_vRight, strafeInput);
+    _vFreeMove.y += keyVert;
+    if (_vFreeMove.lengthSq() > 1) _vFreeMove.normalize();
+    this.freeCamPos.addScaledVector(_vFreeMove, speed * dt);
+    if (this.freeCamPos.y < 2) this.freeCamPos.y = 2;
   }
 
   private updateCameraTransform(dt: number): void {
-    const bobY = this.onGround ? Math.sin(this.bobPhase) * 0.032 : 0;
-    const bobX = this.onGround ? Math.cos(this.bobPhase * 0.5) * 0.02 : 0;
-
-    let shakeX = 0;
-    let shakeY = 0;
-    if (this.shakeTimer > 0) {
-      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
-      shakeX = (Math.random() - 0.5) * this.shakeStrength;
-      shakeY = (Math.random() - 0.5) * this.shakeStrength;
-    }
-
-    this.camera.position.set(
-      this.playerPos.x + shakeX,
-      this.playerPos.y + 1.56 + bobY + shakeY,
-      this.playerPos.z
-    );
-    // Explicitly lock Z roll to 0 in YXZ order so title lookAt() tilt never leaks into play
-    this.camera.up.set(0, 1, 0);
-    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
-
     if (this.swingTimer > 0) {
-      this.swingTimer = Math.max(0, this.swingTimer - dt * 5.2);
+      this.swingTimer = Math.max(0, this.swingTimer - dt * 5.6);
     }
-    const swingAngle = Math.sin(this.swingTimer * Math.PI) * 0.72;
-    this.handPivot.position.set(
-      0.36 + bobX * 0.55,
-      -0.31 + Math.abs(bobY) * 0.45 - swingAngle * 0.08,
-      -0.52 - swingAngle * 0.12
+
+    // Interpolate player position between physics ticks for silky-smooth zero-shake motion
+    const alpha = THREE.MathUtils.clamp(this.physicsAccum / FIXED_PHYSICS_DT, 0, 1);
+    _vRenderPos.lerpVectors(this.prevPlayerPos, this.playerPos, alpha);
+
+    const targetEyeHeight =
+      this.isCrouching && !this.isInWater && !this.isFlying ? 1.34 : 1.68;
+    this.eyeHeight = THREE.MathUtils.damp(this.eyeHeight, targetEyeHeight, 20, dt);
+
+    _vEyeOrigin.set(
+      _vRenderPos.x,
+      _vRenderPos.y + this.eyeHeight,
+      _vRenderPos.z
     );
-    this.handPivot.rotation.set(-swingAngle * 0.9, swingAngle * 0.25, swingAngle * 0.3);
+
+    if (this.steveRig) {
+      const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+      this.steveRig.update(dt, {
+        x: _vRenderPos.x,
+        y: _vRenderPos.y,
+        z: _vRenderPos.z,
+        yaw: this.yaw,
+        pitch: this.pitch,
+        horizSpeed,
+        onGround: this.onGround,
+        inWater: this.isInWater,
+        sprinting: this.isSprinting,
+        crouching: this.isCrouching,
+        flying: this.isFlying,
+        swingTimer: this.swingTimer,
+        elapsedSec: this.lastElapsedSec,
+      });
+    }
+
+    const baseFov = this.computeFovForAspect(this.camera.aspect);
+
+    // 1. BBS Camera Path Playback override
+    if (
+      this.bbs?.open &&
+      !this.bbs.freeCam &&
+      !this.bbs.recordingReplay &&
+      this.bbs.activeProject.useCameraPath &&
+      this.bbs.activeProject.cameraKeyframes.length > 0
+    ) {
+      const sampled = this.bbs.sampleCameraAt(this.bbs.playhead);
+      if (sampled) {
+        this.camera.position.set(sampled.x, sampled.y, sampled.z);
+        this.camera.up.set(0, 1, 0);
+        this.camera.rotation.set(sampled.pitch, sampled.yaw, sampled.roll, 'YXZ');
+        if (Math.abs(this.camera.fov - sampled.fov) > 0.05) {
+          this.camera.fov = sampled.fov;
+          this.camera.updateProjectionMatrix();
+        }
+        return;
+      }
+    }
+
+    // 2. BBS Free-Cam override
+    if (this.bbs?.open && this.bbs.freeCam) {
+      this.camera.position.copy(this.freeCamPos);
+      this.camera.up.set(0, 1, 0);
+      this.camera.rotation.set(this.pitch, this.yaw, this.bbs.cameraRoll, 'YXZ');
+      const targetFov = this.bbs.cameraFov;
+      if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+        this.camera.fov = targetFov;
+        this.camera.updateProjectionMatrix();
+      }
+      return;
+    }
+
+    // Apply subtle Minecraft-style FOV boost while flying
+    const flyFovBoost = this.isFlying ? (this.isSprinting ? 7.5 : 3.5) : 0;
+    const desiredFov = baseFov + flyFovBoost;
+    if (Math.abs(this.camera.fov - desiredFov) > 0.05) {
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, desiredFov, 12, dt);
+      this.camera.updateProjectionMatrix();
+    }
+
+    if (this.povMode === 'first') {
+      this.camDistCurrent = 0;
+      this.camera.position.copy(_vEyeOrigin);
+      this.camera.up.set(0, 1, 0);
+      this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+
+      const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+      const idleAmt = horizSpeed < 0.2 ? 1 : 0;
+      const idleDrift = Math.sin(this.lastElapsedSec * 1.4) * 0.005 * idleAmt;
+      const swingPhase = this.swingTimer > 0 ? 1 - this.swingTimer : 0;
+      const swingArc = Math.sin(swingPhase * Math.PI);
+      this.handPivot.position.set(
+        0.36 - swingArc * 0.14,
+        -0.31 + idleDrift - swingArc * 0.12,
+        -0.52 - swingArc * 0.16
+      );
+      this.handPivot.rotation.set(
+        -swingArc * 1.05,
+        swingArc * 0.42,
+        swingArc * 0.34
+      );
+      return;
+    }
+
+    this.getPlayerAimDirection(_vRayDir);
+    const maxDist = 2.65;
+    const isFront = this.povMode === 'third_front';
+    _vCamOffsetDir.copy(_vRayDir).multiplyScalar(isFront ? 1 : -1);
+    const wallHit = this.world.raycastVoxel(_vEyeOrigin, _vCamOffsetDir, maxDist + 0.4);
+    const rawTargetDist = wallHit
+      ? Math.max(0.75, wallHit.distance - 0.36)
+      : maxDist;
+
+    // Asymmetric hysteresis so passing a leaf/trunk edge never pumps the camera
+    if (rawTargetDist < this.camDistCurrent) {
+      this.camWallHoldTimer = 0.22;
+      this.camDistCurrent = THREE.MathUtils.damp(this.camDistCurrent, rawTargetDist, 22, dt);
+    } else if (this.camWallHoldTimer > 0) {
+      this.camWallHoldTimer = Math.max(0, this.camWallHoldTimer - dt);
+    } else {
+      this.camDistCurrent = THREE.MathUtils.damp(this.camDistCurrent, rawTargetDist, 7, dt);
+    }
+
+    this.camera.position
+      .copy(_vEyeOrigin)
+      .addScaledVector(_vCamOffsetDir, this.camDistCurrent);
+    this.camera.up.set(0, 1, 0);
+    if (isFront) {
+      this.camera.lookAt(_vEyeOrigin);
+    } else {
+      this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+    }
   }
 
   private updateInteraction(dt: number): void {
-    this.camera.getWorldDirection(_vRayDir);
-    const hit = this.world.raycastVoxel(this.camera.position, _vRayDir, 5.5);
+    _vEyeOrigin.set(this.playerPos.x, this.playerPos.y + this.eyeHeight, this.playerPos.z);
+    this.getPlayerAimDirection(_vRayDir);
+    const heldItem = this.inventory.getHeldItem();
+    const hit = this.world.raycastVoxel(
+      _vEyeOrigin,
+      _vRayDir,
+      5.5,
+      heldItem?.itemId === 'lily_pad'
+    );
     this.currentHit = hit;
 
     if (this.hitSoundCooldown > 0) {
@@ -1917,12 +2887,14 @@ export class VoxelGameEngine {
 
     if (this.mouseLeftDown || this.touchMineDown) {
       if (this.hitSoundCooldown <= 0) {
-        const poke = this.entityManager.pokeMobAtRay(this.camera.position, _vRayDir);
+        const poke = this.entityManager.pokeMobAtRay(_vEyeOrigin, _vRayDir);
         if (poke.hit) {
           this.swingTimer = 0.85;
           this.hitSoundCooldown = 0.35;
+          soundEngine.playMobHit();
           if (poke.woolDropped > 0) {
             this.inventory.addItem('white_wool', poke.woolDropped);
+            soundEngine.playItemPop(0.08);
             this.refreshHeldModel();
             this.showToast(`Collected +${poke.woolDropped} White Wool`, 2.0);
           }
@@ -1994,7 +2966,7 @@ export class VoxelGameEngine {
         this.openCraftingTable();
       } else if (hit.blockId === BlockId.CHEST) {
         this.openChestAt(hit.bx, hit.by, hit.bz);
-      } else if (hit.blockId === BlockId.BED) {
+      } else if (hit.blockId === BlockId.BED || hit.blockId === BlockId.BED_HEAD) {
         this.sleepInBed();
       } else {
         this.tryPlaceBlockAt(hit);
@@ -2013,15 +2985,18 @@ export class VoxelGameEngine {
       }
     }
 
-    this.world.setBlock(hit.bx, hit.by, hit.bz, BlockId.AIR, true);
+    if (brokenId === BlockId.BED || brokenId === BlockId.BED_HEAD) {
+      this.world.breakBedPair(hit.bx, hit.by, hit.bz, brokenId);
+    } else {
+      this.world.setBlock(hit.bx, hit.by, hit.bz, BlockId.AIR, true);
+    }
     soundEngine.playBreak(brokenId);
     this.spawnBlockParticles(hit.bx, hit.by, hit.bz, brokenId, 11);
-    this.shakeTimer = 0.08;
-    this.shakeStrength = 0.018;
 
     const def = BLOCK_DEFS[brokenId];
     if (def?.dropItem) {
       this.inventory.addItem(def.dropItem, def.dropCount);
+      soundEngine.playItemPop(0.065);
       this.refreshHeldModel();
     }
 
@@ -2059,23 +3034,44 @@ export class VoxelGameEngine {
     if (targetExisting !== BlockId.AIR && targetExisting !== BlockId.WATER) return;
 
     const placeId = itemDef.placeBlock;
-    if (BLOCK_DEFS[placeId]?.solid) {
+    if (placeId === BlockId.LILY_PAD && targetExisting === BlockId.WATER) return;
+    const overlapsPlayerBox = (bx: number, by: number, bz: number): boolean => {
       const hw = 0.29;
-      const overlapsPlayer =
-        this.playerPos.x + hw > px &&
-        this.playerPos.x - hw < px + 1 &&
-        this.playerPos.z + hw > pz &&
-        this.playerPos.z - hw < pz + 1 &&
-        this.playerPos.y + 1.76 > py &&
-        this.playerPos.y < py + 1;
-      if (overlapsPlayer) return;
+      return (
+        this.playerPos.x + hw > bx &&
+        this.playerPos.x - hw < bx + 1 &&
+        this.playerPos.z + hw > bz &&
+        this.playerPos.z - hw < bz + 1 &&
+        this.playerPos.y + 1.88 > by &&
+        this.playerPos.y < by + 1
+      );
+    };
+
+    if (BLOCK_DEFS[placeId]?.solid && overlapsPlayerBox(px, py, pz)) {
+      return;
     }
 
-    if (placeId === BlockId.CHEST) {
-      this.world.initEmptyChest(px, py, pz);
+    if (placeId === BlockId.BED) {
+      const dir = this.world.getBedFacingFromYaw(this.yaw);
+      const [dx, dz] = BED_DIR_VECTORS[dir];
+      const hx = px + dx;
+      const hz = pz + dz;
+      const headExisting = this.world.getBlock(hx, py, hz);
+      if (
+        (headExisting !== BlockId.AIR && headExisting !== BlockId.WATER) ||
+        overlapsPlayerBox(hx, py, hz)
+      ) {
+        this.showToast('Need 2 free blocks to place a bed', 2.0);
+        return;
+      }
+      this.world.placeBedPair(px, py, pz, dir);
+    } else {
+      if (placeId === BlockId.CHEST) {
+        this.world.initEmptyChest(px, py, pz);
+      }
+      this.world.setBlock(px, py, pz, placeId, true);
     }
 
-    this.world.setBlock(px, py, pz, placeId, true);
     this.inventory.consumeHeldItem(1);
     this.swingTimer = 0.9;
     soundEngine.playPlace(placeId);
@@ -2102,6 +3098,390 @@ export class VoxelGameEngine {
     }
   }
 
+  // ---- BBS / Blockbuster Studio Public API ----
+  public setBbsListener(cb: ((snap: BbsStudioSnapshot) => void) | null): void {
+    this.onBbsUpdate = cb;
+    if (cb && this.bbs) {
+      cb(this.bbs.getSnapshot());
+    }
+  }
+
+  private clearActiveInputs(): void {
+    this.keys.clear();
+    this.mouseLeftDown = false;
+    this.mouseRightJustPressed = false;
+    this.draggingLook = false;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchSprint = false;
+    this.touchMineDown = false;
+    this.touchJumpHeld = false;
+    this.touchCrouchActive = false;
+  }
+
+  public setBbsOpen(open: boolean): void {
+    if (!this.bbs) return;
+    if (open) {
+      this.exitPointerLock();
+      this.clearActiveInputs();
+      this.freeCamPos.copy(this.camera.position);
+    } else {
+      this.clearActiveInputs();
+      if (this.videoRecorder && this.videoRecorder.state !== 'inactive') {
+        this.bbsToggleVideoRecording();
+      }
+    }
+    this.bbs.setOpen(open);
+    this.emitHud();
+  }
+
+  public setBbsTab(tab: BbsTab): void {
+    this.bbs?.setTab(tab);
+  }
+
+  public setBbsDrawerExpanded(expanded: boolean): void {
+    this.bbs?.setDrawerExpanded(expanded);
+  }
+
+  public setBbsHideUi(hide: boolean): void {
+    this.bbs?.setHideUi(hide);
+  }
+
+  public setBbsFreeCam(active: boolean): void {
+    if (!this.bbs) return;
+    this.clearActiveInputs();
+    if (active) {
+      this.freeCamPos.copy(this.camera.position);
+      this.syncLookAngles(this.camera.rotation.y, this.camera.rotation.x);
+    }
+    this.bbs.setFreeCam(active);
+  }
+
+  public setBbsPlaying(playing: boolean): void {
+    this.bbs?.setPlaying(playing);
+  }
+
+  public toggleBbsPlayback(): void {
+    if (!this.bbs) return;
+    if (!this.bbs.hasProjects) {
+      this.setBbsOpen(true);
+      this.showToast('Name your first project to start', 2.2);
+      return;
+    }
+    const p = this.bbs.activeProject;
+    const hasContent =
+      p.actors.length > 0 || p.replays.length > 0 || p.cameraKeyframes.length > 0;
+    if (!hasContent) {
+      this.setBbsOpen(true);
+      this.showToast('Add an actor or Demo Scene in Studio first', 2.4);
+      return;
+    }
+    const next = !this.bbs.playing;
+    this.bbs.setPlaying(next);
+    this.showToast(next ? `Playing "${p.name}"` : 'Animation paused', 1.8);
+  }
+
+  public setBbsPlayhead(time: number): void {
+    this.bbs?.setPlayhead(time);
+  }
+
+  public setBbsPlaybackSpeed(speed: number): void {
+    this.bbs?.setPlaybackSpeed(speed);
+  }
+
+  public setBbsShowPathPreview(show: boolean): void {
+    this.bbs?.setShowPathPreview(show);
+  }
+
+  public setBbsCameraRoll(rad: number): void {
+    this.bbs?.setCameraRoll(rad);
+  }
+
+  public setBbsCameraFov(deg: number): void {
+    this.bbs?.setCameraFov(deg);
+  }
+
+  public bbsCreateProject(name: string): void {
+    this.bbs?.createProject(name, this.world.seed);
+  }
+
+  public bbsSelectProject(id: string): void {
+    this.bbs?.selectProject(id);
+  }
+
+  public bbsRenameProject(name: string): void {
+    this.bbs?.renameActiveProject(name);
+  }
+
+  public bbsDuplicateProject(): void {
+    this.bbs?.duplicateActiveProject();
+  }
+
+  public bbsDeleteProject(id: string): void {
+    this.bbs?.deleteProject(id);
+  }
+
+  public bbsUpdateProjectSettings(
+    partial: Partial<
+      Pick<
+        BbsProject,
+        | 'duration'
+        | 'fps'
+        | 'loop'
+        | 'cameraInterp'
+        | 'useCameraPath'
+        | 'aspectGuide'
+        | 'overrideTimeOfDay'
+        | 'timeOfDay'
+      >
+    >
+  ): void {
+    this.bbs?.updateProjectSettings(partial);
+  }
+
+  public bbsExportProjectJson(): void {
+    if (!this.bbs) return;
+    const json = this.bbs.exportActiveProjectJson();
+    const safeName = this.bbs.activeProject.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'bbs-project';
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safeName}.bbs.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    this.showToast(`Exported ${safeName}.bbs.json`, 2.2);
+  }
+
+  public bbsImportProjectJson(raw: string): void {
+    if (!this.bbs) return;
+    const res = this.bbs.importProjectJson(raw);
+    this.showToast(res.message, 2.4);
+  }
+
+  public bbsCreateDemoScene(): void {
+    if (!this.bbs) return;
+    this.bbs.createDemoScene(
+      this.playerPos.x,
+      this.playerPos.y,
+      this.playerPos.z,
+      this.yaw,
+      (x, z) => this.world.getSurfaceY(x, z)
+    );
+    this.showToast('Demo scene created & playing!', 2.4);
+  }
+
+  public bbsSpawnActorHere(skin: BbsSkinPreset, name?: string): void {
+    if (!this.bbs) return;
+    const dist = 3.2;
+    const sx = this.playerPos.x - Math.sin(this.yaw) * dist;
+    const sz = this.playerPos.z - Math.cos(this.yaw) * dist;
+    const sy = this.world.getSurfaceY(sx, sz);
+    const faceYaw = this.yaw + Math.PI;
+    this.bbs.spawnActor(sx, sy, sz, faceYaw, skin, name);
+  }
+
+  public bbsSelectActor(id: string | null): void {
+    this.bbs?.selectActor(id);
+  }
+
+  public bbsUpdateActor(id: string, patch: Partial<BbsActor>): void {
+    this.bbs?.updateActor(id, patch);
+  }
+
+  public bbsApplyEmote(emote: BbsEmotePreset): void {
+    this.bbs?.applyEmoteToSelected(emote);
+  }
+
+  public bbsUpdateBone(key: keyof BbsBonePose, value: number): void {
+    this.bbs?.updateSelectedBone(key, value);
+  }
+
+  public bbsAddPoseKeyframe(): void {
+    this.bbs?.addPoseKeyframeForSelected();
+    this.showToast('Pose keyframe saved', 1.6);
+  }
+
+  public bbsClearPoseKeyframes(): void {
+    this.bbs?.clearPoseKeyframesForSelected();
+  }
+
+  public bbsDuplicateActor(id: string): void {
+    this.bbs?.duplicateActor(id);
+  }
+
+  public bbsDeleteActor(id: string): void {
+    this.bbs?.deleteActor(id);
+  }
+
+  public bbsTeleportToActor(id: string): void {
+    const actor = this.bbs?.activeProject.actors.find((a) => a.id === id);
+    if (!actor) return;
+    this.playerPos.set(actor.x, actor.y + 0.05, actor.z + 2.2);
+    this.prevPlayerPos.copy(this.playerPos);
+    this.playerVel.set(0, 0, 0);
+    if (this.bbs.freeCam) {
+      this.freeCamPos.set(actor.x, actor.y + 2.1, actor.z + 3.8);
+      const yaw = Math.atan2(-(actor.x - this.freeCamPos.x), -(actor.z - this.freeCamPos.z));
+      this.syncLookAngles(yaw, -0.14);
+    }
+  }
+
+  public bbsStartReplayRecording(actorId: string | null): void {
+    if (!this.bbs) return;
+    this.clearActiveInputs();
+    this.bbs.startReplayRecording(actorId);
+    this.showToast('Recording replay — move & act!', 2.2);
+  }
+
+  public bbsStopReplayRecording(): void {
+    if (!this.bbs) return;
+    const clip = this.bbs.stopReplayRecording();
+    if (clip) {
+      this.showToast(`Saved "${clip.name}" (${clip.duration.toFixed(1)}s)`, 2.5);
+    } else {
+      this.showToast('Take too short to save', 1.8);
+    }
+  }
+
+  public bbsDeleteReplay(id: string): void {
+    this.bbs?.deleteReplay(id);
+  }
+
+  public bbsAddCameraKeyframe(): void {
+    if (!this.bbs) return;
+    this.bbs.addCameraKeyframe({
+      x: this.camera.position.x,
+      y: this.camera.position.y,
+      z: this.camera.position.z,
+      yaw: this.yaw,
+      pitch: this.pitch,
+      roll: this.bbs.cameraRoll,
+      fov: this.camera.fov,
+    });
+    this.showToast('Camera keyframe added', 1.6);
+  }
+
+  public bbsSelectKeyframe(id: string | null): void {
+    if (!this.bbs) return;
+    const kf = this.bbs.selectKeyframe(id);
+    if (kf && this.bbs.freeCam) {
+      this.freeCamPos.set(kf.x, kf.y, kf.z);
+      this.syncLookAngles(kf.yaw, kf.pitch);
+    }
+  }
+
+  public bbsDeleteKeyframe(id: string): void {
+    this.bbs?.deleteKeyframe(id);
+  }
+
+  public bbsClearCameraKeyframes(): void {
+    this.bbs?.clearCameraKeyframes();
+  }
+
+  public bbsGenerateCameraMove(kind: 'orbit' | 'dolly' | 'crane'): void {
+    if (!this.bbs) return;
+    const selected = this.bbs.getSelectedActor();
+    const tx = selected ? selected.x : this.playerPos.x - Math.sin(this.yaw) * 3.5;
+    const ty = selected ? selected.y : this.playerPos.y;
+    const tz = selected ? selected.z : this.playerPos.z - Math.cos(this.yaw) * 3.5;
+    const baseYaw = selected ? selected.yaw : this.yaw;
+    this.bbs.generateCameraMove(kind, tx, ty, tz, baseYaw);
+    this.bbs.setFreeCam(false);
+    this.showToast(`Generated ${kind} camera path`, 2.0);
+  }
+
+  public bbsTakeSnapshot(): void {
+    try {
+      this.renderer.render(this.scene, this.camera);
+      const dataUrl = this.renderer.domElement.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `bbs-shot-${Date.now()}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      this.showToast('PNG snapshot saved', 1.8);
+    } catch {
+      this.showToast('Snapshot failed on this device', 2.2);
+    }
+  }
+
+  public bbsToggleVideoRecording(): void {
+    if (!this.bbs) return;
+    if (this.videoRecorder && this.videoRecorder.state !== 'inactive') {
+      try {
+        this.videoRecorder.stop();
+      } catch {
+        this.bbs.setRecordingVideo(false);
+        this.videoRecorder = null;
+      }
+      return;
+    }
+
+    const canvas = this.renderer.domElement as HTMLCanvasElement & {
+      captureStream?: (frameRate?: number) => MediaStream;
+    };
+    if (typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+      this.showToast('Video recording is not supported here', 2.4);
+      return;
+    }
+
+    const preferredTypes = [
+      'video/webm;codecs=vp9',
+      'video/webm;codecs=vp8',
+      'video/webm',
+    ];
+    let mimeType = '';
+    for (const t of preferredTypes) {
+      if (MediaRecorder.isTypeSupported(t)) {
+        mimeType = t;
+        break;
+      }
+    }
+
+    try {
+      const stream = canvas.captureStream(30);
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+      this.videoChunks = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) this.videoChunks.push(ev.data);
+      };
+      recorder.onstop = () => {
+        const blob = new Blob(this.videoChunks, { type: mimeType || 'video/webm' });
+        this.videoChunks = [];
+        this.videoRecorder = null;
+        this.bbs?.setRecordingVideo(false);
+        if (blob.size > 0) {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `bbs-film-${Date.now()}.webm`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+          this.showToast('Video saved (.webm)', 2.4);
+        }
+      };
+      this.videoRecorder = recorder;
+      recorder.start(250);
+      this.bbs.setRecordingVideo(true);
+      this.showToast('Recording video… tap again to stop', 2.2);
+    } catch {
+      this.bbs.setRecordingVideo(false);
+      this.videoRecorder = null;
+      this.showToast('Could not start video recording', 2.4);
+    }
+  }
+
   public getSnapshot(): HudSnapshot {
     const inv = this.inventory.cloneState(this.usingCraftingTable);
     const dayProgress =
@@ -2110,6 +3490,7 @@ export class VoxelGameEngine {
       worldId: this.worldId,
       worldName: this.worldName,
       mode: this.mode,
+      povMode: this.povMode,
       dayProgress,
       timePhaseLabel: this.getTimePhaseLabel(dayProgress),
       secondsRemaining: Math.max(0, Math.ceil(DAY_DURATION_SECONDS - this.dayElapsed)),
@@ -2140,7 +3521,9 @@ export class VoxelGameEngine {
       seed: this.world.seed,
       lastSavedAt: this.lastSavedAt,
       usingCraftingTable: this.usingCraftingTable,
+      isFlying: this.isFlying,
       statusToast: this.statusToast,
+      textureRevision: this.textureRevision,
     };
   }
 
@@ -2150,6 +3533,8 @@ export class VoxelGameEngine {
 
   public dispose(): void {
     this.disposed = true;
+    this.unsubWebTex?.();
+    this.unsubWebTex = null;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     clearTimeout(this.resizeSettleTimer1);
@@ -2177,6 +3562,16 @@ export class VoxelGameEngine {
 
     this.clearAllChunkMeshes();
     this.entityManager?.dispose();
+    this.steveRig?.dispose();
+    this.bbs?.dispose();
+    if (this.videoRecorder && this.videoRecorder.state !== 'inactive') {
+      try {
+        this.videoRecorder.stop();
+      } catch {
+        // Ignore stop errors on unmount
+      }
+      this.videoRecorder = null;
+    }
     if (this.heldMesh) {
       this.disposeObject3D(this.heldMesh);
       this.heldMesh = null;
@@ -2187,12 +3582,26 @@ export class VoxelGameEngine {
     });
     this.moonDisc?.geometry.dispose();
     (this.moonDisc?.material as THREE.Material)?.dispose();
+    this.skyDome?.geometry.dispose();
+    (this.skyDome?.material as THREE.Material)?.dispose();
+    if (this.cloudGroup) {
+      this.cloudGroup.children.forEach((child) => {
+        if (child instanceof THREE.Mesh) {
+          child.geometry.dispose();
+        }
+      });
+    }
+    this.cloudMat?.dispose();
+    this.rainLines?.geometry.dispose();
+    this.rainMat?.dispose();
+    soundEngine.setRainLevel(0);
     this.starField?.geometry.dispose();
     (this.starField?.material as THREE.Material)?.dispose();
     this.atlasTexture.dispose();
     this.crackTextures.forEach((t) => t.dispose());
     this.opaqueMaterial.dispose();
     this.transparentMaterial.dispose();
+    this.floraMaterial.dispose();
     this.crackMaterial.dispose();
     this.scene.environment?.dispose();
     this.renderer.dispose();

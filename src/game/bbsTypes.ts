@@ -1,0 +1,386 @@
+import { ItemId } from './types';
+
+export type BbsSkinPreset = 'steve' | 'herobrine' | 'builder' | 'shadow' | 'crimson' | 'custom';
+
+export type BbsEmotePreset =
+  | 'stand'
+  | 'wave'
+  | 'sit'
+  | 'crouch'
+  | 'salute'
+  | 'hero'
+  | 'point'
+  | 'lie'
+  | 'tpose';
+
+export type BbsCameraInterp = 'catmull' | 'linear' | 'ease' | 'step';
+
+export type BbsAspectGuide = 'none' | 'thirds' | '16:9' | '2.39:1';
+
+export type BbsTab = 'projects' | 'actors' | 'model' | 'camera';
+
+export interface BbsBonePose {
+  bodyY: number; // vertical offset in blocks (-0.9..1.2)
+  bodyPitch: number; // whole-body radians (e.g. lie down)
+  bodyYaw: number; // extra local yaw radians
+  torsoPitch?: number; // waist-bend forward/back radians (negative = forward crouch lean)
+  headYaw: number;
+  headPitch: number;
+  headRoll: number;
+  rArmX: number;
+  rArmY: number;
+  rArmZ: number;
+  lArmX: number;
+  lArmY: number;
+  lArmZ: number;
+  rLegX: number;
+  rLegZ: number;
+  lLegX: number;
+  lLegZ: number;
+}
+
+export interface BbsPoseKeyframe {
+  id: string;
+  time: number; // seconds
+  pose: BbsBonePose;
+}
+
+export interface BbsReplayFrame {
+  t: number; // seconds from start of clip
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  horizSpeed: number;
+  onGround: boolean;
+  inWater: boolean;
+  sprinting: boolean;
+  crouching: boolean;
+  swinging: boolean;
+  heldItemId: ItemId | null;
+}
+
+export interface BbsReplayClip {
+  id: string;
+  name: string;
+  duration: number;
+  createdAt: number;
+  frames: BbsReplayFrame[];
+}
+
+export interface BbsActor {
+  id: string;
+  name: string;
+  skin: BbsSkinPreset;
+  customSkinDataUrl?: string;
+  scale: number;
+  visible: boolean;
+  // Static transform when not playing a replay
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  heldItemId: ItemId | null;
+  wearArmor: boolean;
+  emote: BbsEmotePreset;
+  useCustomPose: boolean;
+  customPose: BbsBonePose;
+  poseKeyframes: BbsPoseKeyframe[];
+  replayId: string | null;
+  replayOffset: number; // start delay seconds
+  replayLoop: boolean;
+}
+
+export interface BbsCameraKeyframe {
+  id: string;
+  time: number; // seconds
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  roll: number; // radians
+  fov: number; // degrees
+}
+
+export interface BbsProject {
+  id: string;
+  name: string;
+  worldId?: string;
+  worldSeed: number;
+  createdAt: number;
+  updatedAt: number;
+  duration: number; // seconds
+  fps: number;
+  loop: boolean;
+  cameraInterp: BbsCameraInterp;
+  useCameraPath: boolean;
+  aspectGuide: BbsAspectGuide;
+  overrideTimeOfDay: boolean;
+  timeOfDay: number; // 0..1 day progress
+  actors: BbsActor[];
+  replays: BbsReplayClip[];
+  cameraKeyframes: BbsCameraKeyframe[];
+}
+
+export interface BbsStudioSnapshot {
+  open: boolean;
+  activeTab: BbsTab;
+  drawerExpanded: boolean;
+  hideUi: boolean;
+  recordingReplay: boolean;
+  recordingActorId: string | null;
+  recordingElapsed: number;
+  recordingVideo: boolean;
+  playing: boolean;
+  playhead: number;
+  playbackSpeed: number;
+  freeCam: boolean;
+  cameraRoll: number;
+  cameraFov: number;
+  selectedActorId: string | null;
+  selectedKeyframeId: string | null;
+  hasLoadedDb: boolean;
+  projects: Array<{ id: string; name: string; actorCount: number; replayCount: number; keyframeCount: number; duration: number; updatedAt: number }>;
+  activeProject: BbsProject;
+  showPathPreview: boolean;
+}
+
+export const DEFAULT_BONE_POSE: BbsBonePose = {
+  bodyY: 0,
+  bodyPitch: 0,
+  bodyYaw: 0,
+  torsoPitch: 0,
+  headYaw: 0,
+  headPitch: 0,
+  headRoll: 0,
+  rArmX: 0,
+  rArmY: 0,
+  rArmZ: 0.04,
+  lArmX: 0,
+  lArmY: 0,
+  lArmZ: -0.04,
+  rLegX: 0,
+  rLegZ: 0,
+  lLegX: 0,
+  lLegZ: 0,
+};
+
+export const BBS_POSE_PRESETS: Record<BbsEmotePreset, { label: string; pose: BbsBonePose }> = {
+  stand: {
+    label: 'Stand',
+    pose: { ...DEFAULT_BONE_POSE },
+  },
+  wave: {
+    label: 'Wave',
+    pose: {
+      ...DEFAULT_BONE_POSE,
+      headPitch: -0.08,
+      headRoll: 0.08,
+      rArmX: 0.15,
+      rArmZ: 2.55,
+      lArmX: -0.08,
+      lArmZ: -0.14,
+    },
+  },
+  sit: {
+    label: 'Sit',
+    pose: {
+      ...DEFAULT_BONE_POSE,
+      bodyY: -0.62,
+      rLegX: 1.45,
+      lLegX: 1.45,
+      rLegZ: 0.12,
+      lLegZ: -0.12,
+      rArmX: 0.35,
+      lArmX: 0.35,
+      rArmZ: 0.18,
+      lArmZ: -0.18,
+    },
+  },
+  crouch: {
+    label: 'Crouch',
+    pose: {
+      ...DEFAULT_BONE_POSE,
+      bodyY: 0,
+      bodyPitch: 0,
+      torsoPitch: -0.5,
+      headPitch: 0.48,
+      rArmX: 0.64,
+      lArmX: 0.64,
+      rArmZ: 0.08,
+      lArmZ: -0.08,
+      rLegX: 0.06,
+      lLegX: -0.06,
+    },
+  },
+  salute: {
+    label: 'Salute',
+    pose: {
+      ...DEFAULT_BONE_POSE,
+      headPitch: -0.05,
+      rArmX: 2.15,
+      rArmY: -0.4,
+      rArmZ: -0.45,
+      lArmZ: -0.05,
+    },
+  },
+  hero: {
+    label: 'Hero',
+    pose: {
+      ...DEFAULT_BONE_POSE,
+      bodyPitch: 0,
+      torsoPitch: 0.06,
+      headYaw: -0.18,
+      headPitch: -0.15,
+      rArmX: 0.38,
+      rArmZ: 0.48,
+      lArmX: -0.22,
+      lArmZ: -0.35,
+      rLegX: 0.28,
+      lLegX: -0.28,
+    },
+  },
+  point: {
+    label: 'Point',
+    pose: {
+      ...DEFAULT_BONE_POSE,
+      headPitch: -0.06,
+      rArmX: 1.56,
+      rArmY: 0,
+      rArmZ: 0.02,
+      lArmX: -0.18,
+      lArmZ: -0.15,
+    },
+  },
+  lie: {
+    label: 'Lie Down',
+    pose: {
+      ...DEFAULT_BONE_POSE,
+      bodyY: -0.58,
+      bodyPitch: -Math.PI / 2,
+      headPitch: 0,
+      rArmZ: 0.25,
+      lArmZ: -0.25,
+    },
+  },
+  tpose: {
+    label: 'T-Pose',
+    pose: {
+      ...DEFAULT_BONE_POSE,
+      rArmZ: Math.PI / 2,
+      lArmZ: -Math.PI / 2,
+    },
+  },
+};
+
+export const BBS_SKIN_PRESETS: Array<{ id: BbsSkinPreset; label: string; swatch: string }> = [
+  { id: 'steve', label: 'Steve', swatch: '#00AAAA' },
+  { id: 'herobrine', label: 'Herobrine', swatch: '#F5F5F5' },
+  { id: 'builder', label: 'Builder', swatch: '#D97B29' },
+  { id: 'shadow', label: 'Shadow', swatch: '#2A2F3A' },
+  { id: 'crimson', label: 'Crimson', swatch: '#B32E3A' },
+  { id: 'custom', label: 'PNG', swatch: '#5B9A47' },
+];
+
+export const BBS_HELD_ITEMS: Array<{ id: ItemId | null; label: string }> = [
+  { id: null, label: 'None' },
+  { id: 'diamond_pickaxe', label: 'Diamond Pickaxe' },
+  { id: 'stone_pickaxe', label: 'Stone Pickaxe' },
+  { id: 'wood_pickaxe', label: 'Wood Pickaxe' },
+  { id: 'diamond_axe', label: 'Diamond Axe' },
+  { id: 'torch', label: 'Torch' },
+  { id: 'diamond', label: 'Diamond' },
+  { id: 'oak_log', label: 'Oak Log' },
+  { id: 'oak_planks', label: 'Oak Planks' },
+  { id: 'crafting_table', label: 'Craft Table' },
+  { id: 'white_wool', label: 'White Wool' },
+];
+
+export function makeBbsId(prefix: string): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function formatTimecode(seconds: number): string {
+  const clamped = Math.max(0, seconds);
+  const mins = Math.floor(clamped / 60);
+  const secs = Math.floor(clamped % 60);
+  const tenths = Math.floor((clamped % 1) * 10);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
+}
+
+export function createEmptyProject(name: string, worldSeed: number, worldId = ''): BbsProject {
+  const now = Date.now();
+  return {
+    id: makeBbsId('proj'),
+    name,
+    worldId,
+    worldSeed,
+    createdAt: now,
+    updatedAt: now,
+    duration: 12,
+    fps: 30,
+    loop: true,
+    cameraInterp: 'catmull',
+    useCameraPath: false,
+    aspectGuide: 'none',
+    overrideTimeOfDay: false,
+    timeOfDay: 0.28,
+    actors: [],
+    replays: [],
+    cameraKeyframes: [],
+  };
+}
+
+export function lerpAngleRad(a: number, b: number, t: number): number {
+  let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return a + diff * t;
+}
+
+export function lerpBonePose(a: BbsBonePose, b: BbsBonePose, t: number): BbsBonePose {
+  const l = (x: number, y: number) => x + (y - x) * t;
+  return {
+    bodyY: l(a.bodyY, b.bodyY),
+    bodyPitch: l(a.bodyPitch, b.bodyPitch),
+    bodyYaw: lerpAngleRad(a.bodyYaw, b.bodyYaw, t),
+    torsoPitch: l(a.torsoPitch ?? 0, b.torsoPitch ?? 0),
+    headYaw: lerpAngleRad(a.headYaw, b.headYaw, t),
+    headPitch: l(a.headPitch, b.headPitch),
+    headRoll: l(a.headRoll, b.headRoll),
+    rArmX: l(a.rArmX, b.rArmX),
+    rArmY: l(a.rArmY, b.rArmY),
+    rArmZ: l(a.rArmZ, b.rArmZ),
+    lArmX: l(a.lArmX, b.lArmX),
+    lArmY: l(a.lArmY, b.lArmY),
+    lArmZ: l(a.lArmZ, b.lArmZ),
+    rLegX: l(a.rLegX, b.rLegX),
+    rLegZ: l(a.rLegZ, b.rLegZ),
+    lLegX: l(a.lLegX, b.lLegX),
+    lLegZ: l(a.lLegZ, b.lLegZ),
+  };
+}
+
+export function samplePoseKeyframes(
+  keyframes: BbsPoseKeyframe[],
+  time: number,
+  fallback: BbsBonePose
+): BbsBonePose {
+  if (!keyframes || keyframes.length === 0) return fallback;
+  const sorted = [...keyframes].sort((a, b) => a.time - b.time);
+  if (time <= sorted[0].time) return sorted[0].pose;
+  if (time >= sorted[sorted.length - 1].time) return sorted[sorted.length - 1].pose;
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    if (time >= a.time && time <= b.time) {
+      const span = Math.max(0.0001, b.time - a.time);
+      const u = (time - a.time) / span;
+      const smooth = u * u * (3 - 2 * u);
+      return lerpBonePose(a.pose, b.pose, smooth);
+    }
+  }
+  return fallback;
+}

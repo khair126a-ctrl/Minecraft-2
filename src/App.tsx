@@ -10,9 +10,11 @@ import {
   ReactNode,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
+import { BbsStudioActions, BbsStudioOverlay } from './components/BbsStudioOverlay';
 import { ChestModal } from './components/ChestModal';
 import { CommandBar } from './components/CommandBar';
 import { GameHud } from './components/GameHud';
@@ -21,6 +23,8 @@ import { InventoryModal } from './components/InventoryModal';
 import { MobileControls } from './components/MobileControls';
 import { SettingsModal } from './components/SettingsModal';
 import { TitleOverlay } from './components/TitleOverlay';
+import { soundEngine } from './game/audio';
+import { BbsStudioSnapshot } from './game/bbsTypes';
 import { VoxelGameEngine } from './game/engine';
 import {
   deleteSavedWorld,
@@ -28,9 +32,11 @@ import {
   loadPerformanceSettings,
   loadWorldFromDB,
   PerformanceSettings,
+  renameSavedWorld,
   SavedWorldSummary,
 } from './game/storage';
 import { CRAFTING_RECIPES, CraftingRecipe, GameModeState, HudSnapshot } from './game/types';
+import { parseMinecraftSeed } from './game/world';
 
 class GameErrorBoundary extends Component<
   { children: ReactNode },
@@ -128,6 +134,9 @@ function GameShell() {
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [bbs, setBbs] = useState<BbsStudioSnapshot | null>(null);
+  const bbsOpenRef = useRef<boolean>(false);
+  bbsOpenRef.current = Boolean(bbs?.open);
   const [savedWorlds, setSavedWorlds] = useState<SavedWorldSummary[]>([]);
   const [winSize, setWinSize] = useState<{ w: number; h: number }>(() =>
     getViewportSize()
@@ -162,9 +171,13 @@ function GameShell() {
     const engine = new VoxelGameEngine(mount, (snapshot) => {
       setHud(snapshot);
     });
+    engine.setBbsListener((snap) => {
+      setBbs(snap);
+    });
     engineRef.current = engine;
     void refreshSavedWorlds();
     return () => {
+      engine.setBbsListener(null);
       engine.dispose();
       engineRef.current = null;
     };
@@ -202,6 +215,19 @@ function GameShell() {
   }, []);
 
   useEffect(() => {
+    const onGlobalUiClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      const btn = target?.closest('button');
+      if (!btn) return;
+      if ((btn as HTMLButtonElement).disabled) return;
+      if (btn.closest('[data-no-ui-sound="true"]')) return;
+      soundEngine.playUiClick();
+    };
+    window.addEventListener('click', onGlobalUiClick, { capture: true });
+    return () => window.removeEventListener('click', onGlobalUiClick, { capture: true });
+  }, []);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const engine = engineRef.current;
       const mode = hudModeRef.current;
@@ -224,10 +250,20 @@ function GameShell() {
       }
 
       if (mode === 'title') {
+        const target = e.target as HTMLElement | null;
+        if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+          return;
+        }
         if (e.code === 'Enter' || e.code === 'Space') {
           e.preventDefault();
           engine.startGame();
         }
+        return;
+      }
+
+      if (mode === 'playing' && e.code === 'F5') {
+        e.preventDefault();
+        engine.cyclePovMode();
         return;
       }
 
@@ -250,7 +286,9 @@ function GameShell() {
 
       if (e.code === 'Escape') {
         e.preventDefault();
-        if (mode === 'inventory' || mode === 'chest') {
+        if (bbsOpenRef.current && mode === 'playing') {
+          engine.setBbsOpen(false);
+        } else if (mode === 'inventory' || mode === 'chest') {
           engine.setMode('playing');
         } else if (mode === 'playing') {
           engine.setMode('paused');
@@ -295,18 +333,29 @@ function GameShell() {
     engineRef.current?.setTouchJump(active);
   }, []);
 
+  const handleTouchCrouch = useCallback((active: boolean) => {
+    engineRef.current?.setTouchCrouch(active);
+  }, []);
+
   const handleApplySettings = useCallback((next: PerformanceSettings) => {
     setSettings(next);
     engineRef.current?.applySettings(next);
   }, []);
 
-  const handleStartNew = useCallback(() => {
-    if (touchControlsEnabled) {
-      void tryLockLandscape(engineRef.current);
-    }
-    engineRef.current?.startGame();
-    void refreshSavedWorlds();
-  }, [touchControlsEnabled, refreshSavedWorlds]);
+  const handleCreateWorld = useCallback(
+    (name: string, rawSeed: string) => {
+      if (!engineRef.current) return;
+      const seed = parseMinecraftSeed(rawSeed);
+      const cleanName = name.trim().slice(0, 40) || `World #${seed}`;
+      if (touchControlsEnabled) {
+        void tryLockLandscape(engineRef.current);
+      }
+      engineRef.current.createNewWorld(seed, cleanName, true);
+      engineRef.current.startGame();
+      void refreshSavedWorlds();
+    },
+    [touchControlsEnabled, refreshSavedWorlds]
+  );
 
   const handleLoadWorld = useCallback(
     async (id: string) => {
@@ -329,10 +378,67 @@ function GameShell() {
     [refreshSavedWorlds]
   );
 
+  const handleRenameWorld = useCallback(
+    async (id: string, newName: string) => {
+      const clean = newName.trim().slice(0, 40);
+      if (!clean) return;
+      await renameSavedWorld(id, clean);
+      engineRef.current?.setWorldNameIfCurrent(id, clean);
+      await refreshSavedWorlds();
+    },
+    [refreshSavedWorlds]
+  );
+
   const handleOpenSettings = useCallback(() => {
     engineRef.current?.exitPointerLock();
     setSettingsOpen(true);
   }, []);
+
+  const bbsActions = useMemo<BbsStudioActions>(
+    () => ({
+      onClose: () => engineRef.current?.setBbsOpen(false),
+      onSetTab: (tab) => engineRef.current?.setBbsTab(tab),
+      onSetDrawerExpanded: (expanded) => engineRef.current?.setBbsDrawerExpanded(expanded),
+      onSetHideUi: (hide) => engineRef.current?.setBbsHideUi(hide),
+      onSetFreeCam: (active) => engineRef.current?.setBbsFreeCam(active),
+      onSetPlaying: (playing) => engineRef.current?.setBbsPlaying(playing),
+      onSetPlayhead: (time) => engineRef.current?.setBbsPlayhead(time),
+      onSetPlaybackSpeed: (speed) => engineRef.current?.setBbsPlaybackSpeed(speed),
+      onSetShowPathPreview: (show) => engineRef.current?.setBbsShowPathPreview(show),
+      onSetCameraRoll: (rad) => engineRef.current?.setBbsCameraRoll(rad),
+      onSetCameraFov: (deg) => engineRef.current?.setBbsCameraFov(deg),
+      onCreateProject: (name) => engineRef.current?.bbsCreateProject(name),
+      onSelectProject: (id) => engineRef.current?.bbsSelectProject(id),
+      onRenameProject: (name) => engineRef.current?.bbsRenameProject(name),
+      onDuplicateProject: () => engineRef.current?.bbsDuplicateProject(),
+      onDeleteProject: (id) => engineRef.current?.bbsDeleteProject(id),
+      onUpdateProjectSettings: (partial) => engineRef.current?.bbsUpdateProjectSettings(partial),
+      onExportProjectJson: () => engineRef.current?.bbsExportProjectJson(),
+      onImportProjectJson: (raw) => engineRef.current?.bbsImportProjectJson(raw),
+      onCreateDemoScene: () => engineRef.current?.bbsCreateDemoScene(),
+      onSpawnActor: (skin, name) => engineRef.current?.bbsSpawnActorHere(skin, name),
+      onSelectActor: (id) => engineRef.current?.bbsSelectActor(id),
+      onUpdateActor: (id, patch) => engineRef.current?.bbsUpdateActor(id, patch),
+      onApplyEmote: (emote) => engineRef.current?.bbsApplyEmote(emote),
+      onUpdateBone: (key, value) => engineRef.current?.bbsUpdateBone(key, value),
+      onAddPoseKeyframe: () => engineRef.current?.bbsAddPoseKeyframe(),
+      onClearPoseKeyframes: () => engineRef.current?.bbsClearPoseKeyframes(),
+      onDuplicateActor: (id) => engineRef.current?.bbsDuplicateActor(id),
+      onDeleteActor: (id) => engineRef.current?.bbsDeleteActor(id),
+      onTeleportToActor: (id) => engineRef.current?.bbsTeleportToActor(id),
+      onStartReplayRecording: (actorId) => engineRef.current?.bbsStartReplayRecording(actorId),
+      onStopReplayRecording: () => engineRef.current?.bbsStopReplayRecording(),
+      onDeleteReplay: (id) => engineRef.current?.bbsDeleteReplay(id),
+      onAddCameraKeyframe: () => engineRef.current?.bbsAddCameraKeyframe(),
+      onSelectKeyframe: (id) => engineRef.current?.bbsSelectKeyframe(id),
+      onDeleteKeyframe: (id) => engineRef.current?.bbsDeleteKeyframe(id),
+      onClearCameraKeyframes: () => engineRef.current?.bbsClearCameraKeyframes(),
+      onGenerateCameraMove: (kind) => engineRef.current?.bbsGenerateCameraMove(kind),
+      onTakeSnapshot: () => engineRef.current?.bbsTakeSnapshot(),
+      onToggleVideoRecording: () => engineRef.current?.bbsToggleVideoRecording(),
+    }),
+    []
+  );
 
   const stageStyle: CSSProperties & Record<string, string | number> = isRotatedLandscape
     ? {
@@ -373,40 +479,54 @@ function GameShell() {
             touchMode={touchControlsEnabled}
             compactHeight={compactHeight}
             savedWorlds={savedWorlds}
-            onStartNew={handleStartNew}
+            onCreateWorld={handleCreateWorld}
             onNewSeed={() => {
               const nextSeed = Math.floor(1000 + Math.random() * 8999);
               engineRef.current?.createNewWorld(nextSeed, `World #${nextSeed}`, false);
             }}
             onLoadWorld={(id) => void handleLoadWorld(id)}
+            onRenameWorld={(id, name) => void handleRenameWorld(id, name)}
             onDeleteWorld={(id) => void handleDeleteWorld(id)}
             onOpenSettings={handleOpenSettings}
             onEnterLandscape={() => void tryLockLandscape(engineRef.current)}
           />
         )}
 
-        {hud && hud.mode === 'playing' && touchControlsEnabled && !settingsOpen && !commandOpen && (
-          <MobileControls
-            rotatedLandscape={isRotatedLandscape}
-            onMove={handleTouchMove}
-            onLookDelta={handleTouchLook}
-            onMineChange={handleTouchMine}
-            onPlace={handleTouchPlace}
-            onJumpChange={handleTouchJump}
-          />
-        )}
+        {hud &&
+          hud.mode === 'playing' &&
+          touchControlsEnabled &&
+          !settingsOpen &&
+          !commandOpen &&
+          (!bbs?.open || bbs.freeCam || bbs.recordingReplay) && (
+            <MobileControls
+              rotatedLandscape={isRotatedLandscape}
+              isFlying={hud.isFlying}
+              onMove={handleTouchMove}
+              onLookDelta={handleTouchLook}
+              onMineChange={handleTouchMine}
+              onPlace={handleTouchPlace}
+              onJumpChange={handleTouchJump}
+              onCrouchChange={handleTouchCrouch}
+            />
+          )}
 
-        {hud && hud.mode === 'playing' && (
+        {hud && hud.mode === 'playing' && !bbs?.open && (
           <GameHud
             hud={hud}
             touchControlsEnabled={touchControlsEnabled}
             compactHeight={compactHeight}
+            showPovButton={settings.showPovButton}
+            bbsPlaying={Boolean(bbs?.playing)}
+            bbsHasProjects={(bbs?.projects.length ?? 0) > 0}
+            onCyclePov={() => engineRef.current?.cyclePovMode()}
             onToggleTouchControls={() => setTouchControlsEnabled((v) => !v)}
             onOpenSettings={handleOpenSettings}
             onOpenCommandBar={() => {
               engineRef.current?.exitPointerLock();
               setCommandOpen(true);
             }}
+            onOpenStudio={() => engineRef.current?.setBbsOpen(true)}
+            onTogglePlayAnimation={() => engineRef.current?.toggleBbsPlayback()}
             onSelectHotbar={(idx) => engineRef.current?.selectHotbarSlot(idx)}
             onOpenInventory={() => engineRef.current?.setMode('inventory')}
             onPause={() => engineRef.current?.setMode('paused')}
@@ -414,9 +534,21 @@ function GameShell() {
           />
         )}
 
+        {hud && hud.mode === 'playing' && bbs?.open && (
+          <BbsStudioOverlay
+            bbs={bbs}
+            statusToast={hud.statusToast}
+            actions={bbsActions}
+          />
+        )}
+
         {hud && hud.mode === 'playing' && commandOpen && (
           <CommandBar
+            isFlying={hud.isFlying}
             onTeleportBiome={(biome) => engineRef.current?.teleportToBiome(biome)}
+            onSetTime={(preset) => engineRef.current?.setTimePreset(preset)}
+            onSetWeather={(weather) => engineRef.current?.setWeather(weather)}
+            onToggleFly={(forceState) => engineRef.current?.toggleFly(forceState)}
             onClose={() => setCommandOpen(false)}
           />
         )}

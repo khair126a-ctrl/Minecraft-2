@@ -1,5 +1,12 @@
 import * as THREE from 'three';
-import { ATLAS_TILES_PER_ROW, getBlockTile } from './textures';
+import { applySkinBoxUVs } from './steve';
+import {
+  ATLAS_TILES_PER_ROW,
+  getBlockTile,
+  getItemPixelSprite,
+  ItemPixelSprite,
+  TileIndex,
+} from './textures';
 import { BlockId, ITEM_DEFS, ItemId, NullableSlot } from './types';
 
 // Composite 9-part Waystone Campfire Landmark sitting flush on overlook ground (bottom-center pivot y=0)
@@ -135,15 +142,25 @@ function createTexturedBlockGeometry(blockId: BlockId, size = 0.26): THREE.BoxGe
   const geo = new THREE.BoxGeometry(size, size, size);
   const uvAttr = geo.attributes.uv as THREE.BufferAttribute;
 
-  // BoxGeometry face order in Three.js: +X(0..3), -X(4..7), +Y(8..11), -Y(12..15), +Z(16..19), -Z(20..23)
-  const faceTiles = [
-    getBlockTile(blockId, 'side'),
-    getBlockTile(blockId, 'side'),
-    getBlockTile(blockId, 'top'),
-    getBlockTile(blockId, 'bottom'),
-    getBlockTile(blockId, 'side'),
-    getBlockTile(blockId, 'side'),
-  ];
+  // BoxGeometry face order: +X, -X, +Y, -Y, +Z, -Z
+  const faceTiles: TileIndex[] =
+    blockId === BlockId.CHEST
+      ? [
+          TileIndex.CHEST_SIDE,
+          TileIndex.CHEST_SIDE,
+          TileIndex.CHEST_TOP,
+          TileIndex.CHEST_TOP,
+          TileIndex.CHEST_FRONT,
+          TileIndex.CHEST_SIDE,
+        ]
+      : [
+          getBlockTile(blockId, 'side'),
+          getBlockTile(blockId, 'side'),
+          getBlockTile(blockId, 'top'),
+          getBlockTile(blockId, 'bottom'),
+          getBlockTile(blockId, 'side'),
+          getBlockTile(blockId, 'side'),
+        ];
 
   const eps = 0.002;
   for (let face = 0; face < 6; face++) {
@@ -165,44 +182,195 @@ function createTexturedBlockGeometry(blockId: BlockId, size = 0.26): THREE.BoxGe
   return geo;
 }
 
-// Composite 3-6 part first-person held item / hand view-model
+const _tmpColor = new THREE.Color();
+
+function buildExtrudedPixelGeometry(
+  sprite: ItemPixelSprite,
+  pxSize: number,
+  depth: number,
+  emissiveOnly: boolean
+): THREE.BufferGeometry | null {
+  const pos: number[] = [];
+  const norm: number[] = [];
+  const col: number[] = [];
+  const idx: number[] = [];
+
+  const rows = sprite.rows;
+  const emissiveSet = new Set(sprite.emissiveChars ?? []);
+
+  const isIncluded = (x: number, y: number): boolean => {
+    if (x < 0 || x >= 16 || y < 0 || y >= 16) return false;
+    const ch = rows[y]?.[x];
+    if (!ch || ch === '.') return false;
+    const isEmissive = emissiveSet.has(ch);
+    return emissiveOnly ? isEmissive : !isEmissive;
+  };
+
+  const pushQuad = (
+    c0: [number, number, number],
+    c1: [number, number, number],
+    c2: [number, number, number],
+    c3: [number, number, number],
+    n: [number, number, number],
+    r: number,
+    g: number,
+    b: number
+  ) => {
+    const base = pos.length / 3;
+    pos.push(...c0, ...c1, ...c2, ...c3);
+    norm.push(...n, ...n, ...n, ...n);
+    col.push(r, g, b, r, g, b, r, g, b, r, g, b);
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+
+  const hx = pxSize * 0.5;
+  const hy = pxSize * 0.5;
+  const hz = depth * 0.5;
+
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      if (!isIncluded(x, y)) continue;
+      const ch = rows[y][x];
+      _tmpColor.set(sprite.palette[ch] || '#ffffff');
+      const r = _tmpColor.r;
+      const g = _tmpColor.g;
+      const b = _tmpColor.b;
+
+      const cx = (x - 7.5) * pxSize;
+      const cy = (7.5 - y) * pxSize;
+      const x0 = cx - hx;
+      const x1 = cx + hx;
+      const y0 = cy - hy;
+      const y1 = cy + hy;
+
+      // Front (+Z) & Back (-Z) always exposed
+      pushQuad([x0, y0, hz], [x1, y0, hz], [x1, y1, hz], [x0, y1, hz], [0, 0, 1], r, g, b);
+      pushQuad([x1, y0, -hz], [x0, y0, -hz], [x0, y1, -hz], [x1, y1, -hz], [0, 0, -1], r, g, b);
+
+      // Perimeter sides only if neighbor pixel isn't included
+      if (!isIncluded(x + 1, y)) {
+        pushQuad([x1, y0, hz], [x1, y0, -hz], [x1, y1, -hz], [x1, y1, hz], [1, 0, 0], r * 0.88, g * 0.88, b * 0.88);
+      }
+      if (!isIncluded(x - 1, y)) {
+        pushQuad([x0, y0, -hz], [x0, y0, hz], [x0, y1, hz], [x0, y1, -hz], [-1, 0, 0], r * 0.88, g * 0.88, b * 0.88);
+      }
+      if (!isIncluded(x, y - 1)) {
+        pushQuad([x0, y1, hz], [x1, y1, hz], [x1, y1, -hz], [x0, y1, -hz], [0, 1, 0], r, g, b);
+      }
+      if (!isIncluded(x, y + 1)) {
+        pushQuad([x0, y0, -hz], [x1, y0, -hz], [x1, y0, hz], [x0, y0, hz], [0, -1, 0], r * 0.72, g * 0.72, b * 0.72);
+      }
+    }
+  }
+
+  if (pos.length === 0) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(idx);
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+// Composite textured first-person & third-person held item / Classic Steve bare arm
 export function buildHeldItemMesh(
   slot: NullableSlot,
-  atlasTexture: THREE.Texture
+  atlasTexture: THREE.Texture,
+  steveSkinTexture?: THREE.Texture
 ): THREE.Group {
   const group = new THREE.Group();
 
   if (!slot) {
-    // Bare explorer forearm + cuff + hand (3 parts)
-    const armMat = new THREE.MeshStandardMaterial({
-      color: 0xd9a782,
-      roughness: 0.72,
-      metalness: 0.02,
-    });
-    const sleeveMat = new THREE.MeshStandardMaterial({
-      color: 0x3b6e5c,
-      roughness: 0.9,
-      metalness: 0.02,
-    });
-    const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.13, 0.28), sleeveMat);
-    sleeve.position.set(0, -0.02, 0.14);
-    const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 0.22), armMat);
-    forearm.position.set(0, 0, -0.04);
-    const knuckles = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 0.09), armMat);
-    knuckles.position.set(0, 0.01, -0.15);
-    group.add(sleeve, forearm, knuckles);
+    // Classic Steve textured Right Arm (4x12x4 proportions)
+    const armGeo = new THREE.BoxGeometry(0.13, 0.39, 0.13);
+    if (steveSkinTexture) {
+      applySkinBoxUVs(armGeo, [
+        { x: 40, y: 20, w: 4, h: 12 }, // +X Right
+        { x: 48, y: 20, w: 4, h: 12 }, // -X Left
+        { x: 44, y: 16, w: 4, h: 4 }, // +Y Top
+        { x: 48, y: 16, w: 4, h: 4 }, // -Y Bottom
+        { x: 52, y: 20, w: 4, h: 12 }, // +Z Back
+        { x: 44, y: 20, w: 4, h: 12 }, // -Z Front
+      ]);
+      const armMat = new THREE.MeshStandardMaterial({
+        map: steveSkinTexture,
+        roughness: 0.85,
+        metalness: 0.02,
+      });
+      const armMesh = new THREE.Mesh(armGeo, armMat);
+      // Orient Steve's forearm forward toward center-screen like Minecraft first-person hand
+      armMesh.rotation.set(Math.PI * 0.44, 0.18, 0.12);
+      armMesh.position.set(0.02, -0.04, -0.02);
+      group.add(armMesh);
+      return group;
+    }
+
+    const sleeveMat = new THREE.MeshStandardMaterial({ color: 0x00aaaa, roughness: 0.86 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xf0bc94, roughness: 0.8 });
+    const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.13, 0.2), sleeveMat);
+    sleeve.position.set(0, -0.02, 0.12);
+    const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.24), skinMat);
+    forearm.position.set(0, 0, -0.09);
+    group.add(sleeve, forearm);
     return group;
   }
 
   const itemId: ItemId = slot.itemId;
   const def = ITEM_DEFS[itemId];
 
-  // If it's a placeable full block (not torch)
-  if (def.placeBlock !== undefined && def.placeBlock !== BlockId.TORCH) {
+  // Extruded 3D pixel-art sprite for Tools, Bed icon-in-hand, Torch, Stick, Diamond, Coal, Raw Iron, and Armor
+  const sprite = getItemPixelSprite(itemId);
+  if (sprite) {
+    const isDiamond =
+      itemId === 'diamond' ||
+      itemId === 'diamond_pickaxe' ||
+      itemId === 'diamond_axe' ||
+      def.category === 'armor';
+    const pxSize = itemId === 'bed' ? 0.021 : 0.026;
+    const depth = itemId === 'bed' ? 0.032 : 0.028;
+
+    const baseGeo = buildExtrudedPixelGeometry(sprite, pxSize, depth, false);
+    if (baseGeo) {
+      const mat = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: isDiamond ? 0.28 : 0.72,
+        metalness: isDiamond ? 0.35 : 0.06,
+      });
+      group.add(new THREE.Mesh(baseGeo, mat));
+    }
+
+    if (sprite.emissiveChars && sprite.emissiveChars.length > 0) {
+      const glowGeo = buildExtrudedPixelGeometry(sprite, pxSize, depth * 1.08, true);
+      if (glowGeo) {
+        const glowMat = new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          emissive: 0xff8c1a,
+          emissiveIntensity: 1.4,
+          roughness: 0.35,
+        });
+        group.add(new THREE.Mesh(glowGeo, glowMat));
+      }
+    }
+
+    if (def.toolKind === 'pickaxe' || def.toolKind === 'axe' || itemId === 'stick') {
+      group.rotation.set(0.12, -1.25, -0.18);
+      group.position.set(0.02, 0.04, -0.04);
+    } else if (itemId === 'torch') {
+      group.rotation.set(0.18, -0.35, 0.12);
+      group.position.set(0.0, 0.02, -0.02);
+    } else {
+      group.rotation.set(0.08, -0.55, 0.05);
+    }
+    return group;
+  }
+
+  // Placeable full blocks (Grass, Dirt, Stone, Planks, Crafting Table, Chest, Wool, Diamond Block, Glass, etc.)
+  if (def.placeBlock !== undefined) {
     const isTrans = def.placeBlock === BlockId.GLASS;
     const blockMat = new THREE.MeshStandardMaterial({
       map: atlasTexture,
-      roughness: isTrans ? 0.15 : 0.82,
+      roughness: isTrans ? 0.15 : 0.86,
       metalness: isTrans ? 0.1 : 0.04,
       transparent: isTrans,
       opacity: isTrans ? 0.72 : 1,
@@ -211,170 +379,14 @@ export function buildHeldItemMesh(
       createTexturedBlockGeometry(def.placeBlock, 0.25),
       blockMat
     );
-    // Subtle dark bevel edge frame + small gripping hand underneath (3 parts total)
     const edges = new THREE.LineSegments(
       new THREE.EdgesGeometry(new THREE.BoxGeometry(0.252, 0.252, 0.252)),
-      new THREE.LineBasicMaterial({ color: 0x1a1c20, transparent: true, opacity: 0.35 })
+      new THREE.LineBasicMaterial({ color: 0x1a1c20, transparent: true, opacity: 0.32 })
     );
-    const hand = new THREE.Mesh(
-      new THREE.BoxGeometry(0.09, 0.08, 0.18),
-      new THREE.MeshStandardMaterial({ color: 0xd9a782, roughness: 0.75 })
-    );
-    hand.position.set(-0.04, -0.13, 0.06);
-    group.add(blockMesh, edges, hand);
-    group.rotation.set(0.1, -0.45, 0.05);
+    group.add(blockMesh, edges);
+    group.rotation.set(0.12, -0.58, 0.04);
     return group;
   }
 
-  // Torch held in hand (4 parts)
-  if (itemId === 'torch') {
-    const stickMat = new THREE.MeshStandardMaterial({ color: 0x8a5b32, roughness: 0.85 });
-    const coalMat = new THREE.MeshStandardMaterial({ color: 0x2c2824, roughness: 0.9 });
-    const glowMat = new THREE.MeshStandardMaterial({
-      color: 0xffd269,
-      emissive: 0xff8c1a,
-      emissiveIntensity: 1.6,
-      roughness: 0.4,
-    });
-    const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.34, 0.055), stickMat);
-    const collar = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.06, 0.068), coalMat);
-    collar.position.y = 0.17;
-    const flame = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.085, 0.072), glowMat);
-    flame.position.y = 0.23;
-    const grip = new THREE.Mesh(
-      new THREE.BoxGeometry(0.08, 0.08, 0.14),
-      new THREE.MeshStandardMaterial({ color: 0xd9a782, roughness: 0.75 })
-    );
-    grip.position.set(0, -0.1, 0.05);
-    group.add(shaft, collar, flame, grip);
-    group.rotation.set(0.28, -0.25, 0.14);
-    return group;
-  }
-
-  // Pickaxes & Axes (4-5 part composite tool rig, including Diamond tier)
-  if (def.toolKind === 'pickaxe' || def.toolKind === 'axe') {
-    const isDiamond = def.toolTier === 4;
-    const isStone = def.toolTier === 2;
-    const headMat = new THREE.MeshStandardMaterial({
-      color: isDiamond ? 0x45d9cb : isStone ? 0x87909b : 0xb8844c,
-      roughness: isDiamond ? 0.22 : isStone ? 0.55 : 0.78,
-      metalness: isDiamond ? 0.45 : isStone ? 0.22 : 0.04,
-      emissive: isDiamond ? 0x104f4a : 0x000000,
-      emissiveIntensity: isDiamond ? 0.45 : 0,
-    });
-    const shaftMat = new THREE.MeshStandardMaterial({ color: 0x7e532b, roughness: 0.86 });
-    const wrapMat = new THREE.MeshStandardMaterial({ color: 0x3f2e21, roughness: 0.92 });
-    const collarMat = new THREE.MeshStandardMaterial({
-      color: isDiamond ? 0x9bfbf1 : 0x4f5660,
-      roughness: 0.35,
-      metalness: 0.55,
-    });
-
-    const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.46, 0.042), shaftMat);
-    const gripWrap = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.12, 0.052), wrapMat);
-    gripWrap.position.y = -0.15;
-    const collar = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.05, 0.058), collarMat);
-    collar.position.y = 0.18;
-    group.add(shaft, gripWrap, collar);
-
-    if (def.toolKind === 'pickaxe') {
-      const centerHub = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.068, 0.08), headMat);
-      centerHub.position.y = 0.22;
-      const frontSpike = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.052, 0.16), headMat);
-      frontSpike.position.set(0, 0.20, -0.1);
-      frontSpike.rotation.x = 0.28;
-      const backSpike = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.052, 0.16), headMat);
-      backSpike.position.set(0, 0.20, 0.1);
-      backSpike.rotation.x = -0.28;
-      group.add(centerHub, frontSpike, backSpike);
-    } else {
-      const spine = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.09, 0.09), headMat);
-      spine.position.set(0, 0.21, -0.03);
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.15, 0.13), headMat);
-      blade.position.set(0, 0.19, -0.11);
-      const edge = new THREE.Mesh(
-        new THREE.BoxGeometry(0.022, 0.16, 0.04),
-        new THREE.MeshStandardMaterial({
-          color: isDiamond ? 0xb5fff7 : isStone ? 0xb4bdc7 : 0xd4a56a,
-          roughness: isDiamond ? 0.18 : 0.35,
-          metalness: isDiamond ? 0.55 : isStone ? 0.35 : 0.08,
-        })
-      );
-      edge.position.set(0, 0.19, -0.17);
-      group.add(spine, blade, edge);
-    }
-
-    group.rotation.set(0.35, -0.25, 0.15);
-    return group;
-  }
-
-  // Armor pieces held in hand (stylized diamond plate + grip)
-  if (def.category === 'armor') {
-    const armorMat = new THREE.MeshStandardMaterial({
-      color: 0x45d9cb,
-      roughness: 0.24,
-      metalness: 0.45,
-      emissive: 0x104f4a,
-      emissiveIntensity: 0.35,
-    });
-    const trimMat = new THREE.MeshStandardMaterial({
-      color: 0xa6fff6,
-      roughness: 0.2,
-      metalness: 0.6,
-    });
-    const bodyPlate = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.08), armorMat);
-    const trim = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.09), trimMat);
-    trim.position.y = 0.06;
-    const hand = new THREE.Mesh(
-      new THREE.BoxGeometry(0.08, 0.08, 0.15),
-      new THREE.MeshStandardMaterial({ color: 0xd9a782, roughness: 0.75 })
-    );
-    hand.position.set(0, -0.11, 0.05);
-    group.add(bodyPlate, trim, hand);
-    group.rotation.set(0.15, -0.35, 0.08);
-    return group;
-  }
-
-  // Materials (stick, coal, raw_iron, diamond) -> 3-part sculpted item
-  const isDiamondGem = itemId === 'diamond';
-  const mat = new THREE.MeshStandardMaterial({
-    color: def.accentColor,
-    roughness: isDiamondGem ? 0.15 : itemId === 'raw_iron' ? 0.45 : 0.8,
-    metalness: isDiamondGem ? 0.5 : itemId === 'raw_iron' ? 0.65 : 0.05,
-    emissive: isDiamondGem ? 0x176e66 : 0x000000,
-    emissiveIntensity: isDiamondGem ? 0.45 : 0,
-  });
-  if (itemId === 'stick') {
-    const s1 = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.34, 6), mat);
-    const s2 = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.02, 0.08, 6), mat);
-    s2.position.set(0.02, 0.07, 0);
-    s2.rotation.z = -0.5;
-    const grip = new THREE.Mesh(
-      new THREE.BoxGeometry(0.07, 0.07, 0.12),
-      new THREE.MeshStandardMaterial({ color: 0xd9a782, roughness: 0.75 })
-    );
-    grip.position.set(0, -0.1, 0.04);
-    group.add(s1, s2, grip);
-    group.rotation.set(0.32, -0.2, 0.18);
-  } else if (isDiamondGem) {
-    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 0), mat);
-    const facet = new THREE.Mesh(new THREE.OctahedronGeometry(0.05, 0), mat);
-    facet.position.set(0.05, 0.04, -0.02);
-    const grip = new THREE.Mesh(
-      new THREE.BoxGeometry(0.08, 0.08, 0.14),
-      new THREE.MeshStandardMaterial({ color: 0xd9a782, roughness: 0.75 })
-    );
-    grip.position.set(0, -0.1, 0.04);
-    group.add(gem, facet, grip);
-    group.rotation.set(0.2, -0.35, 0.1);
-  } else {
-    const core = new THREE.Mesh(new THREE.DodecahedronGeometry(0.09, 0), mat);
-    const chipA = new THREE.Mesh(new THREE.DodecahedronGeometry(0.055, 0), mat);
-    chipA.position.set(0.05, 0.04, -0.02);
-    const chipB = new THREE.Mesh(new THREE.DodecahedronGeometry(0.045, 0), mat);
-    chipB.position.set(-0.04, -0.03, 0.04);
-    group.add(core, chipA, chipB);
-    group.rotation.set(0.2, -0.35, 0.1);
-  }
   return group;
 }

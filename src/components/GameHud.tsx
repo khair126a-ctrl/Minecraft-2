@@ -4,9 +4,13 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Clapperboard,
+  Eye,
+  Feather,
   Gamepad2,
   Moon,
   Pause,
+  Play,
   Shield,
   SlidersHorizontal,
   Sun,
@@ -21,9 +25,15 @@ interface GameHudProps {
   hud: HudSnapshot;
   touchControlsEnabled: boolean;
   compactHeight: boolean;
+  showPovButton: boolean;
+  bbsPlaying: boolean;
+  bbsHasProjects: boolean;
+  onCyclePov: () => void;
   onToggleTouchControls: () => void;
   onOpenSettings: () => void;
   onOpenCommandBar: () => void;
+  onOpenStudio: () => void;
+  onTogglePlayAnimation: () => void;
   onSelectHotbar: (idx: number) => void;
   onOpenInventory: () => void;
   onPause: () => void;
@@ -34,9 +44,15 @@ export const GameHud: React.FC<GameHudProps> = ({
   hud,
   touchControlsEnabled,
   compactHeight,
+  showPovButton,
+  bbsPlaying,
+  bbsHasProjects,
+  onCyclePov,
   onToggleTouchControls,
   onOpenSettings,
   onOpenCommandBar,
+  onOpenStudio,
+  onTogglePlayAnimation,
   onSelectHotbar,
   onOpenInventory,
   onPause,
@@ -105,6 +121,12 @@ export const GameHud: React.FC<GameHudProps> = ({
               <span>{hud.timePhaseLabel}</span>
             </div>
             <div className="flex items-center gap-1.5">
+              {hud.isFlying && (
+                <span className="inline-flex items-center gap-0.5 text-[10px] @3xl:text-[11px] font-mono font-bold text-[#74D4FF]">
+                  <Feather className="w-3 h-3" />
+                  FLY
+                </span>
+              )}
               {hud.armorDefense > 0 && (
                 <span className="inline-flex items-center gap-0.5 text-[10px] @3xl:text-[11px] font-mono font-bold text-[#4CE0D2] tabular-nums">
                   <Shield className="w-3 h-3" />
@@ -173,6 +195,54 @@ export const GameHud: React.FC<GameHudProps> = ({
 
         {/* Top-Right Compact Utility Cluster */}
         <div className="pointer-events-auto flex items-center gap-1.5 @3xl:gap-2">
+          {showPovButton && (
+            <button
+              type="button"
+              onClick={onCyclePov}
+              className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border text-xs font-mono font-bold cursor-pointer transition-colors ${
+                hud.povMode !== 'first'
+                  ? 'bg-[#362E1D] border-[#F2B138] text-[#F2B138]'
+                  : 'bg-[#121418]/86 hover:bg-[#1E222A] border-[#343A46] text-[#F4F1EA]'
+              }`}
+              title="Switch Camera Perspective (F5)"
+            >
+              <Eye className="w-4 h-4" />
+              <span>
+                {hud.povMode === 'first'
+                  ? '1P'
+                  : hud.povMode === 'third_back'
+                    ? '3P'
+                    : 'Front'}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onTogglePlayAnimation}
+            className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+              bbsPlaying
+                ? 'bg-[#243622] border-[#5B9A47] text-[#9AF082]'
+                : bbsHasProjects
+                  ? 'bg-[#121418]/86 hover:bg-[#1E222A] border-[#5B9A47]/75 text-[#8DE276]'
+                  : 'bg-[#121418]/86 hover:bg-[#1E222A] border-[#343A46] text-[#9BA5B4]'
+            }`}
+            title={bbsPlaying ? 'Pause Studio Animation' : 'Play Studio Animation'}
+          >
+            {bbsPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+            <span className="hidden @xl:inline">{bbsPlaying ? 'Pause' : 'Play'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenStudio}
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#2C2518] hover:bg-[#3A301F] border border-[#F2B138]/80 text-xs font-semibold text-[#F2B138] cursor-pointer transition-colors"
+            title="Blockbuster / BBS Studio"
+          >
+            <Clapperboard className="w-4 h-4" />
+            <span className="hidden @xl:inline">Studio</span>
+          </button>
+
           <button
             type="button"
             onClick={onOpenCommandBar}

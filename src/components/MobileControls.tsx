@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useRef } from 'react';
-import { ArrowUp, Box, Pickaxe } from 'lucide-react';
+import { ArrowDown, ArrowUp, Box, Pickaxe } from 'lucide-react';
 
 interface MobileControlsProps {
   rotatedLandscape: boolean;
+  isFlying?: boolean;
   onMove: (x: number, y: number, sprint: boolean) => void;
   onLookDelta: (dx: number, dy: number) => void;
   onMineChange: (active: boolean) => void;
   onPlace: () => void;
   onJumpChange: (active: boolean) => void;
+  onCrouchChange: (active: boolean) => void;
 }
 
 function findTouchById(list: TouchList, id: number): Touch | null {
@@ -29,16 +31,19 @@ function isPointInsideRect(x: number, y: number, rect: DOMRect, pad = 12): boole
 
 export const MobileControls: React.FC<MobileControlsProps> = ({
   rotatedLandscape,
+  isFlying = false,
   onMove,
   onLookDelta,
   onMineChange,
   onPlace,
   onJumpChange,
+  onCrouchChange,
 }) => {
   const lookLayerRef = useRef<HTMLDivElement | null>(null);
   const joyRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
   const actionClusterRef = useRef<HTMLDivElement | null>(null);
+  const crouchBtnRef = useRef<HTMLButtonElement | null>(null);
   const placeBtnRef = useRef<HTMLButtonElement | null>(null);
   const mineBtnRef = useRef<HTMLButtonElement | null>(null);
   const jumpBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -48,26 +53,32 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const mineTouchId = useRef<number | null>(null);
   const jumpTouchId = useRef<number | null>(null);
   const placeTouchId = useRef<number | null>(null);
+  const crouchTouchId = useRef<number | null>(null);
+  const crouchActiveRef = useRef(false);
   const lookLastPos = useRef({ x: 0, y: 0 });
   const lastTouchMs = useRef(0);
 
   // Desktop mouse fallback state (ignored on touch input)
-  const mouseMode = useRef<'none' | 'joy' | 'look' | 'mine' | 'jump'>('none');
+  const mouseMode = useRef<'none' | 'joy' | 'look' | 'mine' | 'jump' | 'crouch'>('none');
 
   // Latest prop refs so native listeners never rebind mid-touch
   const rotatedRef = useRef(rotatedLandscape);
+  const isFlyingRef = useRef(isFlying);
   const onMoveRef = useRef(onMove);
   const onLookDeltaRef = useRef(onLookDelta);
   const onMineChangeRef = useRef(onMineChange);
   const onPlaceRef = useRef(onPlace);
   const onJumpChangeRef = useRef(onJumpChange);
+  const onCrouchChangeRef = useRef(onCrouchChange);
 
   rotatedRef.current = rotatedLandscape;
+  isFlyingRef.current = isFlying;
   onMoveRef.current = onMove;
   onLookDeltaRef.current = onLookDelta;
   onMineChangeRef.current = onMineChange;
   onPlaceRef.current = onPlace;
   onJumpChangeRef.current = onJumpChange;
+  onCrouchChangeRef.current = onCrouchChange;
 
   const setKnobDom = useCallback((dx: number, dy: number) => {
     const knob = knobRef.current;
@@ -91,14 +102,18 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     mineTouchId.current = null;
     jumpTouchId.current = null;
     placeTouchId.current = null;
+    crouchTouchId.current = null;
+    crouchActiveRef.current = false;
     mouseMode.current = 'none';
     setKnobDom(0, 0);
     setBtnActive(mineBtnRef.current, false);
     setBtnActive(jumpBtnRef.current, false);
     setBtnActive(placeBtnRef.current, false);
+    setBtnActive(crouchBtnRef.current, false);
     onMoveRef.current(0, 0, false);
     onMineChangeRef.current(false);
     onJumpChangeRef.current(false);
+    onCrouchChangeRef.current(false);
   }, [setBtnActive, setKnobDom]);
 
   const updateJoystickFromPoint = useCallback(
@@ -155,6 +170,14 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         placeTouchId.current = null;
         setBtnActive(placeBtnRef.current, false);
       }
+      if (crouchTouchId.current !== null && !findTouchById(touches, crouchTouchId.current)) {
+        crouchTouchId.current = null;
+        if (isFlyingRef.current) {
+          crouchActiveRef.current = false;
+          setBtnActive(crouchBtnRef.current, false);
+          onCrouchChangeRef.current(false);
+        }
+      }
     };
 
     const hasActiveControlTouch = () =>
@@ -162,7 +185,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       lookTouchId.current !== null ||
       mineTouchId.current !== null ||
       jumpTouchId.current !== null ||
-      placeTouchId.current !== null;
+      placeTouchId.current !== null ||
+      crouchTouchId.current !== null;
 
     const processMoveFromTouchList = (touches: TouchList) => {
       if (joyTouchId.current !== null) {
@@ -200,13 +224,30 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         id === lookTouchId.current ||
         id === mineTouchId.current ||
         id === jumpTouchId.current ||
-        id === placeTouchId.current
+        id === placeTouchId.current ||
+        id === crouchTouchId.current
       ) {
         return true;
       }
 
       const x = t.clientX;
       const y = t.clientY;
+
+      const crouchRect = crouchBtnRef.current?.getBoundingClientRect();
+      if (crouchRect && isPointInsideRect(x, y, crouchRect, 10)) {
+        crouchTouchId.current = id;
+        if (isFlyingRef.current) {
+          crouchActiveRef.current = true;
+          setBtnActive(crouchBtnRef.current, true);
+          onCrouchChangeRef.current(true);
+        } else {
+          const nextCrouch = !crouchActiveRef.current;
+          crouchActiveRef.current = nextCrouch;
+          setBtnActive(crouchBtnRef.current, nextCrouch);
+          onCrouchChangeRef.current(nextCrouch);
+        }
+        return true;
+      }
 
       const placeRect = placeBtnRef.current?.getBoundingClientRect();
       if (placeRect && isPointInsideRect(x, y, placeRect, 12)) {
@@ -274,6 +315,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 
     const onControlTouchMove = (e: TouchEvent) => {
       if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
       lastTouchMs.current = Date.now();
       processMoveFromTouchList(e.touches);
     };
@@ -283,7 +325,24 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       lastTouchMs.current = Date.now();
       reconcileTouches(e.touches);
       if (e.touches.length === 0) {
-        resetAllControls();
+        joyTouchId.current = null;
+        lookTouchId.current = null;
+        mineTouchId.current = null;
+        jumpTouchId.current = null;
+        placeTouchId.current = null;
+        crouchTouchId.current = null;
+        setKnobDom(0, 0);
+        setBtnActive(mineBtnRef.current, false);
+        setBtnActive(jumpBtnRef.current, false);
+        setBtnActive(placeBtnRef.current, false);
+        onMoveRef.current(0, 0, false);
+        onMineChangeRef.current(false);
+        onJumpChangeRef.current(false);
+        if (isFlyingRef.current) {
+          crouchActiveRef.current = false;
+          setBtnActive(crouchBtnRef.current, false);
+          onCrouchChangeRef.current(false);
+        }
       }
     };
 
@@ -305,7 +364,24 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       lastTouchMs.current = Date.now();
       reconcileTouches(e.touches);
       if (e.touches.length === 0) {
-        resetAllControls();
+        joyTouchId.current = null;
+        lookTouchId.current = null;
+        mineTouchId.current = null;
+        jumpTouchId.current = null;
+        placeTouchId.current = null;
+        crouchTouchId.current = null;
+        setKnobDom(0, 0);
+        setBtnActive(mineBtnRef.current, false);
+        setBtnActive(jumpBtnRef.current, false);
+        setBtnActive(placeBtnRef.current, false);
+        onMoveRef.current(0, 0, false);
+        onMineChangeRef.current(false);
+        onJumpChangeRef.current(false);
+        if (isFlyingRef.current) {
+          crouchActiveRef.current = false;
+          setBtnActive(crouchBtnRef.current, false);
+          onCrouchChangeRef.current(false);
+        }
       }
     };
 
@@ -334,6 +410,10 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       } else if (mouseMode.current === 'jump') {
         setBtnActive(jumpBtnRef.current, false);
         onJumpChangeRef.current(false);
+      } else if (mouseMode.current === 'crouch') {
+        crouchActiveRef.current = false;
+        setBtnActive(crouchBtnRef.current, false);
+        onCrouchChangeRef.current(false);
       }
       mouseMode.current = 'none';
       setBtnActive(placeBtnRef.current, false);
@@ -401,6 +481,14 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     };
   }, [resetAllControls, setBtnActive, setKnobDom, updateJoystickFromPoint]);
 
+  useEffect(() => {
+    // Clear sticky crouch toggle whenever entering or exiting flight mode
+    crouchTouchId.current = null;
+    crouchActiveRef.current = false;
+    setBtnActive(crouchBtnRef.current, false);
+    onCrouchChangeRef.current(false);
+  }, [isFlying, setBtnActive]);
+
   const isRealMouseEvent = () => Date.now() - lastTouchMs.current > 1000;
 
   return (
@@ -442,31 +530,67 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       {/* Right Thumb Action Cluster */}
       <div
         ref={actionClusterRef}
+        data-no-ui-sound="true"
         style={{
           right: 'max(14px, var(--sa-right))',
           bottom: 'max(12px, var(--sa-bottom))',
         }}
         className="absolute z-20 flex flex-col items-end gap-1.5 touch-none select-none"
       >
-        <button
-          ref={placeBtnRef}
-          type="button"
-          tabIndex={-1}
-          onMouseDown={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            if (!isRealMouseEvent() || e.button !== 0) return;
-            setBtnActive(placeBtnRef.current, true);
-            onPlace();
-          }}
-          className="w-11 h-11 @3xl:w-13 @3xl:h-13 rounded-full border-2 flex flex-col items-center justify-center shadow-lg touch-none select-none bg-[#121418]/78 border-[#4B5565] text-[#F4F1EA] data-[active=true]:bg-[#2E3846] data-[active=true]:border-[#7CD168]"
-          aria-label="Place Block"
-        >
-          <Box className="w-4 h-4 text-[#7CD168] pointer-events-none" />
-          <span className="text-[8px] font-mono leading-none mt-0.5 pointer-events-none">
-            PLACE
-          </span>
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            ref={crouchBtnRef}
+            type="button"
+            tabIndex={-1}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (!isRealMouseEvent() || e.button !== 0) return;
+              if (isFlyingRef.current) {
+                mouseMode.current = 'crouch';
+                crouchActiveRef.current = true;
+                setBtnActive(crouchBtnRef.current, true);
+                onCrouchChange(true);
+              } else {
+                const nextCrouch = !crouchActiveRef.current;
+                crouchActiveRef.current = nextCrouch;
+                setBtnActive(crouchBtnRef.current, nextCrouch);
+                onCrouchChange(nextCrouch);
+              }
+            }}
+            className={`w-11 h-11 @3xl:w-13 @3xl:h-13 rounded-full border-2 flex flex-col items-center justify-center shadow-lg touch-none select-none text-[#F4F1EA] data-[active=true]:bg-[#2D678F] data-[active=true]:border-[#74D4FF] ${
+              isFlying
+                ? 'bg-[#132638]/82 border-[#5BAFE0]'
+                : 'bg-[#121418]/78 border-[#4B5565]'
+            }`}
+            aria-label={isFlying ? 'Fly Down' : 'Crouch Toggle'}
+          >
+            <ArrowDown className="w-4 h-4 pointer-events-none" />
+            <span className="text-[7px] font-mono leading-none mt-0.5 pointer-events-none">
+              {isFlying ? 'DOWN' : 'CROUCH'}
+            </span>
+          </button>
+
+          <button
+            ref={placeBtnRef}
+            type="button"
+            tabIndex={-1}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (!isRealMouseEvent() || e.button !== 0) return;
+              setBtnActive(placeBtnRef.current, true);
+              onPlace();
+            }}
+            className="w-11 h-11 @3xl:w-13 @3xl:h-13 rounded-full border-2 flex flex-col items-center justify-center shadow-lg touch-none select-none bg-[#121418]/78 border-[#4B5565] text-[#F4F1EA] data-[active=true]:bg-[#2E3846] data-[active=true]:border-[#7CD168]"
+            aria-label="Place Block"
+          >
+            <Box className="w-4 h-4 text-[#7CD168] pointer-events-none" />
+            <span className="text-[8px] font-mono leading-none mt-0.5 pointer-events-none">
+              PLACE
+            </span>
+          </button>
+        </div>
 
         <div className="flex items-center gap-1.5">
           <button
@@ -502,12 +626,16 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               setBtnActive(jumpBtnRef.current, true);
               onJumpChange(true);
             }}
-            className="w-12 h-12 @3xl:w-14 @3xl:h-14 rounded-full border-2 flex flex-col items-center justify-center shadow-lg touch-none select-none bg-[#121418]/78 border-[#4B5565] text-[#F4F1EA] data-[active=true]:bg-[#5B9A47] data-[active=true]:border-[#B6E8A5] data-[active=true]:text-white"
-            aria-label="Jump"
+            className={`w-12 h-12 @3xl:w-14 @3xl:h-14 rounded-full border-2 flex flex-col items-center justify-center shadow-lg touch-none select-none text-[#F4F1EA] data-[active=true]:text-white ${
+              isFlying
+                ? 'bg-[#132638]/82 border-[#74D4FF] data-[active=true]:bg-[#2D7EB8] data-[active=true]:border-[#C9EEFF]'
+                : 'bg-[#121418]/78 border-[#4B5565] data-[active=true]:bg-[#5B9A47] data-[active=true]:border-[#B6E8A5]'
+            }`}
+            aria-label={isFlying ? 'Fly Up' : 'Jump'}
           >
             <ArrowUp className="w-4 h-4 @3xl:w-5 @3xl:h-5 pointer-events-none" />
             <span className="text-[8px] font-mono leading-none mt-0.5 pointer-events-none">
-              JUMP
+              {isFlying ? 'UP' : 'JUMP'}
             </span>
           </button>
         </div>

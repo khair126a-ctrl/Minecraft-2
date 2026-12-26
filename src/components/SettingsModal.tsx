@@ -17,9 +17,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const distances = [2, 3, 4, 6, 8];
   const scales: Array<{ id: ResolutionScale; label: string }> = [
-    { id: 'fast', label: 'Fast (0.75x)' },
-    { id: 'balanced', label: 'Balanced (1x)' },
-    { id: 'high', label: 'Native' },
+    { id: 'fast', label: 'Sharp (1x)' },
+    { id: 'balanced', label: 'HD (1.5x)' },
+    { id: 'high', label: 'Ultra (2x)' },
   ];
 
   return (
@@ -101,7 +101,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               ))}
             </div>
             <p className="text-[11px] text-[#8B95A6] mt-1.5">
-              Lower scale eliminates frame drops.
+              Ultra (2x) keeps edges razor-sharp at high FPS.
             </p>
           </div>
 
@@ -147,8 +147,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
           </div>
 
+          {/* F5 POV Button */}
+          <div className="flex items-center justify-between p-3 rounded-lg bg-[#101318] border border-[#2B313D]">
+            <div>
+              <div className="text-xs font-semibold text-[#E4E8EE]">F5 POV Button</div>
+              <div className="text-[11px] text-[#8B95A6]">
+                Show third-person camera toggle on HUD
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onChange({ ...settings, showPovButton: !settings.showPovButton })
+              }
+              className={`px-3.5 py-1.5 rounded-lg border text-xs font-mono font-bold cursor-pointer ${
+                settings.showPovButton
+                  ? 'bg-[#2B4E24] border-[#5B9A47] text-[#8DE276]'
+                  : 'bg-[#222630] border-[#3A4150] text-[#9BA5B4]'
+              }`}
+            >
+              {settings.showPovButton ? 'ON' : 'OFF'}
+            </button>
+          </div>
+
           {/* Look Sensitivity */}
-          <div className="@xl:col-span-2 p-3 rounded-lg bg-[#101318] border border-[#2B313D] flex flex-col justify-center">
+          <div className="p-3 rounded-lg bg-[#101318] border border-[#2B313D] flex flex-col justify-center">
             <div className="flex items-center justify-between text-xs mb-1.5">
               <span className="font-semibold text-[#E4E8EE]">Camera Sensitivity</span>
               <span className="font-mono text-[#F2B138] tabular-nums">

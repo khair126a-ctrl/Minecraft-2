@@ -252,6 +252,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                 <button
                   key={recipe.id}
                   type="button"
+                  data-no-ui-sound="true"
                   disabled={!ready}
                   onClick={() => onQuickCraft(idx)}
                   className={`w-full flex items-center gap-2 p-1.5 @3xl:p-2 rounded-lg border text-left transition-colors ${

@@ -8,6 +8,7 @@ export interface PerformanceSettings {
   resolutionScale: ResolutionScale;
   lookSensitivity: number; // 0.5..2.0
   autoJump: boolean;
+  showPovButton: boolean;
 }
 
 export interface SavedWorldRecord {
@@ -26,6 +27,7 @@ export interface SavedWorldRecord {
   bag: NullableSlot[];
   armor?: NullableSlot[];
   chestInventories?: Array<{ key: string; slots: NullableSlot[] }>;
+  bedFacings?: Array<{ key: string; dir: number }>;
   modifiedChunks: Array<{ key: string; data: Uint8Array }>;
 }
 
@@ -38,7 +40,8 @@ export interface SavedWorldSummary {
   modifiedChunkCount: number;
 }
 
-const SETTINGS_KEY = 'verdant_valley_settings_v1';
+const SETTINGS_KEY = 'verdant_valley_settings_v2';
+const LEGACY_SETTINGS_KEY = 'verdant_valley_settings_v1';
 const DB_NAME = 'verdant_valley_worlds_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'worlds';
@@ -50,9 +53,10 @@ export function getDefaultSettings(): PerformanceSettings {
   return {
     renderDistance: isTouch ? 3 : 4,
     shadows: !isTouch,
-    resolutionScale: isTouch ? 'balanced' : 'high',
+    resolutionScale: 'high',
     lookSensitivity: 1.0,
     autoJump: false,
+    showPovButton: false,
   };
 }
 
@@ -60,7 +64,35 @@ export function loadPerformanceSettings(): PerformanceSettings {
   const defaults = getDefaultSettings();
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return defaults;
+    if (!raw) {
+      // One-time upgrade from v1: preserve user controls while boosting resolution to sharp native
+      const legacyRaw = localStorage.getItem(LEGACY_SETTINGS_KEY);
+      if (legacyRaw) {
+        const legacy = JSON.parse(legacyRaw) as Partial<PerformanceSettings>;
+        const migrated: PerformanceSettings = {
+          renderDistance: Math.max(
+            2,
+            Math.min(8, Number(legacy.renderDistance ?? defaults.renderDistance))
+          ),
+          shadows:
+            typeof legacy.shadows === 'boolean' ? legacy.shadows : defaults.shadows,
+          resolutionScale: 'high',
+          lookSensitivity: Math.max(
+            0.4,
+            Math.min(2.2, Number(legacy.lookSensitivity ?? defaults.lookSensitivity))
+          ),
+          autoJump:
+            typeof legacy.autoJump === 'boolean' ? legacy.autoJump : defaults.autoJump,
+          showPovButton:
+            typeof legacy.showPovButton === 'boolean'
+              ? legacy.showPovButton
+              : defaults.showPovButton,
+        };
+        savePerformanceSettings(migrated);
+        return migrated;
+      }
+      return defaults;
+    }
     const parsed = JSON.parse(raw) as Partial<PerformanceSettings>;
     return {
       renderDistance: Math.max(
@@ -81,6 +113,10 @@ export function loadPerformanceSettings(): PerformanceSettings {
       ),
       autoJump:
         typeof parsed.autoJump === 'boolean' ? parsed.autoJump : defaults.autoJump,
+      showPovButton:
+        typeof parsed.showPovButton === 'boolean'
+          ? parsed.showPovButton
+          : defaults.showPovButton,
     };
   } catch {
     return defaults;
@@ -179,6 +215,31 @@ export async function deleteSavedWorld(id: string): Promise<void> {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
       store.delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Ignore
+  }
+}
+
+export async function renameSavedWorld(id: string, newName: string): Promise<void> {
+  const clean = newName.trim().slice(0, 40);
+  if (!clean) return;
+  try {
+    const db = await openWorldsDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const getReq = store.get(id);
+      getReq.onsuccess = () => {
+        const rec = getReq.result as SavedWorldRecord | undefined;
+        if (rec) {
+          rec.name = clean;
+          store.put(rec);
+        }
+      };
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });

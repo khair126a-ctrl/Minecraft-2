@@ -31,6 +31,473 @@ export interface AnimalMobEntity {
   soundCooldown: number;
 }
 
+interface TexRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+type BoxRegions = [TexRect, TexRect, TexRect, TexRect, TexRect, TexRect];
+
+function applyMobBoxUVs(geo: THREE.BoxGeometry, regions: BoxRegions): void {
+  const uv = geo.attributes.uv as THREE.BufferAttribute;
+  const inset = 0.08;
+  for (let face = 0; face < 6; face++) {
+    const r = regions[face];
+    const u0 = (r.x + inset) / 64;
+    const u1 = (r.x + r.w - inset) / 64;
+    const v1 = 1 - (r.y + inset) / 64;
+    const v0 = 1 - (r.y + r.h - inset) / 64;
+
+    const base = face * 4;
+    uv.setXY(base + 0, u0, v1);
+    uv.setXY(base + 1, u1, v1);
+    uv.setXY(base + 2, u0, v0);
+    uv.setXY(base + 3, u1, v0);
+  }
+  uv.needsUpdate = true;
+}
+
+function drawMobGrid(
+  ctx: CanvasRenderingContext2D,
+  ox: number,
+  oy: number,
+  rows: string[],
+  palette: Record<string, string>
+): void {
+  for (let y = 0; y < rows.length; y++) {
+    const row = rows[y];
+    for (let x = 0; x < row.length; x++) {
+      const ch = row[x];
+      if (!ch || ch === '.') continue;
+      ctx.fillStyle = palette[ch] || '#ffffff';
+      ctx.fillRect(ox + x, oy + y, 1, 1);
+    }
+  }
+}
+
+function createMobCanvas(): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 64, 64);
+  return { canvas, ctx };
+}
+
+function createPixelTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function buildPigTexture(): THREE.CanvasTexture {
+  const { canvas, ctx } = createMobCanvas();
+  const P: Record<string, string> = {
+    L: '#F6BCC2',
+    M: '#F0A4AC',
+    S: '#E48D97',
+    D: '#D47681',
+    W: '#FFFFFF',
+    K: '#17171B',
+    N: '#5A2229',
+    C: '#F7C9CE',
+  };
+
+  // Pig body (0,0,16,16)
+  drawMobGrid(
+    ctx,
+    0,
+    0,
+    [
+      'MMLLLLLLLLLLLLMM',
+      'MLLLLLLLLLLLLLLM',
+      'MLMMMMMMMMMMMMLM',
+      'MMMMMMMMMMMMMMMM',
+      'MMLLMMMMMMLLMMMM',
+      'MMMMMMMMMMMMMMMM',
+      'MMMMMMSSMMMMMMMM',
+      'MMMMMMMMMMMMSSMM',
+      'MMSSMMMMMMMMMMMM',
+      'MMMMMMMMMMLLMMMM',
+      'MMMMMMMMMMMMMMMM',
+      'SSSSMMMMMMMMSSSS',
+      'SSSSSSSSSSSSSSSS',
+      'SDDDDDDDDDDDDDDS',
+      'DDDDDDDDDDDDDDDD',
+      'DDDDDDDDDDDDDDDD',
+    ],
+    P
+  );
+
+  // Pig Face (+Z) at (16,0,8,8) — classic Minecraft outward-set pig eyes
+  drawMobGrid(
+    ctx,
+    16,
+    0,
+    [
+      'MLLLLLLM',
+      'MMMMMMMM',
+      'MMMMMMMM',
+      'KWMMMMWK',
+      'MMMMMMMM',
+      'SSMMMMSS',
+      'SSMMMMSS',
+      'DDDDDDDD',
+    ],
+    P
+  );
+
+  // Head sides/top (24,0,8,8)
+  drawMobGrid(
+    ctx,
+    24,
+    0,
+    [
+      'MLLLLLLM',
+      'MLMMMMLM',
+      'MMMMMMMM',
+      'MMMMMMMM',
+      'MMSSMMMM',
+      'MMMMMMMM',
+      'SSSSSSSS',
+      'DDDDDDDD',
+    ],
+    P
+  );
+
+  // Snout (32,0,8,8)
+  drawMobGrid(
+    ctx,
+    32,
+    0,
+    [
+      'CCCCCCCC',
+      'CLLLLLLC',
+      'CLCCCCLC',
+      'CNCCCCNC',
+      'CNCCCCNC',
+      'CLLLLLLC',
+      'CSSSSSSC',
+      'DDDDDDDD',
+    ],
+    P
+  );
+
+  // Legs (40,0,4,8)
+  drawMobGrid(
+    ctx,
+    40,
+    0,
+    ['MLLM', 'MMMM', 'MMMM', 'SMMS', 'SSSS', 'SSSS', 'DDDD', 'NNNN'],
+    P
+  );
+
+  // Tail (48,0,4,4)
+  drawMobGrid(ctx, 48, 0, ['DDDD', 'DSSD', 'DSSD', 'DDDD'], P);
+
+  return createPixelTexture(canvas);
+}
+
+function buildCowTexture(): THREE.CanvasTexture {
+  const { canvas, ctx } = createMobCanvas();
+  const P: Record<string, string> = {
+    B: '#493122',
+    D: '#3B271A',
+    L: '#593D2B',
+    W: '#EFECE6',
+    w: '#DED8CE',
+    K: '#17171A',
+    E: '#FFFFFF',
+    M: '#DEC3B4',
+    m: '#C8A897',
+    N: '#4A3428',
+    H: '#CFC6B4',
+    h: '#8A8070',
+    U: '#EEA5AD',
+    u: '#DD8B94',
+  };
+
+  // Cow hide with patches (0,0,16,16)
+  drawMobGrid(
+    ctx,
+    0,
+    0,
+    [
+      'BBBBBBBBBBBWWWBB',
+      'BLLBBBBBBBBWWWwB',
+      'BBWWWWwBBBBBBBBw',
+      'BBWWWWwBBBBBBBBB',
+      'BBWWWWwBBBLLBBBB',
+      'BBBwwwBBBBBBBBBB',
+      'BBBBBBBBBBBBBBBB',
+      'BBBBBBBBWWWWWWBB',
+      'BBBBBBBBWWWWWWwB',
+      'BBLLBBBBWWWWWWwB',
+      'BBBBBBBBBBwwwBBB',
+      'BBBBBBBBBBBBBBBB',
+      'BDDDDDDDDDDDDDDB',
+      'DDDDDDDDDDDDDDDD',
+      'DDDDDDDDDDDDDDDD',
+      'DDDDDDDDDDDDDDDD',
+    ],
+    P
+  );
+
+  // Cow back/belly (16,0,16,12) + udder (16,12,16,4)
+  drawMobGrid(
+    ctx,
+    16,
+    0,
+    [
+      'BBBBBBBBBBBBBBBB',
+      'BBWWWWBBBBBBBBBB',
+      'BBWWWWwBBBBLLBBB',
+      'BBWWWWwBBBBBBBBB',
+      'BBBwwwBBBBBBBBBB',
+      'BBBBBBBBBBBWWWBB',
+      'BBBBBBBBBBBWWWwB',
+      'BBBBBBBBBBBBBBBB',
+      'DDDDDDDDDDDDDDDD',
+      'DDDDDDDDDDDDDDDD',
+      'DDDDDDDDDDDDDDDD',
+      'DDDDDDDDDDDDDDDD',
+      'UUUUUUUUUUUUUUUU',
+      'UuUUUUUuUuUUUUuU',
+      'UUUUUUUUUUUUUUUU',
+      'uuuuuuuuuuuuuuuu',
+    ],
+    P
+  );
+
+  // Cow Face (+Z) at (32,0,8,8)
+  drawMobGrid(
+    ctx,
+    32,
+    0,
+    [
+      'BWWWBBBB',
+      'BWWwBBBB',
+      'KEBwBBEK',
+      'KBBBBBBK',
+      'BBBBBBBB',
+      'BBDDDDDB',
+      'DDDDDDDD',
+      'DDDDDDDD',
+    ],
+    P
+  );
+
+  // Cow head sides (40,0,8,8)
+  drawMobGrid(
+    ctx,
+    40,
+    0,
+    [
+      'BBBBBBBB',
+      'BWWwBBBB',
+      'BWWwBBBB',
+      'BBBBBBBB',
+      'BBLLBBBB',
+      'BBBBBBBB',
+      'DDDDDDDD',
+      'DDDDDDDD',
+    ],
+    P
+  );
+
+  // Cow Muzzle (48,0,8,8)
+  drawMobGrid(
+    ctx,
+    48,
+    0,
+    [
+      'MMMMMMMM',
+      'MMmMMmMM',
+      'MNMMMMNM',
+      'MNMMMMNM',
+      'MMMMMMMM',
+      'mmmmmmmm',
+      'mNNNNNNm',
+      'mmmmmmmm',
+    ],
+    P
+  );
+
+  // Horns (0,16,4,8)
+  drawMobGrid(
+    ctx,
+    0,
+    16,
+    ['HHHH', 'HHHH', 'HHHH', 'HHHH', 'hhhh', 'hhhh', 'DDDD', 'DDDD'],
+    P
+  );
+
+  // Cow Legs (8,16,4,10)
+  drawMobGrid(
+    ctx,
+    8,
+    16,
+    [
+      'BBBB',
+      'BBBB',
+      'BWWB',
+      'BWWB',
+      'BBBB',
+      'BBBB',
+      'DDDD',
+      'DDDD',
+      'KKKK',
+      'KKKK',
+    ],
+    P
+  );
+
+  return createPixelTexture(canvas);
+}
+
+function buildSheepTexture(): THREE.CanvasTexture {
+  const { canvas, ctx } = createMobCanvas();
+  const P: Record<string, string> = {
+    H: '#FFFFFF',
+    W: '#F4F3EE',
+    L: '#E9E6DF',
+    D: '#D3CFC5',
+    S: '#E4C2AA',
+    s: '#D5B096',
+    N: '#D69982',
+    E: '#FFFFFF',
+    K: '#17171B',
+    F: '#584A42',
+  };
+
+  // Fluffy Wool (0,0,16,16)
+  drawMobGrid(
+    ctx,
+    0,
+    0,
+    [
+      'LLLLHHHHLLLLHHHH',
+      'LWWWLHHHLWWWLHHH',
+      'LLLLHHHHLLLLHHHH',
+      'HHHHDDDDHHHHLLLL',
+      'HHHHLLLLHHHHLLLL',
+      'LHHHLWWWLHHHLWWW',
+      'HHHHLLLLHHHHLLLL',
+      'DDDDHHHHLLLLDDDD',
+      'LLLLHHHHLLLLHHHH',
+      'LWWWLHHHLWWWLHHH',
+      'LLLLHHHHLLLLHHHH',
+      'HHHHLLLLDDDDHHHH',
+      'HHHHLLLLHHHHLLLL',
+      'LHHHLWWWLHHHLWWW',
+      'HHHHLLLLHHHHLLLL',
+      'LLLLDDDDHHHHLLLL',
+    ],
+    P
+  );
+
+  // Sheared pale body skin with wool stubble (16,0,16,16)
+  drawMobGrid(
+    ctx,
+    16,
+    0,
+    [
+      'SSSSSSSSSSSSSSSS',
+      'SSWWSSSSSSSSSSSS',
+      'SSWWSSSSSSSSLLSS',
+      'SSSSSSSSSSSSSSSS',
+      'SSSSSSSSSWWSSSSS',
+      'SSSSSSSSSWWSSSSS',
+      'SSSLLSSSSSSSSSSS',
+      'SSSSSSSSSSSSSSSS',
+      'SSSSSSSSSSSSWWSS',
+      'SSWWSSSSSSSSWWSS',
+      'SSWWSSSSSSSSSSSS',
+      'SSSSSSSSSSLLSSSS',
+      'ssssssssssssssss',
+      'ssssssssssssssss',
+      'ssssssssssssssss',
+      'ssssssssssssssss',
+    ],
+    P
+  );
+
+  // Sheep Face (+Z) at (32,0,8,8)
+  drawMobGrid(
+    ctx,
+    32,
+    0,
+    [
+      'LWWWHWWL',
+      'WLLWWLLW',
+      'SSSSSSSS',
+      'EKSSSSKE',
+      'SSSSSSSS',
+      'ssNNNNss',
+      'ssNssNss',
+      'ssssssss',
+    ],
+    P
+  );
+
+  // Sheep Head sides (40,0,8,8)
+  drawMobGrid(
+    ctx,
+    40,
+    0,
+    [
+      'LWWWHWWL',
+      'WLLWWLLW',
+      'SSSSSSSS',
+      'SSSSSSSS',
+      'SSSSSSSS',
+      'SSSSSSSS',
+      'ssssssss',
+      'ssssssss',
+    ],
+    P
+  );
+
+  // Sheep Legs (48,0,4,10)
+  drawMobGrid(
+    ctx,
+    48,
+    0,
+    [
+      'WWWW',
+      'LLLL',
+      'DDDD',
+      'SSSS',
+      'SSSS',
+      'SSSS',
+      'ssss',
+      'ssss',
+      'FFFF',
+      'FFFF',
+    ],
+    P
+  );
+
+  return createPixelTexture(canvas);
+}
+
+function makeTexturedBoxGeo(
+  w: number,
+  h: number,
+  d: number,
+  regions: BoxRegions
+): THREE.BoxGeometry {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  applyMobBoxUVs(geo, regions);
+  return geo;
+}
+
 const MAX_ACTIVE_MOBS = 24;
 const _rayDelta = new THREE.Vector3();
 
@@ -50,6 +517,10 @@ function isLeafOrWater(blockId: BlockId): boolean {
   );
 }
 
+interface SpeciesGeometries {
+  parts: Record<string, THREE.BoxGeometry>;
+}
+
 export class EntityManager {
   private readonly scene: THREE.Scene;
   private readonly entities: AnimalMobEntity[] = [];
@@ -62,71 +533,223 @@ export class EntityManager {
   private shadowsEnabled = false;
   private nextEntitySeq = 1;
 
-  // Shared geometry & materials (zero GPU allocation churn during chunk streaming)
-  private readonly unitBox = new THREE.BoxGeometry(1, 1, 1);
-  private readonly matPigBody = new THREE.MeshStandardMaterial({
-    color: 0xf0a6ae,
-    roughness: 0.85,
-    metalness: 0.02,
-  });
-  private readonly matPigSnout = new THREE.MeshStandardMaterial({
-    color: 0xdf828d,
-    roughness: 0.72,
-    metalness: 0.02,
-  });
-  private readonly matPigDark = new THREE.MeshStandardMaterial({
-    color: 0x62323a,
-    roughness: 0.9,
-    metalness: 0.02,
-  });
-  private readonly matCowHide = new THREE.MeshStandardMaterial({
-    color: 0x4b3626,
-    roughness: 0.88,
-    metalness: 0.02,
-  });
-  private readonly matCowPatch = new THREE.MeshStandardMaterial({
-    color: 0xece7de,
-    roughness: 0.86,
-    metalness: 0.02,
-  });
-  private readonly matCowMuzzle = new THREE.MeshStandardMaterial({
-    color: 0xd3b7a6,
-    roughness: 0.76,
-    metalness: 0.02,
-  });
-  private readonly matCowHorn = new THREE.MeshStandardMaterial({
-    color: 0xc9c1b0,
-    roughness: 0.58,
-    metalness: 0.05,
-  });
-  private readonly matSheepWool = new THREE.MeshStandardMaterial({
-    color: 0xf3f2ec,
-    roughness: 0.94,
-    metalness: 0.01,
-  });
-  private readonly matSheepSkin = new THREE.MeshStandardMaterial({
-    color: 0xdfc1ad,
-    roughness: 0.82,
-    metalness: 0.02,
-  });
-  private readonly matSheepHoof = new THREE.MeshStandardMaterial({
-    color: 0x5c4f47,
-    roughness: 0.9,
-    metalness: 0.02,
-  });
-  private readonly matEye = new THREE.MeshStandardMaterial({
-    color: 0x16181d,
-    roughness: 0.35,
-    metalness: 0.05,
-  });
-  private readonly matEyeWhite = new THREE.MeshStandardMaterial({
-    color: 0xf7f7f7,
-    roughness: 0.45,
-    metalness: 0.02,
-  });
+  // Shared textured mob materials & cached per-part UV-mapped geometries
+  private readonly texPig: THREE.CanvasTexture;
+  private readonly texCow: THREE.CanvasTexture;
+  private readonly texSheep: THREE.CanvasTexture;
+  private readonly matPig: THREE.MeshStandardMaterial;
+  private readonly matCow: THREE.MeshStandardMaterial;
+  private readonly matSheep: THREE.MeshStandardMaterial;
+  private readonly geos: Record<AnimalKind, SpeciesGeometries>;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
+
+    this.texPig = buildPigTexture();
+    this.texCow = buildCowTexture();
+    this.texSheep = buildSheepTexture();
+
+    this.matPig = new THREE.MeshStandardMaterial({
+      map: this.texPig,
+      roughness: 0.85,
+      metalness: 0.02,
+    });
+    this.matCow = new THREE.MeshStandardMaterial({
+      map: this.texCow,
+      roughness: 0.86,
+      metalness: 0.02,
+    });
+    this.matSheep = new THREE.MeshStandardMaterial({
+      map: this.texSheep,
+      roughness: 0.9,
+      metalness: 0.01,
+    });
+
+    const pigBodyRect: TexRect = { x: 0, y: 0, w: 16, h: 16 };
+    const pigSideHeadRect: TexRect = { x: 24, y: 0, w: 8, h: 8 };
+    const pigSnoutRect: TexRect = { x: 32, y: 0, w: 8, h: 8 };
+    const pigLegRect: TexRect = { x: 40, y: 0, w: 4, h: 8 };
+    const pigTailRect: TexRect = { x: 48, y: 0, w: 4, h: 4 };
+
+    const cowBodyRect: TexRect = { x: 0, y: 0, w: 16, h: 16 };
+    const cowBackRect: TexRect = { x: 16, y: 0, w: 16, h: 12 };
+    const cowUdderRect: TexRect = { x: 16, y: 12, w: 16, h: 4 };
+    const cowHeadSideRect: TexRect = { x: 40, y: 0, w: 8, h: 8 };
+    const cowMuzzleRect: TexRect = { x: 48, y: 0, w: 8, h: 8 };
+    const cowHornRect: TexRect = { x: 0, y: 16, w: 4, h: 8 };
+    const cowLegRect: TexRect = { x: 8, y: 16, w: 4, h: 10 };
+
+    const sheepWoolRect: TexRect = { x: 0, y: 0, w: 16, h: 16 };
+    const sheepSkinRect: TexRect = { x: 16, y: 0, w: 16, h: 16 };
+    const sheepHeadSideRect: TexRect = { x: 40, y: 0, w: 8, h: 8 };
+    const sheepLegRect: TexRect = { x: 48, y: 0, w: 4, h: 10 };
+
+    this.geos = {
+      pig: {
+        parts: {
+          body: makeTexturedBoxGeo(0.56, 0.46, 0.88, [
+            pigBodyRect,
+            pigBodyRect,
+            pigBodyRect,
+            pigBodyRect,
+            pigBodyRect,
+            pigBodyRect,
+          ]),
+          tail: makeTexturedBoxGeo(0.1, 0.1, 0.08, [
+            pigTailRect,
+            pigTailRect,
+            pigTailRect,
+            pigTailRect,
+            pigTailRect,
+            pigTailRect,
+          ]),
+          head: makeTexturedBoxGeo(0.44, 0.42, 0.42, [
+            pigSideHeadRect,
+            pigSideHeadRect,
+            pigSideHeadRect,
+            pigSideHeadRect,
+            { x: 16, y: 0, w: 8, h: 8 }, // +Z Front face
+            pigSideHeadRect,
+          ]),
+          snout: makeTexturedBoxGeo(0.24, 0.16, 0.09, [
+            pigSideHeadRect,
+            pigSideHeadRect,
+            pigSideHeadRect,
+            pigSideHeadRect,
+            pigSnoutRect, // +Z Front snout nostrils
+            pigSideHeadRect,
+          ]),
+          ear: makeTexturedBoxGeo(0.09, 0.12, 0.06, [
+            pigSideHeadRect,
+            pigSideHeadRect,
+            pigSideHeadRect,
+            pigSideHeadRect,
+            pigSideHeadRect,
+            pigSideHeadRect,
+          ]),
+          leg: makeTexturedBoxGeo(0.16, 0.32, 0.16, [
+            pigLegRect,
+            pigLegRect,
+            pigBodyRect,
+            pigTailRect,
+            pigLegRect,
+            pigLegRect,
+          ]),
+        },
+      },
+      cow: {
+        parts: {
+          body: makeTexturedBoxGeo(0.68, 0.62, 1.08, [
+            cowBodyRect,
+            cowBodyRect,
+            cowBodyRect,
+            cowBackRect,
+            cowBackRect,
+            cowBackRect,
+          ]),
+          udder: makeTexturedBoxGeo(0.28, 0.1, 0.26, [
+            cowUdderRect,
+            cowUdderRect,
+            cowUdderRect,
+            cowUdderRect,
+            cowUdderRect,
+            cowUdderRect,
+          ]),
+          head: makeTexturedBoxGeo(0.46, 0.46, 0.4, [
+            cowHeadSideRect,
+            cowHeadSideRect,
+            cowHeadSideRect,
+            cowHeadSideRect,
+            { x: 32, y: 0, w: 8, h: 8 }, // +Z Front face
+            cowHeadSideRect,
+          ]),
+          muzzle: makeTexturedBoxGeo(0.32, 0.18, 0.09, [
+            cowMuzzleRect,
+            cowMuzzleRect,
+            cowMuzzleRect,
+            cowMuzzleRect,
+            cowMuzzleRect,
+            cowMuzzleRect,
+          ]),
+          horn: makeTexturedBoxGeo(0.07, 0.16, 0.07, [
+            cowHornRect,
+            cowHornRect,
+            cowHornRect,
+            cowHornRect,
+            cowHornRect,
+            cowHornRect,
+          ]),
+          ear: makeTexturedBoxGeo(0.1, 0.09, 0.06, [
+            cowHeadSideRect,
+            cowHeadSideRect,
+            cowHeadSideRect,
+            cowHeadSideRect,
+            cowHeadSideRect,
+            cowHeadSideRect,
+          ]),
+          leg: makeTexturedBoxGeo(0.18, 0.48, 0.18, [
+            cowLegRect,
+            cowLegRect,
+            cowBackRect,
+            { x: 8, y: 24, w: 4, h: 2 },
+            cowLegRect,
+            cowLegRect,
+          ]),
+        },
+      },
+      sheep: {
+        parts: {
+          skinBody: makeTexturedBoxGeo(0.48, 0.42, 0.86, [
+            sheepSkinRect,
+            sheepSkinRect,
+            sheepSkinRect,
+            sheepSkinRect,
+            sheepSkinRect,
+            sheepSkinRect,
+          ]),
+          woolBody: makeTexturedBoxGeo(0.68, 0.56, 0.98, [
+            sheepWoolRect,
+            sheepWoolRect,
+            sheepWoolRect,
+            sheepWoolRect,
+            sheepWoolRect,
+            sheepWoolRect,
+          ]),
+          head: makeTexturedBoxGeo(0.36, 0.36, 0.38, [
+            sheepHeadSideRect,
+            sheepHeadSideRect,
+            sheepWoolRect,
+            sheepHeadSideRect,
+            { x: 32, y: 0, w: 8, h: 8 }, // +Z Front face
+            sheepHeadSideRect,
+          ]),
+          browWool: makeTexturedBoxGeo(0.42, 0.15, 0.34, [
+            sheepWoolRect,
+            sheepWoolRect,
+            sheepWoolRect,
+            sheepWoolRect,
+            sheepWoolRect,
+            sheepWoolRect,
+          ]),
+          ear: makeTexturedBoxGeo(0.1, 0.1, 0.06, [
+            sheepHeadSideRect,
+            sheepHeadSideRect,
+            sheepHeadSideRect,
+            sheepHeadSideRect,
+            sheepHeadSideRect,
+            sheepHeadSideRect,
+          ]),
+          leg: makeTexturedBoxGeo(0.16, 0.42, 0.16, [
+            sheepLegRect,
+            sheepLegRect,
+            sheepWoolRect,
+            { x: 48, y: 8, w: 4, h: 2 },
+            sheepLegRect,
+            sheepLegRect,
+          ]),
+        },
+      },
+    };
   }
 
   public getActiveCount(): number {
@@ -149,17 +772,14 @@ export class EntityManager {
     for (const e of this.pool.sheep) apply(e);
   }
 
-  private box(
+  private partMesh(
+    geo: THREE.BoxGeometry,
     mat: THREE.Material,
-    sx: number,
-    sy: number,
-    sz: number,
     px: number,
     py: number,
     pz: number
   ): THREE.Mesh {
-    const m = new THREE.Mesh(this.unitBox, mat);
-    m.scale.set(sx, sy, sz);
+    const m = new THREE.Mesh(geo, mat);
     m.position.set(px, py, pz);
     m.castShadow = this.shadowsEnabled;
     m.receiveShadow = this.shadowsEnabled;
@@ -173,22 +793,15 @@ export class EntityManager {
     let woolGroup: THREE.Group | null = null;
 
     if (kind === 'pig') {
-      // Body + curly tail accent
-      root.add(this.box(this.matPigBody, 0.56, 0.46, 0.88, 0, 0.54, 0));
-      root.add(this.box(this.matPigSnout, 0.1, 0.1, 0.08, 0, 0.62, -0.46));
+      const g = this.geos.pig.parts;
+      root.add(this.partMesh(g.body, this.matPig, 0, 0.54, 0));
+      root.add(this.partMesh(g.tail, this.matPig, 0, 0.62, -0.46));
 
-      // Head + snout + nostrils + ears + eyes
       head.position.set(0, 0.62, 0.46);
-      head.add(this.box(this.matPigBody, 0.44, 0.42, 0.42, 0, 0, 0.12));
-      head.add(this.box(this.matPigSnout, 0.24, 0.16, 0.08, 0, -0.05, 0.35));
-      head.add(this.box(this.matPigDark, 0.05, 0.05, 0.02, -0.06, -0.04, 0.395));
-      head.add(this.box(this.matPigDark, 0.05, 0.05, 0.02, 0.06, -0.04, 0.395));
-      head.add(this.box(this.matPigSnout, 0.1, 0.12, 0.06, -0.2, 0.18, 0.08));
-      head.add(this.box(this.matPigSnout, 0.1, 0.12, 0.06, 0.2, 0.18, 0.08));
-      head.add(this.box(this.matEyeWhite, 0.08, 0.06, 0.02, -0.14, 0.06, 0.335));
-      head.add(this.box(this.matEyeWhite, 0.08, 0.06, 0.02, 0.14, 0.06, 0.335));
-      head.add(this.box(this.matEye, 0.045, 0.05, 0.025, -0.15, 0.06, 0.34));
-      head.add(this.box(this.matEye, 0.045, 0.05, 0.025, 0.15, 0.06, 0.34));
+      head.add(this.partMesh(g.head, this.matPig, 0, 0, 0.12));
+      head.add(this.partMesh(g.snout, this.matPig, 0, -0.05, 0.355));
+      head.add(this.partMesh(g.ear, this.matPig, -0.2, 0.17, 0.08));
+      head.add(this.partMesh(g.ear, this.matPig, 0.2, 0.17, 0.08));
       root.add(head);
 
       const legOffsets: Array<[number, number]> = [
@@ -198,28 +811,22 @@ export class EntityManager {
         [0.17, -0.28],
       ];
       for (const [lx, lz] of legOffsets) {
-        const leg = this.box(this.matPigBody, 0.16, 0.32, 0.16, lx, 0.16, lz);
+        const leg = this.partMesh(g.leg, this.matPig, lx, 0.16, lz);
         root.add(leg);
         legs.push(leg);
       }
     } else if (kind === 'cow') {
-      // Cow body + spots + pink udder accent
-      root.add(this.box(this.matCowHide, 0.68, 0.62, 1.08, 0, 0.78, 0));
-      root.add(this.box(this.matCowPatch, 0.7, 0.24, 0.36, 0, 0.86, 0.14));
-      root.add(this.box(this.matCowPatch, 0.7, 0.22, 0.28, 0, 0.7, -0.24));
-      root.add(this.box(this.matPigBody, 0.28, 0.1, 0.26, 0, 0.44, -0.26));
+      const g = this.geos.cow.parts;
+      root.add(this.partMesh(g.body, this.matCow, 0, 0.78, 0));
+      root.add(this.partMesh(g.udder, this.matCow, 0, 0.44, -0.26));
 
-      // Head + blaze + muzzle + horns + ears + eyes
       head.position.set(0, 0.94, 0.56);
-      head.add(this.box(this.matCowHide, 0.46, 0.46, 0.4, 0, 0, 0.16));
-      head.add(this.box(this.matCowPatch, 0.16, 0.18, 0.41, -0.05, 0.08, 0.165));
-      head.add(this.box(this.matCowMuzzle, 0.32, 0.18, 0.09, 0, -0.1, 0.38));
-      head.add(this.box(this.matCowHorn, 0.07, 0.16, 0.07, -0.22, 0.24, 0.14));
-      head.add(this.box(this.matCowHorn, 0.07, 0.16, 0.07, 0.22, 0.24, 0.14));
-      head.add(this.box(this.matCowHide, 0.1, 0.09, 0.06, -0.27, 0.1, 0.14));
-      head.add(this.box(this.matCowHide, 0.1, 0.09, 0.06, 0.27, 0.1, 0.14));
-      head.add(this.box(this.matEye, 0.06, 0.06, 0.02, -0.14, 0.07, 0.365));
-      head.add(this.box(this.matEye, 0.06, 0.06, 0.02, 0.14, 0.07, 0.365));
+      head.add(this.partMesh(g.head, this.matCow, 0, 0, 0.16));
+      head.add(this.partMesh(g.muzzle, this.matCow, 0, -0.1, 0.38));
+      head.add(this.partMesh(g.horn, this.matCow, -0.22, 0.24, 0.14));
+      head.add(this.partMesh(g.horn, this.matCow, 0.22, 0.24, 0.14));
+      head.add(this.partMesh(g.ear, this.matCow, -0.27, 0.1, 0.14));
+      head.add(this.partMesh(g.ear, this.matCow, 0.27, 0.1, 0.14));
       root.add(head);
 
       const legOffsets: Array<[number, number]> = [
@@ -229,27 +836,22 @@ export class EntityManager {
         [0.21, -0.35],
       ];
       for (const [lx, lz] of legOffsets) {
-        const leg = this.box(this.matCowHide, 0.18, 0.48, 0.18, lx, 0.24, lz);
+        const leg = this.partMesh(g.leg, this.matCow, lx, 0.24, lz);
         root.add(leg);
         legs.push(leg);
       }
     } else {
-      // Sheep: inner sheared body + toggleable fluffy wool coat
-      root.add(this.box(this.matSheepSkin, 0.48, 0.42, 0.86, 0, 0.64, 0));
+      const g = this.geos.sheep.parts;
+      root.add(this.partMesh(g.skinBody, this.matSheep, 0, 0.64, 0));
       woolGroup = new THREE.Group();
-      woolGroup.add(this.box(this.matSheepWool, 0.68, 0.56, 0.98, 0, 0.66, 0));
+      woolGroup.add(this.partMesh(g.woolBody, this.matSheep, 0, 0.66, 0));
       root.add(woolGroup);
 
-      // Head + fluffy brow + ears + eyes + muzzle
       head.position.set(0, 0.82, 0.48);
-      head.add(this.box(this.matSheepSkin, 0.36, 0.36, 0.38, 0, 0, 0.14));
-      head.add(this.box(this.matSheepWool, 0.42, 0.16, 0.34, 0, 0.15, 0.1));
-      head.add(this.box(this.matSheepSkin, 0.1, 0.1, 0.06, -0.22, 0.06, 0.08));
-      head.add(this.box(this.matSheepSkin, 0.1, 0.1, 0.06, 0.22, 0.06, 0.08));
-      head.add(this.box(this.matEyeWhite, 0.08, 0.06, 0.02, -0.11, 0.04, 0.335));
-      head.add(this.box(this.matEyeWhite, 0.08, 0.06, 0.02, 0.11, 0.04, 0.335));
-      head.add(this.box(this.matEye, 0.045, 0.05, 0.025, -0.1, 0.04, 0.34));
-      head.add(this.box(this.matEye, 0.045, 0.05, 0.025, 0.1, 0.04, 0.34));
+      head.add(this.partMesh(g.head, this.matSheep, 0, 0, 0.14));
+      head.add(this.partMesh(g.browWool, this.matSheep, 0, 0.15, 0.1));
+      head.add(this.partMesh(g.ear, this.matSheep, -0.22, 0.06, 0.08));
+      head.add(this.partMesh(g.ear, this.matSheep, 0.22, 0.06, 0.08));
       root.add(head);
 
       const legOffsets: Array<[number, number]> = [
@@ -259,7 +861,7 @@ export class EntityManager {
         [0.17, -0.28],
       ];
       for (const [lx, lz] of legOffsets) {
-        const leg = this.box(this.matSheepHoof, 0.16, 0.42, 0.16, lx, 0.21, lz);
+        const leg = this.partMesh(g.leg, this.matSheep, lx, 0.21, lz);
         root.add(leg);
         legs.push(leg);
       }
@@ -358,6 +960,7 @@ export class EntityManager {
         !BLOCK_DEFS[groundBlock]?.solid ||
         isLeafOrWater(groundBlock) ||
         groundBlock === BlockId.BED ||
+        groundBlock === BlockId.BED_HEAD ||
         groundBlock === BlockId.CHEST ||
         groundBlock === BlockId.OAK_PLANKS ||
         groundBlock === BlockId.CRAFTING_TABLE
@@ -389,10 +992,12 @@ export class EntityManager {
     const isNearOrigin = Math.abs(cx) <= 1 && Math.abs(cz) <= 1;
 
     let spawnProbability = 0.24;
-    if (biome === 'Oak Forest' || biome === 'Cherry Blossom') {
-      spawnProbability = 0.36;
-    } else if (biome === 'Herobrine') {
-      spawnProbability = 0.14;
+    if (biome === 'Azure Plains' || biome === 'Oak Forest' || biome === 'Cherry Blossom' || biome === 'Jungle') {
+      spawnProbability = biome === 'Azure Plains' ? 0.42 : 0.36;
+    } else if (biome === 'Snowy Tundra') {
+      spawnProbability = 0.22;
+    } else if (biome === 'Herobrine' || biome === 'Desert' || biome === 'Mesa Canyon') {
+      spawnProbability = 0.12;
     } else if (biome === 'Sandy Cove') {
       spawnProbability = 0.16;
     } else if (biome === 'Mountain') {
@@ -409,17 +1014,21 @@ export class EntityManager {
     const count = herdRoll > 0.58 ? 2 : 1;
     const speciesRoll = seededHash(world.seed, cx, cz, 303);
     const herdKind: AnimalKind =
-      biome === 'Sandy Cove'
+      biome === 'Sandy Cove' || biome === 'Desert' || biome === 'Mesa Canyon'
         ? 'pig'
-        : biome === 'Mountain'
-          ? speciesRoll < 0.7
+        : biome === 'Mountain' || biome === 'Snowy Tundra'
+          ? speciesRoll < 0.72
             ? 'sheep'
             : 'cow'
-          : speciesRoll < 0.34
-            ? 'pig'
-            : speciesRoll < 0.67
-              ? 'cow'
-              : 'sheep';
+          : biome === 'Jungle'
+            ? speciesRoll < 0.5
+              ? 'pig'
+              : 'cow'
+            : speciesRoll < 0.34
+              ? 'pig'
+              : speciesRoll < 0.67
+                ? 'cow'
+                : 'sheep';
 
     for (let i = 0; i < count; i++) {
       if (this.entities.length >= MAX_ACTIVE_MOBS) break;
@@ -701,18 +1310,16 @@ export class EntityManager {
     this.pool.pig.length = 0;
     this.pool.cow.length = 0;
     this.pool.sheep.length = 0;
-    this.unitBox.dispose();
-    this.matPigBody.dispose();
-    this.matPigSnout.dispose();
-    this.matPigDark.dispose();
-    this.matCowHide.dispose();
-    this.matCowPatch.dispose();
-    this.matCowMuzzle.dispose();
-    this.matCowHorn.dispose();
-    this.matSheepWool.dispose();
-    this.matSheepSkin.dispose();
-    this.matSheepHoof.dispose();
-    this.matEye.dispose();
-    this.matEyeWhite.dispose();
+    for (const species of Object.values(this.geos)) {
+      for (const geo of Object.values(species.parts)) {
+        geo.dispose();
+      }
+    }
+    this.matPig.dispose();
+    this.matCow.dispose();
+    this.matSheep.dispose();
+    this.texPig.dispose();
+    this.texCow.dispose();
+    this.texSheep.dispose();
   }
 }
