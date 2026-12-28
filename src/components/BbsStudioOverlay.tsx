@@ -104,6 +104,7 @@ export interface BbsStudioActions {
   ) => void;
   onExportProjectJson: () => void;
   onImportProjectJson: (raw: string) => void;
+  onSaveFilm?: () => void;
   onCreateDemoScene: () => void;
   onSpawnActor: (skin: BbsSkinPreset, name?: string) => void;
   onSelectActor: (id: string | null) => void;
@@ -276,7 +277,26 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
   const [recConfirmOpen, setRecConfirmOpen] = useState(false);
   const [recConfirmActorId, setRecConfirmActorId] = useState<string | null>(null);
   const [recConfirmText, setRecConfirmText] = useState('');
+  const [clearConfirmTarget, setClearConfirmTarget] = useState<'pose' | 'prop' | 'camera' | null>(null);
+  const [clearConfirmText, setClearConfirmText] = useState('');
   const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const requestClearKeyframes = (target: 'pose' | 'prop' | 'camera') => {
+    setClearConfirmTarget(target);
+    setClearConfirmText('');
+  };
+
+  const isClearConfirmed = clearConfirmText.trim().toLowerCase() === 'confirm';
+
+  const confirmAndClearKeyframes = () => {
+    if (!isClearConfirmed || !clearConfirmTarget) return;
+    const t = clearConfirmTarget;
+    setClearConfirmTarget(null);
+    setClearConfirmText('');
+    if (t === 'pose') actions.onClearPoseKeyframes();
+    else if (t === 'prop') actions.onClearPropKeyframes();
+    else if (t === 'camera') actions.onClearCameraKeyframes();
+  };
 
   const requestStartReplayRecording = (actorId: string | null) => {
     setRecConfirmActorId(actorId);
@@ -1213,6 +1233,17 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                       <Camera className="w-3.5 h-3.5 text-[#F2B138]" />
                       <span>PNG</span>
                     </button>
+                    {actions.onSaveFilm && (
+                      <button
+                        type="button"
+                        onClick={actions.onSaveFilm}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-[#17303A] hover:bg-[#1E404D] border border-[#56D8FF]/80 text-[11px] font-bold text-[#8EE6FF] cursor-pointer"
+                        title="Save complete world + inventory + positions + film as .bm2"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Save Film (.bm2)</span>
+                      </button>
+                    )}
                   </div>
 
                   {/* Render Export Card (MP4 / WebM · HD 60 FPS) */}
@@ -1979,7 +2010,7 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                           {selectedProp.keyframes.length > 0 && (
                             <button
                               type="button"
-                              onClick={actions.onClearPropKeyframes}
+                              onClick={() => requestClearKeyframes('prop')}
                               className="p-1 rounded bg-[#121418] border border-[#343A46] text-[#FF8585] cursor-pointer"
                               title="Clear Keyframes"
                             >
@@ -2327,7 +2358,7 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                         {selectedActor.poseKeyframes.length > 0 && (
                           <button
                             type="button"
-                            onClick={actions.onClearPoseKeyframes}
+                            onClick={() => requestClearKeyframes('pose')}
                             className="p-1 rounded bg-[#1D222B] border border-[#3A4250] text-[#9BA5B4] hover:text-[#FF8585] cursor-pointer"
                             title="Clear Pose Keyframes"
                           >
@@ -2608,7 +2639,7 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                             {selectedActor.poseKeyframes.length > 0 && (
                               <button
                                 type="button"
-                                onClick={actions.onClearPoseKeyframes}
+                                onClick={() => requestClearKeyframes('pose')}
                                 className="px-2 py-1 rounded bg-[#3A1619] hover:bg-[#4E1D21] border border-[#E45252]/60 text-[10px] font-semibold text-[#FFB5B5] cursor-pointer"
                               >
                                 Clear
@@ -2990,7 +3021,7 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                     {project.cameraKeyframes.length > 0 && (
                       <button
                         type="button"
-                        onClick={actions.onClearCameraKeyframes}
+                        onClick={() => requestClearKeyframes('camera')}
                         className="text-[10px] text-[#FF8585] hover:underline cursor-pointer"
                       >
                         Clear All
@@ -3131,6 +3162,106 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
               >
                 <Circle className="w-2.5 h-2.5 fill-current" />
                 <span>Start Recording</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Clear Keyframes Type-to-Confirm Dialog */}
+      {clearConfirmTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 pointer-events-auto"
+          onClick={() => {
+            setClearConfirmTarget(null);
+            setClearConfirmText('');
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-xl bg-[#14171D] border-2 border-[#E45252]/80 p-4 text-[#F4F1EA] shadow-2xl space-y-3"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-8 h-8 rounded-lg bg-[#3A1619] border border-[#E45252] flex items-center justify-center shrink-0">
+                  <Trash2 className="w-4 h-4 text-[#FF8585]" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-bold text-[#F4F1EA]">
+                    Clear{' '}
+                    {clearConfirmTarget === 'pose'
+                      ? 'Pose Keyframes'
+                      : clearConfirmTarget === 'prop'
+                        ? 'Prop Keyframes'
+                        : 'Camera Keyframes'}
+                    ?
+                  </h3>
+                  <p className="text-[11px] text-[#9BA5B4]">
+                    This cannot be undone.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setClearConfirmTarget(null);
+                  setClearConfirmText('');
+                }}
+                className="p-1 rounded hover:bg-[#272D38] text-[#9BA5B4] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-[#C7CED8] leading-snug">
+              Type <strong className="font-mono text-[#F2B138]">confirm</strong> below to clear all{' '}
+              {clearConfirmTarget === 'pose'
+                ? 'actor pose'
+                : clearConfirmTarget === 'prop'
+                  ? 'prop'
+                  : 'camera'}{' '}
+              keyframes.
+            </p>
+
+            <input
+              type="text"
+              value={clearConfirmText}
+              autoFocus
+              onChange={(e) => setClearConfirmText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && isClearConfirmed) confirmAndClearKeyframes();
+                if (e.key === 'Escape') {
+                  setClearConfirmTarget(null);
+                  setClearConfirmText('');
+                }
+              }}
+              placeholder="Type confirm"
+              className="w-full px-3 py-2 rounded-lg bg-[#0E1116] border border-[#3A4250] focus:border-[#E45252] text-sm font-mono text-[#F4F1EA] placeholder-[#6B7586] focus:outline-none"
+            />
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setClearConfirmTarget(null);
+                  setClearConfirmText('');
+                }}
+                className="px-3.5 py-2 rounded-lg bg-[#1E232D] hover:bg-[#2A313E] border border-[#343A46] text-xs font-semibold text-[#C7CED8] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!isClearConfirmed}
+                onClick={confirmAndClearKeyframes}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition-colors ${
+                  isClearConfirmed
+                    ? 'bg-[#E45252] hover:bg-[#EF6666] text-[#140B0C] cursor-pointer'
+                    : 'bg-[#2C1A1D] border border-[#4A282D] text-[#7D575C] cursor-not-allowed'
+                }`}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Clear Keyframes</span>
               </button>
             </div>
           </div>

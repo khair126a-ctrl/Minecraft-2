@@ -686,6 +686,66 @@ export class BbsStudioManager {
     }
   }
 
+  public importFilmBundleProject(
+    projectData: BbsProject,
+    worldId: string,
+    worldSeed: number,
+    playhead = 0,
+    cameraRoll = 0,
+    cameraFov = 70
+  ): BbsProject {
+    const now = Date.now();
+    const imported: BbsProject = {
+      ...createEmptyProject(projectData.name || 'Imported Film', worldSeed, worldId),
+      ...projectData,
+      id: makeBbsId('proj'),
+      worldId,
+      worldSeed,
+      createdAt: now,
+      updatedAt: now,
+      actors: Array.isArray(projectData.actors) ? projectData.actors : [],
+      props: Array.isArray(projectData.props) ? projectData.props : [],
+      replays: Array.isArray(projectData.replays) ? projectData.replays : [],
+      cameraKeyframes: Array.isArray(projectData.cameraKeyframes)
+        ? projectData.cameraKeyframes
+        : [],
+    };
+    this.allProjects.unshift(imported);
+    this.currentWorldId = worldId;
+    this.currentWorldSeed = worldSeed;
+    this.projects = this.allProjects.filter((p) => (p.worldId ?? 'world_default') === worldId);
+    if (!this.projects.some((p) => p.id === imported.id)) {
+      this.projects.unshift(imported);
+    }
+    this.activeProject = imported;
+    this.selectedActorId = imported.actors[0]?.id ?? null;
+    this.selectedPropId = imported.props?.[0]?.id ?? null;
+    this.selectedKeyframeId = imported.cameraKeyframes[0]?.id ?? null;
+    this.playing = false;
+    this.playhead = THREE.MathUtils.clamp(
+      Number.isFinite(playhead) ? playhead : 0,
+      0,
+      Math.max(1, imported.duration)
+    );
+    this.cameraRoll = Number.isFinite(cameraRoll)
+      ? THREE.MathUtils.clamp(cameraRoll, -0.7, 0.7)
+      : 0;
+    this.cameraFov = Number.isFinite(cameraFov)
+      ? THREE.MathUtils.clamp(cameraFov, 30, 110)
+      : 70;
+    setActiveBbsProjectId(imported.id, worldId);
+    this.rebuildActorRigs();
+    this.rebuildPropMeshes();
+    this.rebuildPathPreview();
+    this.replayBlocksActive = true;
+    this.syncReplayBlocks(false);
+    this.syncReplayDrops();
+    this.update(0, 0);
+    void saveBbsProject(imported);
+    this.emit();
+    return imported;
+  }
+
   // ---- Instant Demo Scene (Zero Setup Showcase) ----
   public createDemoScene(
     originX: number,

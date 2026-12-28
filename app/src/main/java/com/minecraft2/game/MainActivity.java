@@ -102,8 +102,12 @@ public class MainActivity extends Activity {
         public String beginSave(String filename, String mimeType) {
             String safeName = sanitizeFilename(filename);
             String safeMime = (mimeType != null && !mimeType.isEmpty()) ? mimeType : "video/mp4";
-            String baseMime = safeMime.split(";")[0].trim();
-            if (!baseMime.startsWith("video/") && !baseMime.startsWith("image/")) {
+            String baseMime = safeMime.split(";")[0].trim().toLowerCase();
+            boolean isBm2OrDoc = safeName.toLowerCase().endsWith(".bm2")
+                    || safeName.toLowerCase().endsWith(".json")
+                    || baseMime.equals("application/json")
+                    || baseMime.equals("application/octet-stream");
+            if (!isBm2OrDoc && !baseMime.startsWith("video/") && !baseMime.startsWith("image/")) {
                 baseMime = safeName.toLowerCase().endsWith(".webm") ? "video/webm" : "video/mp4";
             }
 
@@ -112,17 +116,20 @@ public class MainActivity extends Activity {
                     ContentResolver resolver = getContentResolver();
                     ContentValues values = new ContentValues();
                     values.put(MediaStore.MediaColumns.DISPLAY_NAME, safeName);
-                    values.put(MediaStore.MediaColumns.MIME_TYPE, baseMime);
-                    if (baseMime.startsWith("image/")) {
+                    values.put(MediaStore.MediaColumns.MIME_TYPE, isBm2OrDoc ? "application/octet-stream" : baseMime);
+                    Uri collection;
+                    if (isBm2OrDoc) {
+                        values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Minecraft2");
+                        collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+                    } else if (baseMime.startsWith("image/")) {
                         values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Minecraft2");
+                        collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
                     } else {
                         values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Minecraft2");
+                        collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
                     }
                     values.put(MediaStore.MediaColumns.IS_PENDING, 1);
 
-                    Uri collection = baseMime.startsWith("image/")
-                            ? MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                            : MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
                     Uri itemUri = resolver.insert(collection, values);
                     if (itemUri == null) return "";
                     OutputStream os = resolver.openOutputStream(itemUri);
@@ -131,16 +138,18 @@ public class MainActivity extends Activity {
                         return "";
                     }
                     String token = UUID.randomUUID().toString();
-                    pendingSaves.put(token, new PendingMediaSave(os, itemUri, null, baseMime, safeName));
+                    pendingSaves.put(token, new PendingMediaSave(os, itemUri, null, isBm2OrDoc ? "application/octet-stream" : baseMime, safeName));
                     return token;
                 } else {
                     if (!hasStoragePermission()) {
                         requestStoragePermission();
                         return "NEED_PERMISSION";
                     }
-                    String publicDirType = baseMime.startsWith("image/")
-                            ? Environment.DIRECTORY_PICTURES
-                            : Environment.DIRECTORY_MOVIES;
+                    String publicDirType = isBm2OrDoc
+                            ? Environment.DIRECTORY_DOWNLOADS
+                            : baseMime.startsWith("image/")
+                                    ? Environment.DIRECTORY_PICTURES
+                                    : Environment.DIRECTORY_MOVIES;
                     File dir = new File(Environment.getExternalStoragePublicDirectory(publicDirType), "Minecraft2");
                     if (!dir.exists() && !dir.mkdirs()) {
                         return "";
@@ -148,7 +157,7 @@ public class MainActivity extends Activity {
                     File outFile = new File(dir, safeName);
                     OutputStream os = new FileOutputStream(outFile);
                     String token = UUID.randomUUID().toString();
-                    pendingSaves.put(token, new PendingMediaSave(os, null, outFile, baseMime, safeName));
+                    pendingSaves.put(token, new PendingMediaSave(os, null, outFile, isBm2OrDoc ? "application/octet-stream" : baseMime, safeName));
                     return token;
                 }
             } catch (Exception e) {
@@ -200,9 +209,11 @@ public class MainActivity extends Activity {
                     lastSavedVideoUri = Uri.fromFile(save.legacyFile);
                     lastSavedVideoMime = save.mimeType;
                 }
-                final String msg = save.mimeType.startsWith("image/")
-                        ? "Saved to Gallery (Pictures/Minecraft2)"
-                        : "Saved to Gallery (Movies/Minecraft2)";
+                final String msg = save.filename.toLowerCase().endsWith(".bm2") || save.mimeType.equals("application/octet-stream")
+                        ? "Saved film to Downloads/Minecraft2/" + save.filename
+                        : save.mimeType.startsWith("image/")
+                                ? "Saved to Gallery (Pictures/Minecraft2)"
+                                : "Saved to Gallery (Movies/Minecraft2)";
                 runOnUiThread(() -> Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show());
                 return true;
             } catch (Exception e) {
@@ -353,18 +364,25 @@ public class MainActivity extends Activity {
                 }
                 String[] acceptTypes = fileChooserParams != null ? fileChooserParams.getAcceptTypes() : null;
                 boolean wantsImage = false;
+                boolean wantsFilm = false;
                 if (acceptTypes != null) {
                     for (String t : acceptTypes) {
-                        if (t != null && t.toLowerCase().contains("image")) {
-                            wantsImage = true;
-                            break;
+                        if (t == null) continue;
+                        String lt = t.toLowerCase();
+                        if (lt.contains("image")) wantsImage = true;
+                        if (lt.contains("bm2") || lt.contains("json") || lt.contains("octet-stream") || lt.equals("*/*")) {
+                            wantsFilm = true;
                         }
                     }
                 }
-                if (wantsImage) {
+                if (wantsImage && !wantsFilm) {
                     intent = new Intent(Intent.ACTION_GET_CONTENT);
                     intent.addCategory(Intent.CATEGORY_OPENABLE);
                     intent.setType("image/*");
+                } else if (wantsFilm) {
+                    intent = new Intent(Intent.ACTION_GET_CONTENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("*/*");
                 }
 
                 try {

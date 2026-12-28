@@ -15,10 +15,11 @@ import {
   BbsSkinPreset,
   BbsStudioSnapshot,
   BbsTab,
+  Bm2FilmBundle,
   RenderedVideoResult,
 } from './bbsTypes';
 import { InventoryManager } from './inventory';
-import { hasNativeGalleryBridge } from './saveMedia';
+import { hasNativeGalleryBridge, saveBm2FilmFile } from './saveMedia';
 import { buildHeldItemMesh, createOverlookCampfireGroup } from './models';
 import { EntityManager } from './entities';
 import {
@@ -3976,6 +3977,191 @@ export class VoxelGameEngine {
     if (!this.bbs) return;
     const res = this.bbs.importProjectJson(raw);
     this.showToast(res.message, 2.4);
+  }
+
+  private bytesToBase64(bytes: Uint8Array): string {
+    const step = 0x8000;
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += step) {
+      bin += String.fromCharCode(...bytes.subarray(i, Math.min(bytes.length, i + step)));
+    }
+    return btoa(bin);
+  }
+
+  private base64ToBytes(b64: string): Uint8Array {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out;
+  }
+
+  public async exportBm2Film(): Promise<void> {
+    if (!this.bbs || !this.world) return;
+    this.inventory.returnCraftingAndCursorToBag();
+    const inv = this.inventory.cloneState(this.usingCraftingTable);
+    const modifiedChunks = this.world.getModifiedChunks().map((c) => ({
+      key: c.key,
+      dataBase64: this.bytesToBase64(c.data),
+    }));
+
+    const bundle: Bm2FilmBundle = {
+      format: 'minecraft2-bm2',
+      version: 1,
+      savedAt: Date.now(),
+      world: {
+        id: this.worldId,
+        name: this.worldName,
+        seed: this.world.seed,
+        playerPos: [this.playerPos.x, this.playerPos.y, this.playerPos.z],
+        yaw: this.yaw,
+        pitch: this.pitch,
+        dayElapsed: this.dayElapsed,
+        endlessMode: this.endlessMode,
+        goals: { ...this.goals },
+        selectedHotbarIndex: inv.selectedHotbarIndex,
+        hotbar: inv.hotbar,
+        bag: inv.bag,
+        armor: inv.armor,
+        chestInventories: this.world.exportChestInventories(),
+        bedFacings: this.world.exportBedFacings(),
+        modifiedChunks,
+        isFlying: this.isFlying,
+        canFly: this.canFly,
+        povMode: this.povMode,
+      },
+      project: this.bbs.activeProject,
+      studio: {
+        playhead: this.bbs.playhead,
+        freeCam: this.bbs.freeCam,
+        freeCamPos: [this.freeCamPos.x, this.freeCamPos.y, this.freeCamPos.z],
+        cameraRoll: this.bbs.cameraRoll,
+        cameraFov: this.bbs.cameraFov,
+      },
+    };
+
+    const baseName = `${this.worldName || 'world'}-${this.bbs.activeProject.name || 'film'}`
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'minecraft2-film';
+    const filename = `${baseName}.bm2`;
+    const json = JSON.stringify(bundle);
+    const res = await saveBm2FilmFile(json, filename);
+    this.showToast(res.message, 2.8);
+  }
+
+  public async importBm2Film(raw: string): Promise<{ ok: boolean; message: string }> {
+    try {
+      const parsed = JSON.parse(raw) as Partial<Bm2FilmBundle>;
+      if (
+        !parsed ||
+        parsed.format !== 'minecraft2-bm2' ||
+        !parsed.world ||
+        !parsed.project ||
+        typeof parsed.world.seed !== 'number'
+      ) {
+        return { ok: false, message: 'Invalid .bm2 film file' };
+      }
+
+      const w = parsed.world;
+      const newWorldId = `world_bm2_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+      const decodedChunks = Array.isArray(w.modifiedChunks)
+        ? w.modifiedChunks
+            .filter((c) => c && typeof c.key === 'string' && typeof c.dataBase64 === 'string')
+            .map((c) => ({
+              key: c.key,
+              data: this.base64ToBytes(c.dataBase64),
+            }))
+        : [];
+
+      const sanitizeSlots = (arr: unknown, len: number): NullableSlot[] => {
+        const list = Array.isArray(arr) ? arr : [];
+        return Array.from({ length: len }, (_, i) => {
+          const item = list[i] as { itemId?: string; count?: number } | null;
+          if (
+            item &&
+            typeof item.itemId === 'string' &&
+            ITEM_DEFS[item.itemId as ItemId] &&
+            Number(item.count) > 0
+          ) {
+            return { itemId: item.itemId as ItemId, count: Math.floor(Number(item.count)) };
+          }
+          return null;
+        });
+      };
+
+      const record: SavedWorldRecord = {
+        id: newWorldId,
+        name: (typeof w.name === 'string' && w.name.trim()) ? w.name.trim().slice(0, 40) : 'Imported Film World',
+        seed: Math.trunc(w.seed),
+        updatedAt: Date.now(),
+        playerPos: [
+          Number.isFinite(w.playerPos?.[0]) ? w.playerPos[0] : 0,
+          Number.isFinite(w.playerPos?.[1]) ? w.playerPos[1] : 20,
+          Number.isFinite(w.playerPos?.[2]) ? w.playerPos[2] : 0,
+        ],
+        yaw: Number.isFinite(w.yaw) ? w.yaw : -0.35,
+        pitch: Number.isFinite(w.pitch) ? w.pitch : -0.12,
+        dayElapsed: Number.isFinite(w.dayElapsed) ? w.dayElapsed : DAY_DURATION_SECONDS * 0.28,
+        endlessMode: Boolean(w.endlessMode ?? true),
+        goals: w.goals ?? {
+          logsGathered: 0,
+          logsTarget: 4,
+          stoneMined: 0,
+          stoneTarget: 4,
+          itemsCrafted: 0,
+          craftTarget: 2,
+          shelterPlaced: 0,
+          shelterTarget: 8,
+        },
+        selectedHotbarIndex: Math.max(0, Math.min(8, Number(w.selectedHotbarIndex ?? 0))),
+        hotbar: sanitizeSlots(w.hotbar, 9),
+        bag: sanitizeSlots(w.bag, 27),
+        armor: sanitizeSlots(w.armor, 4),
+        chestInventories: Array.isArray(w.chestInventories)
+          ? w.chestInventories.map((ch) => ({
+              key: String(ch.key),
+              slots: sanitizeSlots(ch.slots, 27),
+            }))
+          : [],
+        bedFacings: Array.isArray(w.bedFacings) ? w.bedFacings : [],
+        modifiedChunks: decodedChunks,
+      };
+
+      await saveWorldToDB(record);
+      this.loadSavedWorld(record);
+      this.canFly = Boolean(w.canFly || w.isFlying);
+      this.isFlying = Boolean(w.isFlying);
+      if (w.povMode === 'first' || w.povMode === 'third_back' || w.povMode === 'third_front') {
+        this.povMode = w.povMode;
+      }
+
+      if (this.bbs) {
+        const st = parsed.studio;
+        this.bbs.importFilmBundleProject(
+          parsed.project,
+          newWorldId,
+          record.seed,
+          st?.playhead ?? 0,
+          st?.cameraRoll ?? 0,
+          st?.cameraFov ?? 70
+        );
+        if (st && Array.isArray(st.freeCamPos) && st.freeCamPos.every((n) => Number.isFinite(n))) {
+          this.freeCamPos.set(st.freeCamPos[0], st.freeCamPos[1], st.freeCamPos[2]);
+        } else {
+          this.freeCamPos.copy(this.playerPos).add(new THREE.Vector3(0, 2.2, 0));
+        }
+        this.bbs.setFreeCam(Boolean(st?.freeCam));
+      }
+
+      this.startGame();
+      this.setBbsOpen(true);
+      this.showToast(`Imported "${record.name}" + film!`, 3.0);
+      return { ok: true, message: `Imported "${record.name}"` };
+    } catch {
+      return { ok: false, message: 'Could not read .bm2 film file' };
+    }
   }
 
   public bbsCreateDemoScene(): void {

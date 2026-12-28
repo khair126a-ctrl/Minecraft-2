@@ -376,6 +376,21 @@ function GameShell() {
     [touchControlsEnabled]
   );
 
+  const handleImportFilm = useCallback(
+    async (raw: string): Promise<{ ok: boolean; message: string }> => {
+      if (!engineRef.current) return { ok: false, message: 'Engine not ready' };
+      if (touchControlsEnabled) {
+        void tryLockLandscape(engineRef.current);
+      }
+      const res = await engineRef.current.importBm2Film(raw);
+      if (res.ok) {
+        void refreshSavedWorlds();
+      }
+      return res;
+    },
+    [touchControlsEnabled, refreshSavedWorlds]
+  );
+
   const handleDeleteWorld = useCallback(
     async (id: string) => {
       await deleteSavedWorld(id);
@@ -421,6 +436,9 @@ function GameShell() {
       onUpdateProjectSettings: (partial) => engineRef.current?.bbsUpdateProjectSettings(partial),
       onExportProjectJson: () => engineRef.current?.bbsExportProjectJson(),
       onImportProjectJson: (raw) => engineRef.current?.bbsImportProjectJson(raw),
+      onSaveFilm: () => {
+        void engineRef.current?.exportBm2Film();
+      },
       onCreateDemoScene: () => engineRef.current?.bbsCreateDemoScene(),
       onSpawnActor: (skin, name) => engineRef.current?.bbsSpawnActorHere(skin, name),
       onSelectActor: (id) => engineRef.current?.bbsSelectActor(id),
@@ -510,6 +528,7 @@ function GameShell() {
             onLoadWorld={(id) => void handleLoadWorld(id)}
             onRenameWorld={(id, name) => void handleRenameWorld(id, name)}
             onDeleteWorld={(id) => void handleDeleteWorld(id)}
+            onImportFilm={handleImportFilm}
             onOpenSettings={handleOpenSettings}
             onEnterLandscape={() => void tryLockLandscape(engineRef.current)}
           />

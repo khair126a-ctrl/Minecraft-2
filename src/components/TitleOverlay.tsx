@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Check,
   Compass,
+  Film,
   FolderOpen,
   Maximize2,
   Pencil,
@@ -23,6 +24,7 @@ interface TitleOverlayProps {
   onLoadWorld: (id: string) => void;
   onRenameWorld: (id: string, newName: string) => void;
   onDeleteWorld: (id: string) => void;
+  onImportFilm: (raw: string) => Promise<{ ok: boolean; message: string }>;
   onOpenSettings: () => void;
   onEnterLandscape: () => void;
 }
@@ -37,6 +39,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onLoadWorld,
   onRenameWorld,
   onDeleteWorld,
+  onImportFilm,
   onOpenSettings,
   onEnterLandscape,
 }) => {
@@ -45,6 +48,29 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   const [createOpen, setCreateOpen] = useState(false);
   const [newWorldName, setNewWorldName] = useState('');
   const [newWorldSeed, setNewWorldSeed] = useState('');
+  const [importStatus, setImportStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [importingFilm, setImportingFilm] = useState(false);
+
+  const handleImportBm2File = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImportingFilm(true);
+    setImportStatus(null);
+    const reader = new FileReader();
+    reader.onerror = () => {
+      setImportingFilm(false);
+      setImportStatus({ ok: false, text: 'Could not read selected .bm2 file.' });
+    };
+    reader.onload = () => {
+      const text = typeof reader.result === 'string' ? reader.result : '';
+      void onImportFilm(text).then((res) => {
+        setImportingFilm(false);
+        setImportStatus({ ok: res.ok, text: res.message });
+      });
+    };
+    reader.readAsText(file);
+  };
 
   const openCreateModal = () => {
     setNewWorldName(`World ${savedWorlds.length + 1}`);
@@ -199,7 +225,36 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               <SlidersHorizontal className="w-3.5 h-3.5 text-[#F2B138]" />
               <span>Graphics</span>
             </button>
+
+            <div
+              className={`relative overflow-hidden inline-flex items-center gap-1.5 rounded-lg bg-[#17303A] hover:bg-[#1E404D] border border-[#56D8FF]/80 text-[#8EE6FF] text-xs font-bold cursor-pointer transition-colors ${
+                compactHeight ? 'px-3 py-2' : 'px-3.5 py-2.5 @3xl:py-3'
+              }`}
+              title="Import a saved .bm2 film with its world, inventory, and positions"
+            >
+              <Film className="w-3.5 h-3.5 shrink-0" />
+              <span>{importingFilm ? 'Importing…' : 'Import Film (.bm2)'}</span>
+              <input
+                type="file"
+                accept=".bm2,.json,application/json,application/octet-stream,*/*"
+                disabled={importingFilm}
+                onChange={handleImportBm2File}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+              />
+            </div>
           </div>
+
+          {importStatus && (
+            <div
+              className={`mt-2 text-[11px] font-semibold px-2.5 py-1.5 rounded-md border ${
+                importStatus.ok
+                  ? 'bg-[#1A2E1A] border-[#5B9A47] text-[#9AF082]'
+                  : 'bg-[#3A1619] border-[#E45252] text-[#FFD5D5]'
+              }`}
+            >
+              {importStatus.text}
+            </div>
+          )}
         </div>
 
         {/* Right: Saved Worlds Panel (Side-by-side in landscape) */}

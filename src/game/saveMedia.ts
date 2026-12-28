@@ -174,3 +174,65 @@ export async function shareRenderedVideoFile(
     };
   }
 }
+
+export async function saveBm2FilmFile(
+  jsonText: string,
+  filename: string
+): Promise<{ ok: boolean; message: string }> {
+  const safeName = filename.toLowerCase().endsWith('.bm2') ? filename : `${filename}.bm2`;
+  const blob = new Blob([jsonText], { type: 'application/octet-stream' });
+  const bridge = getAndroidBridge();
+  if (bridge) {
+    let token = '';
+    try {
+      token = bridge.beginSave(safeName, 'application/octet-stream');
+      if (token === 'NEED_PERMISSION') {
+        return { ok: false, message: 'Allow storage permission, then tap Save Film again.' };
+      }
+      if (!token) {
+        return { ok: false, message: 'Could not open Downloads folder.' };
+      }
+      const chunkSize = 256 * 1024;
+      for (let offset = 0; offset < blob.size; offset += chunkSize) {
+        const buf = await blob.slice(offset, offset + chunkSize).arrayBuffer();
+        const b64 = uint8ToBase64(new Uint8Array(buf));
+        if (!bridge.appendChunk(token, b64)) {
+          bridge.cancelSave(token);
+          return { ok: false, message: 'Failed while writing .bm2 film file.' };
+        }
+        await new Promise((r) => window.setTimeout(r, 0));
+      }
+      if (!bridge.finishSave(token)) {
+        return { ok: false, message: 'Could not finalize .bm2 film file.' };
+      }
+      return { ok: true, message: `Saved ${safeName} → Downloads / Minecraft2!` };
+    } catch {
+      if (token && token !== 'NEED_PERMISSION') {
+        try {
+          bridge.cancelSave(token);
+        } catch {
+          // ignore
+        }
+      }
+      return { ok: false, message: 'Error saving .bm2 film file.' };
+    }
+  }
+
+  try {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = safeName;
+    a.rel = 'noopener';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    window.setTimeout(() => {
+      a.remove();
+      URL.revokeObjectURL(url);
+    }, 10000);
+    return { ok: true, message: `Saved film: ${safeName}` };
+  } catch {
+    return { ok: false, message: 'Could not download .bm2 film file.' };
+  }
+}

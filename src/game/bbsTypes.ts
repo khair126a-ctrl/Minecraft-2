@@ -1,4 +1,4 @@
-import { BlockId, ItemId } from './types';
+import { BlockId, ChallengeGoals, ItemId } from './types';
 
 export type BbsSkinPreset = 'steve' | 'herobrine' | 'builder' | 'shadow' | 'crimson' | 'custom';
 
@@ -216,6 +216,41 @@ export interface RenderedVideoResult {
   label: string;
   isFallbackWebm: boolean;
   blob: Blob;
+}
+
+export interface Bm2FilmBundle {
+  format: 'minecraft2-bm2';
+  version: 1;
+  savedAt: number;
+  world: {
+    id: string;
+    name: string;
+    seed: number;
+    playerPos: [number, number, number];
+    yaw: number;
+    pitch: number;
+    dayElapsed: number;
+    endlessMode: boolean;
+    goals: ChallengeGoals;
+    selectedHotbarIndex: number;
+    hotbar: Array<{ itemId: string; count: number } | null>;
+    bag: Array<{ itemId: string; count: number } | null>;
+    armor?: Array<{ itemId: string; count: number } | null>;
+    chestInventories?: Array<{ key: string; slots: Array<{ itemId: string; count: number } | null> }>;
+    bedFacings?: Array<{ key: string; dir: number }>;
+    modifiedChunks: Array<{ key: string; dataBase64: string }>;
+    isFlying?: boolean;
+    canFly?: boolean;
+    povMode?: string;
+  };
+  project: BbsProject;
+  studio?: {
+    playhead: number;
+    freeCam: boolean;
+    freeCamPos: [number, number, number];
+    cameraRoll: number;
+    cameraFov: number;
+  };
 }
 
 export interface BbsStudioSnapshot {
