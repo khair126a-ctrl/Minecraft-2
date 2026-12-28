@@ -62,6 +62,11 @@ import {
   formatTimecode,
   RenderedVideoResult,
 } from '../game/bbsTypes';
+import {
+  hasNativeGalleryBridge,
+  saveVideoToGalleryOrDevice,
+  shareRenderedVideoFile,
+} from '../game/saveMedia';
 import { ITEM_DEFS, ItemId, NullableSlot } from '../game/types';
 import { SlotCell } from './SlotCell';
 
@@ -289,26 +294,52 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
     actions.onStartReplayRecording(targetId);
   };
 
+  const [saveVideoBusy, setSaveVideoBusy] = useState(false);
+  const [saveVideoPct, setSaveVideoPct] = useState(0);
+  const [savedVideoUrl, setSavedVideoUrl] = useState<string | null>(null);
+  const [saveVideoMessage, setSaveVideoMessage] = useState<string | null>(null);
+
+  const handleSaveRenderedVideo = async (video: RenderedVideoResult) => {
+    if (saveVideoBusy) return;
+    setSaveVideoBusy(true);
+    setSaveVideoPct(0);
+    setSaveVideoMessage(null);
+    const res = await saveVideoToGalleryOrDevice(video, (pct) => {
+      setSaveVideoPct(pct);
+    });
+    setSaveVideoBusy(false);
+    setSaveVideoMessage(res.message);
+    if (res.ok) {
+      setSavedVideoUrl(video.url);
+    }
+    actions.onNotifyToast(res.message);
+  };
+
+  useEffect(() => {
+    if (!renderedVideo) {
+      setSaveVideoBusy(false);
+      setSaveVideoPct(0);
+      setSavedVideoUrl(null);
+      setSaveVideoMessage(null);
+      return;
+    }
+    // Automatically save directly into Android Gallery (Movies/Minecraft2) when running in APK
+    if (hasNativeGalleryBridge() && savedVideoUrl !== renderedVideo.url) {
+      void handleSaveRenderedVideo(renderedVideo);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [renderedVideo?.url]);
+
   const handleShareRenderedVideo = async () => {
     if (!renderedVideo) return;
-    try {
-      const file = new File([renderedVideo.blob], renderedVideo.filename, {
-        type: renderedVideo.mimeType,
-      });
-      const nav = navigator as Navigator & {
-        canShare?: (data?: ShareData) => boolean;
-      };
-      if (typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [file] }))) {
-        await nav.share({
-          files: [file],
-          title: 'Minecraft 2 Studio Render',
-        });
-        actions.onNotifyToast('Video shared / saved!');
-      } else {
-        actions.onNotifyToast('Tap Save / Download to store the video');
-      }
-    } catch {
-      // User canceled share dialog
+    const alreadySaved = savedVideoUrl === renderedVideo.url;
+    const res = await shareRenderedVideoFile(renderedVideo, alreadySaved);
+    if (res.ok && hasNativeGalleryBridge() && !alreadySaved) {
+      setSavedVideoUrl(renderedVideo.url);
+    }
+    if (res.message) {
+      setSaveVideoMessage(res.message);
+      actions.onNotifyToast(res.message);
     }
   };
 
@@ -353,32 +384,61 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
 
         {renderedVideo.isFallbackWebm && (
           <div className="text-[10px] text-[#F2B138] bg-[#2D2415] border border-[#6E5324] rounded-md px-2.5 py-1.5">
-            This browser cannot encode MP4 directly, so it rendered as a playable HD WebM file.
+            This device cannot encode MP4 directly, so it rendered as a playable HD WebM file.
+          </div>
+        )}
+
+        {saveVideoMessage && (
+          <div
+            className={`text-[10px] font-semibold rounded-md px-2.5 py-1.5 border ${
+              savedVideoUrl === renderedVideo.url
+                ? 'bg-[#1A2E1A] border-[#5B9A47] text-[#9AF082]'
+                : 'bg-[#2B1F16] border-[#A86B32] text-[#FFD7A3]'
+            }`}
+          >
+            {saveVideoMessage}
           </div>
         )}
 
         <div className="grid grid-cols-2 gap-2">
-          <a
-            href={renderedVideo.url}
-            download={renderedVideo.filename}
-            onClick={() => actions.onNotifyToast('Saving video file...')}
-            className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg bg-[#F2B138] hover:bg-[#F7C35C] text-[#121418] text-xs font-extrabold cursor-pointer text-center"
-          >
-            <Download className="w-4 h-4" />
-            <span>Save / Download</span>
-          </a>
           <button
             type="button"
+            disabled={saveVideoBusy}
+            onClick={() => void handleSaveRenderedVideo(renderedVideo)}
+            className={`inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg text-xs font-extrabold cursor-pointer text-center ${
+              savedVideoUrl === renderedVideo.url
+                ? 'bg-[#5B9A47] hover:bg-[#69AD53] text-white'
+                : 'bg-[#F2B138] hover:bg-[#F7C35C] text-[#121418]'
+            } disabled:opacity-70`}
+          >
+            {savedVideoUrl === renderedVideo.url ? (
+              <Check className="w-4 h-4" />
+            ) : (
+              <Download className="w-4 h-4" />
+            )}
+            <span>
+              {saveVideoBusy
+                ? `Saving ${saveVideoPct}%`
+                : savedVideoUrl === renderedVideo.url
+                  ? 'Saved to Gallery'
+                  : 'Save to Gallery'}
+            </span>
+          </button>
+          <button
+            type="button"
+            disabled={saveVideoBusy}
             onClick={() => void handleShareRenderedVideo()}
-            className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg bg-[#17303A] hover:bg-[#1E404D] border border-[#56D8FF]/80 text-[#8EE6FF] text-xs font-bold cursor-pointer"
+            className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg bg-[#17303A] hover:bg-[#1E404D] border border-[#56D8FF]/80 text-[#8EE6FF] text-xs font-bold cursor-pointer disabled:opacity-60"
           >
             <Share2 className="w-4 h-4" />
-            <span>Share / Gallery</span>
+            <span>Share</span>
           </button>
         </div>
 
         <div className="text-[10px] text-[#8B95A5] text-center">
-          Tip: If auto-download was blocked, tap Save / Download or long-press the video above.
+          {hasNativeGalleryBridge()
+            ? 'Videos save straight to Gallery → Movies / Minecraft2.'
+            : 'In a browser, tap Save to Gallery (Downloads) or Share → Save Video.'}
         </div>
       </div>
     </div>

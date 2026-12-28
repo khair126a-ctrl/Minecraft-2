@@ -18,6 +18,7 @@ import {
   RenderedVideoResult,
 } from './bbsTypes';
 import { InventoryManager } from './inventory';
+import { hasNativeGalleryBridge } from './saveMedia';
 import { buildHeldItemMesh, createOverlookCampfireGroup } from './models';
 import { EntityManager } from './entities';
 import {
@@ -4592,10 +4593,12 @@ export class VoxelGameEngine {
             blob,
           });
 
-          // Also attempt immediate browser auto-download (without early revoke!)
-          this.triggerSafeDownload(url, filename);
+          // Inside the Android APK, the Render Ready modal auto-saves via MediaStore to Gallery.
+          if (!hasNativeGalleryBridge()) {
+            this.triggerSafeDownload(url, filename);
+          }
           const fallbackNote = isFallbackWebm ? ' (WebM fallback)' : '';
-          this.showToast(`Saved ready: ${this.renderLabel}${fallbackNote}`, 3.0);
+          this.showToast(`Render ready: ${this.renderLabel}${fallbackNote}`, 3.0);
         } else {
           this.showToast('Render was empty — try WebM or 720p', 3.2);
         }
