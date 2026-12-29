@@ -29,7 +29,8 @@ import {
   SavedWorldRecord,
   saveWorldToDB,
 } from './storage';
-import { SteveCharacterRig } from './steve';
+import { CHARACTER_SCALE, SteveCharacterRig } from './steve';
+import { loadActiveSkinModel, M2sSkinModelBundle } from './skinModelTypes';
 import {
   createCrackTextures,
   createVoxelPbrAtlases,
@@ -228,9 +229,24 @@ export class VoxelGameEngine {
   private camDistCurrent = 0;
   private lastElapsedSec = 0;
   private isInWater = false;
+  private isUnderwater = false;
   private isSprinting = false;
   private isCrouching = false;
-  private eyeHeight = 1.68;
+  private eyeHeight = 1.68 * CHARACTER_SCALE;
+  private health = 20;
+  private readonly maxHealth = 20;
+  private hunger = 20;
+  private readonly maxHunger = 20;
+  private lastWTapMs = 0;
+  private wSprintLatched = false;
+  private drownTimer = 0;
+  private starveTimer = 0;
+  private regenTimer = 0;
+  private sprintExhaustTimer = 0;
+  private eatCooldown = 0;
+  private fallPeakY = 0;
+  private trackingFall = false;
+  private boundSkinModelUpdated: ((e: Event) => void) | null = null;
   private textureRevision = getTextureRevision();
   private unsubWebTex: (() => void) | null = null;
 
@@ -798,9 +814,15 @@ export class VoxelGameEngine {
     this.crackBox.visible = false;
     this.scene.add(this.crackBox);
 
-    // Classic Steve 3D character rig for third-person POV
+    // Classic Steve 3D character rig for third-person POV (scaled 1.3x)
     const shadowsOnInit = !this.isSoftwareGl && this.settings.shadows;
     this.steveRig = new SteveCharacterRig(shadowsOnInit);
+    this.applyCustomSkinModel(loadActiveSkinModel());
+    this.boundSkinModelUpdated = (ev: Event) => {
+      const custom = (ev as CustomEvent<M2sSkinModelBundle | null>).detail ?? loadActiveSkinModel();
+      this.applyCustomSkinModel(custom);
+    };
+    window.addEventListener('minecraft2-skin-model-updated', this.boundSkinModelUpdated);
     this.scene.add(this.steveRig.root);
 
     // Held view-model arm attached to camera
@@ -915,6 +937,12 @@ export class VoxelGameEngine {
       this.renderer.domElement.style.filter = sh.cssFilter;
     }
 
+    const fovChanged = prev.fov !== next.fov;
+    if (fovChanged) {
+      this.camera.fov = this.computeFovForAspect(this.camera.aspect);
+      this.camera.updateProjectionMatrix();
+    }
+
     if (!visualChanged && this.chunks.size > 0) {
       return;
     }
@@ -1009,6 +1037,14 @@ export class VoxelGameEngine {
     this.isFlying = false;
     this.lastSpaceTapMs = 0;
     this.lastTouchJumpTapMs = 0;
+    this.health = this.maxHealth;
+    this.hunger = this.maxHunger;
+    this.drownTimer = 0;
+    this.starveTimer = 0;
+    this.regenTimer = 0;
+    this.sprintExhaustTimer = 0;
+    this.fallPeakY = this.playerPos.y;
+    this.trackingFall = false;
     this.syncLookAngles(-0.35, -0.12);
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
 
@@ -1115,6 +1151,20 @@ export class VoxelGameEngine {
         DAY_DURATION_SECONDS
       : DAY_DURATION_SECONDS * 0.28;
     this.endlessMode = Boolean(record.endlessMode);
+    this.health =
+      typeof record.health === 'number' && Number.isFinite(record.health)
+        ? Math.max(1, Math.min(this.maxHealth, Math.round(record.health)))
+        : this.maxHealth;
+    this.hunger =
+      typeof record.hunger === 'number' && Number.isFinite(record.hunger)
+        ? Math.max(0, Math.min(this.maxHunger, Math.round(record.hunger)))
+        : this.maxHunger;
+    this.drownTimer = 0;
+    this.starveTimer = 0;
+    this.regenTimer = 0;
+    this.sprintExhaustTimer = 0;
+    this.fallPeakY = this.playerPos.y;
+    this.trackingFall = false;
     this.goals = { ...record.goals };
     this.miningProgress = 0;
     this.miningKey = '';
@@ -1152,6 +1202,8 @@ export class VoxelGameEngine {
         chestInventories: this.world.exportChestInventories(),
         bedFacings: this.world.exportBedFacings(),
         modifiedChunks: this.world.getModifiedChunks(),
+        health: this.health,
+        hunger: this.hunger,
       };
       await saveWorldToDB(record);
       this.lastSavedAt = now;
@@ -1336,10 +1388,89 @@ export class VoxelGameEngine {
   }
 
   private computeFovForAspect(aspect: number): number {
+    const base = THREE.MathUtils.clamp(
+      typeof this.settings?.fov === 'number' ? this.settings.fov : 70,
+      50,
+      120
+    );
     if (aspect < 1) {
-      return THREE.MathUtils.clamp(70 / Math.max(0.68, aspect), 70, 92);
+      return THREE.MathUtils.clamp(base / Math.max(0.76, aspect), base, Math.min(125, base + 18));
     }
-    return 70;
+    return base;
+  }
+
+  public applyCustomSkinModel(model: M2sSkinModelBundle | null): void {
+    if (!this.steveRig) return;
+    if (!model) {
+      this.steveRig.setSkin('steve', '');
+      this.steveRig.setSecondLayerVisible(true);
+      this.steveRig.setCustomModelParts([]);
+      return;
+    }
+    if (model.skinPngDataUrl) {
+      this.steveRig.setSkin('custom', model.skinPngDataUrl, true);
+    } else {
+      this.steveRig.setSkin(model.skinPreset || 'steve', '', true);
+    }
+    this.steveRig.setSecondLayerVisible(model.secondLayerVisible !== false);
+    this.steveRig.setCustomModelParts(Array.isArray(model.parts) ? model.parts : []);
+  }
+
+  private tryEatHeldFood(): boolean {
+    if (this.eatCooldown > 0) return false;
+    const held = this.inventory.getHeldItem();
+    if (!held) return false;
+    const def = ITEM_DEFS[held.itemId];
+    if (!def || def.category !== 'food') return false;
+    if (this.hunger >= this.maxHunger && this.health >= this.maxHealth && held.itemId !== 'golden_apple') {
+      return false;
+    }
+
+    const stats: Record<string, { hunger: number; heal: number }> = {
+      apple: { hunger: 4, heal: 2 },
+      bread: { hunger: 5, heal: 2 },
+      carrot: { hunger: 3, heal: 1 },
+      cooked_beef: { hunger: 8, heal: 4 },
+      golden_apple: { hunger: 6, heal: 8 },
+    };
+    const s = stats[held.itemId] ?? { hunger: 4, heal: 2 };
+    this.hunger = Math.min(this.maxHunger, this.hunger + s.hunger);
+    this.health = Math.min(this.maxHealth, this.health + s.heal);
+    this.eatCooldown = 0.45;
+    this.inventory.consumeHeldItem(1);
+    this.refreshHeldModel();
+    soundEngine.playItemPop(0.11);
+    this.showToast(`Ate ${def.name} (+${s.hunger} Hunger)`, 1.5);
+    this.emitHud();
+    return true;
+  }
+
+  private applyPlayerDamage(amount: number, reason: string): void {
+    if (this.isFlying || amount <= 0) return;
+    const rounded = Math.max(1, Math.round(amount));
+    this.health = Math.max(0, this.health - rounded);
+    soundEngine.playLand(BlockId.STONE, Math.min(18, 8 + rounded * 1.6));
+    if (this.health <= 0) {
+      this.respawnPlayer(`You died (${reason}) — Respawned!`);
+      return;
+    }
+    this.emitHud();
+  }
+
+  public respawnPlayer(message = 'Respawned!'): void {
+    this.health = this.maxHealth;
+    this.hunger = this.maxHunger;
+    this.drownTimer = 0;
+    this.starveTimer = 0;
+    this.regenTimer = 0;
+    this.sprintExhaustTimer = 0;
+    this.playerVel.set(0, 0, 0);
+    this.playerPos.copy(this.world.spawnPoint);
+    this.prevPlayerPos.copy(this.world.spawnPoint);
+    this.fallPeakY = this.playerPos.y;
+    this.trackingFall = false;
+    this.showToast(message, 2.8);
+    this.emitHud();
   }
 
   public setRotatedLandscape(rotated: boolean): void {
@@ -1453,6 +1584,14 @@ export class VoxelGameEngine {
       e.preventDefault();
     }
 
+    if (e.code === 'KeyW' && !e.repeat && this.mode === 'playing') {
+      const now = performance.now();
+      if (now - this.lastWTapMs < 280) {
+        this.wSprintLatched = true;
+      }
+      this.lastWTapMs = now;
+    }
+
     if (this.mode === 'playing') {
       if (e.code >= 'Digit1' && e.code <= 'Digit9') {
         const idx = parseInt(e.code.replace('Digit', ''), 10) - 1;
@@ -1466,6 +1605,9 @@ export class VoxelGameEngine {
 
   private handleKeyUp(e: KeyboardEvent): void {
     this.keys.delete(e.code);
+    if (e.code === 'KeyW') {
+      this.wSprintLatched = false;
+    }
   }
 
   public setCommandBarOpen(open: boolean): void {
@@ -1893,6 +2035,8 @@ export class VoxelGameEngine {
     const canvas = this.renderer.domElement;
     const isLocked = document.pointerLockElement === canvas;
 
+    const ySign = this.settings.invertY ? -1 : 1;
+
     if (isLocked) {
       if (Math.abs(e.movementX) > 150 || Math.abs(e.movementY) > 150) return;
       const mx = THREE.MathUtils.clamp(e.movementX, -65, 65);
@@ -1900,7 +2044,7 @@ export class VoxelGameEngine {
       const nextYaw = this.yaw - mx * 0.0022 * sens;
       const nextPitch = Math.max(
         -Math.PI / 2 + 0.04,
-        Math.min(Math.PI / 2 - 0.04, this.pitch - my * 0.0022 * sens)
+        Math.min(Math.PI / 2 - 0.04, this.pitch - my * 0.0022 * sens * ySign)
       );
       this.syncLookAngles(nextYaw, nextPitch);
     } else if (this.draggingLook) {
@@ -1913,7 +2057,7 @@ export class VoxelGameEngine {
       const nextYaw = this.yaw - dx * 0.004 * sens;
       const nextPitch = Math.max(
         -Math.PI / 2 + 0.04,
-        Math.min(Math.PI / 2 - 0.04, this.pitch - dy * 0.004 * sens)
+        Math.min(Math.PI / 2 - 0.04, this.pitch - dy * 0.004 * sens * ySign)
       );
       this.syncLookAngles(nextYaw, nextPitch);
     }
@@ -1948,12 +2092,13 @@ export class VoxelGameEngine {
     const fy = Math.abs(dy) < 0.45 ? 0 : dy;
     if (fx === 0 && fy === 0) return;
     const sens = this.settings.lookSensitivity;
+    const ySign = this.settings.invertY ? -1 : 1;
     const cx = THREE.MathUtils.clamp(fx, -60, 60);
     const cy = THREE.MathUtils.clamp(fy, -60, 60);
     const nextYaw = this.yaw - cx * 0.0046 * sens;
     const nextPitch = Math.max(
       -Math.PI / 2 + 0.04,
-      Math.min(Math.PI / 2 - 0.04, this.pitch - cy * 0.0040 * sens)
+      Math.min(Math.PI / 2 - 0.04, this.pitch - cy * 0.0040 * sens * ySign)
     );
     this.syncLookAngles(nextYaw, nextPitch);
   }
@@ -2962,6 +3107,17 @@ export class VoxelGameEngine {
     (this.starField.material as THREE.PointsMaterial).opacity = nightStarOpacity;
     this.starField.visible = nightStarOpacity > 0.02;
 
+    if (this.isUnderwater) {
+      _cFogTarget.set('#14588c');
+      (this.scene.background as THREE.Color).copy(_cFogTarget);
+      if (this.scene.fog instanceof THREE.Fog) {
+        this.scene.fog.color.copy(_cFogTarget);
+        this.scene.fog.near = 2.5;
+        this.scene.fog.far = 26;
+      }
+      return;
+    }
+
     (this.scene.background as THREE.Color).copy(_cFogTarget);
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.copy(_cFogTarget);
@@ -3009,7 +3165,7 @@ export class VoxelGameEngine {
 
   private collidesAt(px: number, py: number, pz: number): boolean {
     const hw = 0.29;
-    const h = 1.88;
+    const h = 2.35; // Scaled for 1.3x character height
     const minX = Math.floor(px - hw);
     const maxX = Math.floor(px + hw);
     const minY = Math.floor(py + 0.001);
@@ -3076,22 +3232,34 @@ export class VoxelGameEngine {
       (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
       (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
 
+    if (this.eatCooldown > 0) this.eatCooldown = Math.max(0, this.eatCooldown - dt);
+
     const forwardInput = THREE.MathUtils.clamp(keyForward + this.touchMoveY, -1, 1);
     const strafeInput = THREE.MathUtils.clamp(keyStrafe + this.touchMoveX, -1, 1);
     const crouching = this.keys.has('KeyC') || this.touchCrouchActive;
     this.isCrouching = crouching;
-    const sprinting =
+    const movingForward = forwardInput > 0.25;
+    const wantsSprint =
       !crouching &&
-      (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchSprint);
+      movingForward &&
+      (this.hunger > 3 || this.isFlying) &&
+      (this.keys.has('ShiftLeft') ||
+        this.keys.has('ShiftRight') ||
+        this.touchSprint ||
+        this.wSprintLatched ||
+        Boolean(this.settings.autoSprint));
+    const sprinting = wantsSprint;
     this.isSprinting = sprinting;
 
-    const feetBlock = this.world.getBlock(
-      Math.floor(this.playerPos.x),
-      Math.floor(this.playerPos.y + 0.3),
-      Math.floor(this.playerPos.z)
-    );
-    const inWater = feetBlock === BlockId.WATER;
+    const bx = Math.floor(this.playerPos.x);
+    const bz = Math.floor(this.playerPos.z);
+    const feetBlock = this.world.getBlock(bx, Math.floor(this.playerPos.y + 0.18), bz);
+    const waistBlock = this.world.getBlock(bx, Math.floor(this.playerPos.y + 0.85), bz);
+    const eyeBlock = this.world.getBlock(bx, Math.floor(this.playerPos.y + this.eyeHeight), bz);
+    const inWater = feetBlock === BlockId.WATER || waistBlock === BlockId.WATER;
+    const underwater = eyeBlock === BlockId.WATER;
     this.isInWater = inWater;
+    this.isUnderwater = underwater;
 
     _vForward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).normalize();
     _vRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).normalize();
@@ -3106,11 +3274,13 @@ export class VoxelGameEngine {
         ? 21.6
         : 10.8
       : inWater
-        ? 3.2
+        ? sprinting
+          ? 5.2
+          : 3.6
         : crouching
           ? 2.1
           : sprinting
-            ? 6.9
+            ? 7.2
             : 4.8;
     const accel = this.isFlying
       ? _vMove.lengthSq() > 0.01
@@ -3200,18 +3370,29 @@ export class VoxelGameEngine {
     if (this.jumpBuffer > 0) this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
 
     if (inWater) {
+      this.trackingFall = false;
+      this.fallPeakY = this.playerPos.y;
       if (!this.wasInWater && (this.playerVel.y < -1.8 || Math.hypot(this.playerVel.x, this.playerVel.z) > 1.0)) {
         soundEngine.playSplash(Math.min(1, Math.max(0.4, Math.abs(this.playerVel.y) / 10)));
       }
-      this.playerVel.y -= 7.5 * dt;
-      this.playerVel.y *= Math.exp(-3.5 * dt);
-      if (this.keys.has('Space') || this.touchJumpHeld) {
-        this.playerVel.y = Math.min(4.6, this.playerVel.y + 18 * dt);
+      // Smooth Minecraft-like swimming: natural buoyancy, responsive upward swim, crouch to dive
+      const swimUp = this.keys.has('Space') || this.touchJumpHeld;
+      const swimDown = crouching;
+      const waterAbove = this.world.getBlock(bx, Math.floor(this.playerPos.y + 1.05), bz) === BlockId.WATER;
+      if (swimUp) {
+        const targetVy = waterAbove ? 4.8 : 5.4;
+        this.playerVel.y = THREE.MathUtils.damp(this.playerVel.y, targetVy, 12, dt);
+      } else if (swimDown) {
+        this.playerVel.y = THREE.MathUtils.damp(this.playerVel.y, -3.6, 10, dt);
+      } else {
+        // Gentle surface float / slow sink
+        const buoyancy = waterAbove ? -0.45 : -0.15;
+        this.playerVel.y = THREE.MathUtils.damp(this.playerVel.y, buoyancy, 4.5, dt);
       }
     } else {
       this.playerVel.y -= 24 * dt;
       if (this.jumpBuffer > 0 && this.coyoteTimer > 0) {
-        this.playerVel.y = 8.4;
+        this.playerVel.y = 8.6;
         this.onGround = false;
         this.coyoteTimer = 0;
         this.jumpBuffer = 0;
@@ -3246,6 +3427,20 @@ export class VoxelGameEngine {
       return false;
     };
 
+    // Shoreline auto-hop so player smoothly climbs out of water onto 1-block banks
+    const trySwimLedgeHop = (targetX: number, targetZ: number): boolean => {
+      if (!inWater || Math.hypot(forwardInput, strafeInput) <= 0.25) return false;
+      const stepY = this.playerPos.y + 1.1;
+      if (
+        !this.collidesAt(this.playerPos.x, stepY, this.playerPos.z) &&
+        !this.collidesAt(targetX, stepY, targetZ)
+      ) {
+        this.playerVel.y = Math.max(this.playerVel.y, 6.2);
+        return true;
+      }
+      return false;
+    };
+
     const ledgeGuard =
       crouching &&
       this.onGround &&
@@ -3260,7 +3455,9 @@ export class VoxelGameEngine {
         this.playerVel.x = 0;
       }
     } else {
-      tryAutoJump(nextX, this.playerPos.z);
+      if (!trySwimLedgeHop(nextX, this.playerPos.z)) {
+        tryAutoJump(nextX, this.playerPos.z);
+      }
       this.playerVel.x = 0;
     }
 
@@ -3272,7 +3469,9 @@ export class VoxelGameEngine {
         this.playerVel.z = 0;
       }
     } else {
-      tryAutoJump(this.playerPos.x, nextZ);
+      if (!trySwimLedgeHop(this.playerPos.x, nextZ)) {
+        tryAutoJump(this.playerPos.x, nextZ);
+      }
       this.playerVel.z = 0;
     }
 
@@ -3323,6 +3522,72 @@ export class VoxelGameEngine {
     }
 
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+
+    // Track fall damage (reduced by armor defense)
+    if (!this.onGround && !inWater && !this.isFlying) {
+      if (!this.trackingFall) {
+        this.trackingFall = true;
+        this.fallPeakY = this.playerPos.y;
+      } else if (this.playerPos.y > this.fallPeakY) {
+        this.fallPeakY = this.playerPos.y;
+      }
+    } else if (this.trackingFall) {
+      const fallDist = this.fallPeakY - this.playerPos.y;
+      this.trackingFall = false;
+      if (!inWater && !this.isFlying && fallDist > 3.6) {
+        const armorMult = 1 - Math.min(0.75, this.inventory.getArmorDefense() * 0.035);
+        const dmg = Math.floor((fallDist - 3.0) * armorMult);
+        if (dmg > 0) this.applyPlayerDamage(dmg, 'Fall');
+      }
+    }
+
+    // Health & Hunger survival simulation
+    if (this.mode === 'playing' && !this.isFlying) {
+      if (this.isUnderwater) {
+        this.drownTimer += dt;
+        if (this.drownTimer >= 12) {
+          this.drownTimer = 10.8;
+          this.applyPlayerDamage(2, 'Drowning');
+        }
+      } else {
+        this.drownTimer = 0;
+      }
+
+      if (this.isSprinting && horizSpeed > 1.2) {
+        this.sprintExhaustTimer += dt;
+        if (this.sprintExhaustTimer >= 7.5) {
+          this.sprintExhaustTimer = 0;
+          if (this.hunger > 0) {
+            this.hunger = Math.max(0, this.hunger - 1);
+            this.emitHud();
+          }
+        }
+      }
+
+      if (this.hunger >= 18 && this.health < this.maxHealth) {
+        this.regenTimer += dt;
+        if (this.regenTimer >= 3.5) {
+          this.regenTimer = 0;
+          this.health = Math.min(this.maxHealth, this.health + 1);
+          this.emitHud();
+        }
+      } else {
+        this.regenTimer = 0;
+      }
+
+      if (this.hunger <= 0) {
+        this.starveTimer += dt;
+        if (this.starveTimer >= 4.0) {
+          this.starveTimer = 0;
+          if (this.health > 1) {
+            this.applyPlayerDamage(1, 'Starvation');
+          }
+        }
+      } else {
+        this.starveTimer = 0;
+      }
+    }
+
     if ((this.onGround || inWater) && horizSpeed > 0.6) {
       this.stepDist += horizSpeed * dt;
       if (this.stepDist >= 2.15) {
@@ -3385,7 +3650,7 @@ export class VoxelGameEngine {
     _vRenderPos.lerpVectors(this.prevPlayerPos, this.playerPos, alpha);
 
     const targetEyeHeight =
-      this.isCrouching && !this.isInWater && !this.isFlying ? 1.34 : 1.68;
+      (this.isCrouching && !this.isInWater && !this.isFlying ? 1.34 : 1.68) * CHARACTER_SCALE;
     this.eyeHeight = THREE.MathUtils.damp(this.eyeHeight, targetEyeHeight, 20, dt);
 
     _vEyeOrigin.set(
@@ -3449,9 +3714,13 @@ export class VoxelGameEngine {
       return;
     }
 
-    // Apply subtle Minecraft-style FOV boost while flying
+    // Apply subtle Minecraft-style FOV boost while sprinting or flying
+    const sprintFovBoost =
+      this.isSprinting && Math.hypot(this.playerVel.x, this.playerVel.z) > 1.2
+        ? 6.5
+        : 0;
     const flyFovBoost = this.isFlying ? (this.isSprinting ? 7.5 : 3.5) : 0;
-    const desiredFov = baseFov + flyFovBoost;
+    const desiredFov = Math.min(132, baseFov + Math.max(sprintFovBoost, flyFovBoost));
     if (Math.abs(this.camera.fov - desiredFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, desiredFov, 12, dt);
       this.camera.updateProjectionMatrix();
@@ -3617,7 +3886,10 @@ export class VoxelGameEngine {
       this.crackBox.visible = false;
       this.miningProgress = 0;
       this.miningKey = '';
-      this.mouseRightJustPressed = false;
+      if (this.mouseRightJustPressed) {
+        this.mouseRightJustPressed = false;
+        this.tryEatHeldFood();
+      }
       return;
     }
 
@@ -3677,7 +3949,7 @@ export class VoxelGameEngine {
         this.openChestAt(hit.bx, hit.by, hit.bz);
       } else if (hit.blockId === BlockId.BED || hit.blockId === BlockId.BED_HEAD) {
         this.sleepInBed();
-      } else {
+      } else if (!this.tryEatHeldFood()) {
         this.tryPlaceBlockAt(hit);
       }
     }
@@ -3753,7 +4025,7 @@ export class VoxelGameEngine {
         this.playerPos.x - hw < bx + 1 &&
         this.playerPos.z + hw > bz &&
         this.playerPos.z - hw < bz + 1 &&
-        this.playerPos.y + 1.88 > by &&
+        this.playerPos.y + 2.35 > by &&
         this.playerPos.y < by + 1
       );
     };
@@ -4891,6 +5163,12 @@ export class VoxelGameEngine {
       lastSavedAt: this.lastSavedAt,
       usingCraftingTable: this.usingCraftingTable,
       isFlying: this.isFlying,
+      isSprinting: this.isSprinting,
+      isUnderwater: this.isUnderwater,
+      health: this.health,
+      maxHealth: this.maxHealth,
+      hunger: this.hunger,
+      maxHunger: this.maxHunger,
       statusToast: this.statusToast,
       textureRevision: this.textureRevision,
     };
@@ -4904,6 +5182,10 @@ export class VoxelGameEngine {
     this.disposed = true;
     this.unsubWebTex?.();
     this.unsubWebTex = null;
+    if (this.boundSkinModelUpdated) {
+      window.removeEventListener('minecraft2-skin-model-updated', this.boundSkinModelUpdated);
+      this.boundSkinModelUpdated = null;
+    }
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     clearTimeout(this.resizeSettleTimer1);

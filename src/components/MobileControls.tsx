@@ -1,10 +1,16 @@
 import React, { useCallback, useEffect, useRef } from 'react';
-import { ArrowDown, ArrowUp, Box, Pickaxe } from 'lucide-react';
+import { ArrowDown, ArrowUp, Box, Pickaxe, Zap } from 'lucide-react';
 
 interface MobileControlsProps {
   rotatedLandscape: boolean;
   isFlying?: boolean;
+  inWater?: boolean;
   disableLookLayer?: boolean;
+  controlScale?: number;
+  controlOpacity?: number;
+  swapControls?: boolean;
+  showSprintButton?: boolean;
+  autoSprint?: boolean;
   onMove: (x: number, y: number, sprint: boolean) => void;
   onLookDelta: (dx: number, dy: number) => void;
   onMineChange: (active: boolean) => void;
@@ -33,7 +39,13 @@ function isPointInsideRect(x: number, y: number, rect: DOMRect, pad = 12): boole
 export const MobileControls: React.FC<MobileControlsProps> = ({
   rotatedLandscape,
   isFlying = false,
+  inWater = false,
   disableLookLayer = false,
+  controlScale = 1,
+  controlOpacity = 0.9,
+  swapControls = false,
+  showSprintButton = true,
+  autoSprint = false,
   onMove,
   onLookDelta,
   onMineChange,
@@ -57,6 +69,10 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const placeTouchId = useRef<number | null>(null);
   const crouchTouchId = useRef<number | null>(null);
   const crouchActiveRef = useRef(false);
+  const sprintBtnRef = useRef<HTMLButtonElement | null>(null);
+  const sprintTouchId = useRef<number | null>(null);
+  const sprintToggleRef = useRef(false);
+  const lastMoveRef = useRef({ x: 0, y: 0, stickSprint: false });
   const lookLastPos = useRef({ x: 0, y: 0 });
   const lastTouchMs = useRef(0);
 
@@ -107,6 +123,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     jumpTouchId.current = null;
     placeTouchId.current = null;
     crouchTouchId.current = null;
+    sprintTouchId.current = null;
     crouchActiveRef.current = false;
     mouseMode.current = 'none';
     setKnobDom(0, 0);
@@ -144,8 +161,9 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       setKnobDom(dx, dy);
       const normX = dx / maxRadius;
       const normY = -dy / maxRadius;
-      const sprint = dist / maxRadius > 0.85 && normY > 0.4;
-      onMoveRef.current(normX, normY, sprint);
+      const stickSprint = dist / maxRadius > 0.85 && normY > 0.4;
+      lastMoveRef.current = { x: normX, y: normY, stickSprint };
+      onMoveRef.current(normX, normY, stickSprint || sprintToggleRef.current);
     },
     [setKnobDom]
   );
@@ -181,6 +199,9 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           setBtnActive(crouchBtnRef.current, false);
           onCrouchChangeRef.current(false);
         }
+      }
+      if (sprintTouchId.current !== null && !findTouchById(touches, sprintTouchId.current)) {
+        sprintTouchId.current = null;
       }
     };
 
@@ -229,13 +250,28 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         id === mineTouchId.current ||
         id === jumpTouchId.current ||
         id === placeTouchId.current ||
-        id === crouchTouchId.current
+        id === crouchTouchId.current ||
+        id === sprintTouchId.current
       ) {
         return true;
       }
 
       const x = t.clientX;
       const y = t.clientY;
+
+      const sprintRect = sprintBtnRef.current?.getBoundingClientRect();
+      if (sprintRect && isPointInsideRect(x, y, sprintRect, 10)) {
+        sprintTouchId.current = id;
+        const nextSprint = !sprintToggleRef.current;
+        sprintToggleRef.current = nextSprint;
+        setBtnActive(sprintBtnRef.current, nextSprint);
+        onMoveRef.current(
+          lastMoveRef.current.x,
+          lastMoveRef.current.y,
+          lastMoveRef.current.stickSprint || nextSprint
+        );
+        return true;
+      }
 
       const crouchRect = crouchBtnRef.current?.getBoundingClientRect();
       if (crouchRect && isPointInsideRect(x, y, crouchRect, 10)) {
@@ -511,7 +547,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         }}
       />
 
-      {/* Left Thumb Fixed Corner Virtual Joystick */}
+      {/* Virtual Joystick */}
       <div
         ref={joyRef}
         onMouseDown={(e) => {
@@ -521,8 +557,13 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           updateJoystickFromPoint(e.clientX, e.clientY);
         }}
         style={{
-          left: 'max(14px, var(--sa-left))',
+          ...(swapControls
+            ? { right: 'max(14px, var(--sa-right))' }
+            : { left: 'max(14px, var(--sa-left))' }),
           bottom: 'max(12px, var(--sa-bottom))',
+          opacity: controlOpacity,
+          transform: `scale(${controlScale})`,
+          transformOrigin: swapControls ? 'bottom right' : 'bottom left',
         }}
         className="absolute z-20 w-22 h-22 @3xl:w-26 @3xl:h-26 rounded-full bg-[#121418]/55 border-2 border-[#3C4352] flex items-center justify-center touch-none select-none"
       >
@@ -535,17 +576,51 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         />
       </div>
 
-      {/* Right Thumb Action Cluster */}
+      {/* Action Cluster */}
       <div
         ref={actionClusterRef}
         data-no-ui-sound="true"
         style={{
-          right: 'max(14px, var(--sa-right))',
+          ...(swapControls
+            ? { left: 'max(14px, var(--sa-left))' }
+            : { right: 'max(14px, var(--sa-right))' }),
           bottom: 'max(12px, var(--sa-bottom))',
+          opacity: controlOpacity,
+          transform: `scale(${controlScale})`,
+          transformOrigin: swapControls ? 'bottom left' : 'bottom right',
         }}
-        className="absolute z-20 flex flex-col items-end gap-1.5 touch-none select-none"
+        className={`absolute z-20 flex flex-col gap-1.5 touch-none select-none ${
+          swapControls ? 'items-start' : 'items-end'
+        }`}
       >
         <div className="flex items-center gap-1.5">
+          {showSprintButton && !autoSprint && (
+            <button
+              ref={sprintBtnRef}
+              type="button"
+              tabIndex={-1}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!isRealMouseEvent() || e.button !== 0) return;
+                const nextSprint = !sprintToggleRef.current;
+                sprintToggleRef.current = nextSprint;
+                setBtnActive(sprintBtnRef.current, nextSprint);
+                onMove(
+                  lastMoveRef.current.x,
+                  lastMoveRef.current.y,
+                  lastMoveRef.current.stickSprint || nextSprint
+                );
+              }}
+              className="w-11 h-11 @3xl:w-13 @3xl:h-13 rounded-full border-2 flex flex-col items-center justify-center shadow-lg touch-none select-none bg-[#121418]/78 border-[#4B5565] text-[#F4F1EA] data-[active=true]:bg-[#705613] data-[active=true]:border-[#FFE536] data-[active=true]:text-[#FFE536]"
+              aria-label="Sprint Toggle"
+            >
+              <Zap className="w-4 h-4 pointer-events-none" />
+              <span className="text-[7px] font-mono leading-none mt-0.5 pointer-events-none">
+                SPRINT
+              </span>
+            </button>
+          )}
           <button
             ref={crouchBtnRef}
             type="button"
@@ -643,7 +718,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           >
             <ArrowUp className="w-4 h-4 @3xl:w-5 @3xl:h-5 pointer-events-none" />
             <span className="text-[8px] font-mono leading-none mt-0.5 pointer-events-none">
-              {isFlying ? 'UP' : 'JUMP'}
+              {isFlying ? 'UP' : inWater ? 'SWIM' : 'JUMP'}
             </span>
           </button>
         </div>

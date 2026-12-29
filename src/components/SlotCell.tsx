@@ -11,6 +11,8 @@ interface SlotCellProps {
   selected?: boolean;
   hotkeyLabel?: string;
   size?: 'xs' | 'sm' | 'md' | 'lg';
+  mcStyle?: boolean;
+  emptyPlaceholder?: React.ReactNode;
   onClick?: (e: React.MouseEvent) => void;
   onContextMenu?: (e: React.MouseEvent) => void;
   titleOverride?: string;
@@ -21,6 +23,8 @@ export const SlotCell: React.FC<SlotCellProps> = ({
   selected = false,
   hotkeyLabel,
   size = 'md',
+  mcStyle = false,
+  emptyPlaceholder,
   onClick,
   onContextMenu,
   titleOverride,
@@ -47,6 +51,14 @@ export const SlotCell: React.FC<SlotCellProps> = ({
   const def = slot ? ITEM_DEFS[slot.itemId] : null;
   const iconUrl = slot ? getItemIconDataUrl(slot.itemId) : null;
 
+  const styleClasses = mcStyle
+    ? selected
+      ? 'bg-[#A6A6A6] border-t-2 border-l-2 border-t-[#FFE536] border-l-[#FFE536] border-b-2 border-r-2 border-b-[#B58900] border-r-[#B58900] rounded-none'
+      : 'bg-[#8B8B8B] hover:bg-[#9D9D9D] border-t-2 border-l-2 border-t-[#373737] border-l-[#373737] border-b-2 border-r-2 border-b-[#FFFFFF] border-r-[#FFFFFF] rounded-none'
+    : selected
+      ? 'rounded border-2 bg-[#2C313A] border-[#F2B138] scale-105 shadow-[0_0_0_2px_rgba(242,177,56,0.28)]'
+      : 'rounded border-2 bg-[#1B1E24] border-[#3A404B] hover:border-[#6A7384]';
+
   return (
     <button
       type="button"
@@ -57,16 +69,20 @@ export const SlotCell: React.FC<SlotCellProps> = ({
         onContextMenu?.(e);
       }}
       title={titleOverride ?? (def ? `${def.name} — ${def.description}` : 'Empty slot')}
-      className={`relative ${sizeClass} flex items-center justify-center rounded border-2 transition-transform duration-100 cursor-pointer touch-manipulation ${
-        selected
-          ? 'bg-[#2C313A] border-[#F2B138] scale-105 shadow-[0_0_0_2px_rgba(242,177,56,0.28)]'
-          : 'bg-[#1B1E24] border-[#3A404B] hover:border-[#6A7384]'
-      }`}
+      className={`relative ${sizeClass} flex items-center justify-center transition-colors duration-75 cursor-pointer touch-manipulation ${styleClasses}`}
     >
       {hotkeyLabel && (
-        <span className="pointer-events-none absolute top-0.5 left-1 text-[9px] sm:text-[10px] font-mono leading-none text-[#9AA3B2] tabular-nums">
+        <span
+          className={`pointer-events-none absolute top-0.5 left-1 text-[9px] sm:text-[10px] font-mono leading-none tabular-nums ${
+            mcStyle ? 'text-[#3A3A3A] font-bold' : 'text-[#9AA3B2]'
+          }`}
+        >
           {hotkeyLabel}
         </span>
+      )}
+
+      {!iconUrl && emptyPlaceholder && (
+        <div className="pointer-events-none opacity-45">{emptyPlaceholder}</div>
       )}
 
       {iconUrl && (
@@ -79,7 +95,7 @@ export const SlotCell: React.FC<SlotCellProps> = ({
       )}
 
       {slot && slot.count > 1 && (
-        <span className="pointer-events-none absolute bottom-0.5 right-0.5 sm:right-1 text-[10px] sm:text-[11px] font-bold font-mono leading-none text-[#F4F1EA] drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] tabular-nums">
+        <span className="pointer-events-none absolute bottom-0.5 right-0.5 sm:right-1 text-[10px] sm:text-[11px] font-bold font-mono leading-none text-[#FFFFFF] drop-shadow-[0_1px_0_#222222] tabular-nums">
           {slot.count}
         </span>
       )}

@@ -472,11 +472,23 @@ export class VoxelWorld {
     const stretch = (v: number, gain: number) =>
       Math.max(0, Math.min(1, 0.5 + (v - 0.5) * gain));
 
-    // Balanced non-overlapping climate partition covering all 12 biomes:
+    // Giant macro-scale Deep Ocean field for wide, deep oceans & reefs
+    const oceanField = this.nBiome.fbm(
+      x * 0.0021 - 29.4,
+      z * 0.0021 + 14.8,
+      2
+    );
+
+    // Balanced non-overlapping climate partition covering all 16 biomes:
     // 0: Oak Forest, 1: Mountain, 2: Sandy Cove, 3: Herobrine, 4: Cherry Blossom,
-    // 5: Swamp, 6: Mushroom Island, 7: Snowy Tundra, 8: Desert, 9: Mesa Canyon, 10: Jungle, 11: Azure Plains
+    // 5: Swamp, 6: Mushroom Island, 7: Snowy Tundra, 8: Desert, 9: Mesa Canyon,
+    // 10: Jungle, 11: Azure Plains, 12: Bamboo Jungle, 13: Crimson Badlands,
+    // 14: Volcanic Basalt, 15: Deep Ocean
     let biome = 0;
-    if (plainsField > 0.565) {
+    const distFromSpawn = Math.hypot(x - 8, z - 8);
+    if (distFromSpawn > 42 && oceanField > 0.545) {
+      biome = 15; // Big Deep Ocean
+    } else if (plainsField > 0.565) {
       biome = 11; // Giant Azure Plains
     } else {
       const temp = stretch(
@@ -495,11 +507,13 @@ export class VoxelWorld {
       if (temp < 0.25) {
         biome = weird > 0.64 ? 1 : 7; // Cold: Mountain peaks / Snowy Tundra
       } else if (temp > 0.72) {
-        if (humid < 0.36) biome = 8; // Hot & Dry: Desert
-        else if (humid < 0.62) biome = 9; // Hot & Arid: Mesa Canyon
+        if (humid < 0.26) biome = 8; // Hot & Dry: Desert
+        else if (humid < 0.44) biome = 13; // Hot & Crimson: Crimson Badlands
+        else if (humid < 0.60) biome = 9; // Hot & Arid: Mesa Canyon
+        else if (humid < 0.78) biome = 12; // Hot & Wet: Bamboo Jungle
         else biome = 10; // Hot & Wet: Jungle
-      } else if (humid < 0.32) {
-        biome = weird > 0.5 ? 3 : 2; // Herobrine / Sandy Cove
+      } else if (humid < 0.28) {
+        biome = weird > 0.58 ? 14 : weird > 0.34 ? 3 : 2; // Volcanic Basalt / Herobrine / Sandy Cove
       } else if (humid > 0.68) {
         biome = weird < 0.45 ? 6 : 5; // Mushroom Island / Swamp
       } else if (weird > 0.72) {
@@ -549,6 +563,23 @@ export class VoxelWorld {
     } else if (biome === 11) {
       // Azure Plains: sweeping sunlit emerald meadows & gentle rolling slopes
       rawHeight = 13.8 + baseHills * 3.8 + detail * 0.42;
+    } else if (biome === 12) {
+      // Bamboo Jungle: rolling moss hills
+      rawHeight = 14.8 + baseHills * 5.6 + detail * 0.65;
+    } else if (biome === 13) {
+      // Crimson Badlands: dramatic stepped red clay mesas
+      rawHeight = 18.2 + Math.round((baseHills * 11.5) / 2.5) * 2.5 + detail * 0.4;
+    } else if (biome === 14) {
+      // Volcanic Basalt: rugged obsidian/basalt peaks & glowing magma fissures
+      const ridge = 1 - Math.abs(this.nHeight.fbm(x * 0.03 + 3.7, z * 0.03 - 6.1, 2) * 2 - 1);
+      rawHeight = 15.6 + Math.pow(ridge, 1.3) * 10.5 + detail * 0.7;
+    } else if (biome === 15) {
+      // Deep Ocean: broad, deep ocean floor (depth 4..8 blocks below WATER_Y=12)
+      const trench = this.nHeight.fbm(x * 0.032 + 12.1, z * 0.032 - 8.4, 2);
+      const reefBump = this.nOre.value2D(x * 0.09, z * 0.09) > 0.68 ? 1.8 : 0;
+      const shoreBlend = Math.min(1, Math.max(0, (oceanField - 0.545) / 0.06));
+      const oceanBed = 4.2 + trench * 3.2 + reefBump;
+      rawHeight = 12.2 * (1 - shoreBlend) + oceanBed * shoreBlend;
     }
 
     return { biome, rawHeight };
@@ -600,6 +631,10 @@ export class VoxelWorld {
     if (biome === 9) return 'Mesa Canyon';
     if (biome === 10) return 'Jungle';
     if (biome === 11) return 'Azure Plains';
+    if (biome === 12) return 'Bamboo Jungle';
+    if (biome === 13) return 'Crimson Badlands';
+    if (biome === 14) return 'Volcanic Basalt';
+    if (biome === 15) return 'Deep Ocean';
     return 'Oak Forest';
   }
 
@@ -676,7 +711,7 @@ export class VoxelWorld {
 
     // Keep settlements on dry, buildable terrain
     const baseY = Math.max(WATER_Y + 1, Math.min(WORLD_Y - 18, surfaceY));
-    if (!isOriginRegion && (surfaceY < WATER_Y || surfaceY >= WORLD_Y - 16)) {
+    if (!isOriginRegion && (surfaceY < WATER_Y || surfaceY >= WORLD_Y - 16 || biome === 14 || biome === 15)) {
       return null;
     }
 
@@ -924,6 +959,43 @@ export class VoxelWorld {
             } else {
               block = this.pickUndergroundBlock(x, y, z, biome);
             }
+          } else if (biome === 12) {
+            // Bamboo Jungle: rich Moss turf over Dirt
+            if (y === surfaceY) {
+              block = surfaceY <= WATER_Y ? BlockId.SAND : BlockId.MOSS_BLOCK;
+            } else if (y >= surfaceY - 3) {
+              block = BlockId.DIRT;
+            } else {
+              block = this.pickUndergroundBlock(x, y, z, biome);
+            }
+          } else if (biome === 13) {
+            // Crimson Badlands: layered Red Terracotta & Red Sand cliffs
+            if (y >= surfaceY - 10) {
+              const band = floorMod(y + Math.floor(Math.sin(x * 0.08 - z * 0.07) * 1.5), 4);
+              block = band === 0 ? BlockId.RED_SAND : band === 2 ? BlockId.TERRACOTTA : BlockId.RED_TERRACOTTA;
+            } else {
+              block = this.pickUndergroundBlock(x, y, z, biome);
+            }
+          } else if (biome === 14) {
+            // Volcanic Basalt: Basalt spires, Obsidian crust & glowing Magma fissures
+            const lavaNoise = this.nOre.value2D(x * 0.24 + y * 0.14, z * 0.24 - y * 0.12);
+            if (y === surfaceY) {
+              block = lavaNoise > 0.78 ? BlockId.MAGMA_BLOCK : lavaNoise > 0.62 ? BlockId.OBSIDIAN : BlockId.BASALT;
+            } else if (y >= surfaceY - 4) {
+              block = lavaNoise > 0.74 ? BlockId.OBSIDIAN : BlockId.BASALT;
+            } else {
+              block = this.pickUndergroundBlock(x, y, z, biome);
+            }
+          } else if (biome === 15) {
+            // Deep Ocean seafloor: Prismarine, Sand & Gravel
+            const seaPatch = this.nOre.value2D(x * 0.18 + 4.3, z * 0.18 - 2.7);
+            if (y === surfaceY) {
+              block = seaPatch > 0.68 ? BlockId.PRISMARINE : seaPatch > 0.34 ? BlockId.SAND : BlockId.GRAVEL;
+            } else if (y >= surfaceY - 2) {
+              block = seaPatch > 0.58 ? BlockId.PRISMARINE : BlockId.SAND;
+            } else {
+              block = this.pickUndergroundBlock(x, y, z, biome);
+            }
           } else {
             if (y === surfaceY) {
               block = surfaceY <= WATER_Y + 1 ? BlockId.SAND : BlockId.GRASS;
@@ -953,6 +1025,17 @@ export class VoxelWorld {
             this.nTree.hash(x * 13 + 5, z * 17 - 3) > 0.91
           ) {
             data[this.localIdx(lx, WATER_Y + 1, lz)] = BlockId.LILY_PAD;
+          }
+          // Coral Reefs & glowing Sea Lanterns inside Deep Ocean
+          if (biome === 15 && surfaceY <= WATER_Y - 3) {
+            const reefRoll = this.nTree.hash(x * 23 + 11, z * 31 - 7);
+            if (reefRoll > 0.945 && surfaceY + 2 < WATER_Y) {
+              const reefH = reefRoll > 0.98 ? 2 : 1;
+              for (let dy = 1; dy <= reefH; dy++) {
+                data[this.localIdx(lx, surfaceY + dy, lz)] =
+                  reefRoll > 0.992 && dy === reefH ? BlockId.SEA_LANTERN : BlockId.CORAL_BLOCK;
+              }
+            }
           }
         }
 
@@ -1125,6 +1208,28 @@ export class VoxelWorld {
                 if (data[idx] === BlockId.AIR) {
                   data[idx] = tier.snow ? BlockId.SNOW : BlockId.SPRUCE_LEAVES;
                 }
+              }
+            }
+          }
+          continue;
+        }
+
+        // Bamboo Jungle (12): tall Bamboo stalks (6-12 blocks high)
+        if (biome === 12) {
+          if (
+            surfaceY > WATER_Y &&
+            density > 0.30 &&
+            tx >= startX &&
+            tx < startX + CHUNK_SIZE &&
+            tz >= startZ &&
+            tz < startZ + CHUNK_SIZE
+          ) {
+            const lx = tx - startX;
+            const lz = tz - startZ;
+            const bambooH = 6 + Math.floor(this.nTree.hash(tx * 29 + 3, tz * 17 - 9) * 7);
+            for (let y = 1; y <= bambooH; y++) {
+              if (surfaceY + y < WORLD_Y) {
+                data[this.localIdx(lx, surfaceY + y, lz)] = BlockId.BAMBOO;
               }
             }
           }

@@ -6,11 +6,19 @@ export interface PerformanceSettings {
   renderDistance: number; // 2..8 chunks
   shadows: boolean;
   resolutionScale: ResolutionScale;
-  lookSensitivity: number; // 0.5..2.0
+  lookSensitivity: number; // 0.4..2.2
+  fov: number; // 50..120 degrees
   autoJump: boolean;
   showPovButton: boolean;
   shaderPreset: string;
   texturePack: string;
+  // Custom controls settings
+  controlScale: number; // 0.7..1.4
+  controlOpacity: number; // 0.35..1.0
+  invertY: boolean;
+  swapControls: boolean;
+  autoSprint: boolean;
+  showSprintButton: boolean;
 }
 
 export interface SavedWorldRecord {
@@ -23,6 +31,8 @@ export interface SavedWorldRecord {
   pitch: number;
   dayElapsed: number;
   endlessMode: boolean;
+  health?: number;
+  hunger?: number;
   goals: ChallengeGoals;
   selectedHotbarIndex: number;
   hotbar: NullableSlot[];
@@ -57,10 +67,17 @@ export function getDefaultSettings(): PerformanceSettings {
     shadows: !isTouch,
     resolutionScale: 'high',
     lookSensitivity: 1.0,
+    fov: 70,
     autoJump: false,
     showPovButton: false,
     shaderPreset: 'default',
     texturePack: 'classic_hd',
+    controlScale: 1.0,
+    controlOpacity: 0.9,
+    invertY: false,
+    swapControls: false,
+    autoSprint: false,
+    showSprintButton: true,
   };
 }
 
@@ -74,6 +91,7 @@ export function loadPerformanceSettings(): PerformanceSettings {
       if (legacyRaw) {
         const legacy = JSON.parse(legacyRaw) as Partial<PerformanceSettings>;
         const migrated: PerformanceSettings = {
+          ...defaults,
           renderDistance: Math.max(
             2,
             Math.min(8, Number(legacy.renderDistance ?? defaults.renderDistance))
@@ -91,8 +109,6 @@ export function loadPerformanceSettings(): PerformanceSettings {
             typeof legacy.showPovButton === 'boolean'
               ? legacy.showPovButton
               : defaults.showPovButton,
-          shaderPreset: defaults.shaderPreset,
-          texturePack: defaults.texturePack,
         };
         savePerformanceSettings(migrated);
         return migrated;
@@ -117,6 +133,10 @@ export function loadPerformanceSettings(): PerformanceSettings {
         0.4,
         Math.min(2.2, Number(parsed.lookSensitivity ?? defaults.lookSensitivity))
       ),
+      fov: Math.max(
+        50,
+        Math.min(120, Math.round(Number(parsed.fov ?? defaults.fov)))
+      ),
       autoJump:
         typeof parsed.autoJump === 'boolean' ? parsed.autoJump : defaults.autoJump,
       showPovButton:
@@ -131,6 +151,26 @@ export function loadPerformanceSettings(): PerformanceSettings {
         typeof parsed.texturePack === 'string' && parsed.texturePack.length > 0
           ? parsed.texturePack
           : defaults.texturePack,
+      controlScale: Math.max(
+        0.7,
+        Math.min(1.4, Number(parsed.controlScale ?? defaults.controlScale))
+      ),
+      controlOpacity: Math.max(
+        0.35,
+        Math.min(1.0, Number(parsed.controlOpacity ?? defaults.controlOpacity))
+      ),
+      invertY:
+        typeof parsed.invertY === 'boolean' ? parsed.invertY : defaults.invertY,
+      swapControls:
+        typeof parsed.swapControls === 'boolean'
+          ? parsed.swapControls
+          : defaults.swapControls,
+      autoSprint:
+        typeof parsed.autoSprint === 'boolean' ? parsed.autoSprint : defaults.autoSprint,
+      showSprintButton:
+        typeof parsed.showSprintButton === 'boolean'
+          ? parsed.showSprintButton
+          : defaults.showSprintButton,
     };
   } catch {
     return defaults;

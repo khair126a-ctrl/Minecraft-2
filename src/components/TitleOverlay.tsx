@@ -1,18 +1,15 @@
 import React, { useState } from 'react';
 import {
   Check,
-  Compass,
-  Film,
-  FolderOpen,
   Maximize2,
   Pencil,
   RefreshCw,
-  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
 import { SavedWorldSummary } from '../game/storage';
 import { parseMinecraftSeed } from '../game/world';
+import { CharacterPreview3D } from './CharacterPreview3D';
 
 interface TitleOverlayProps {
   seed: number;
@@ -26,8 +23,13 @@ interface TitleOverlayProps {
   onDeleteWorld: (id: string) => void;
   onImportFilm: (raw: string) => Promise<{ ok: boolean; message: string }>;
   onOpenSettings: () => void;
+  onOpenModCreator: () => void;
+  onOpenSkinEditor: () => void;
   onEnterLandscape: () => void;
 }
+
+const MC_BUTTON_CLASS =
+  'w-full py-2.5 sm:py-3 px-4 bg-[#C6C6C6] hover:bg-[#D8D8D8] active:bg-[#AEAEAE] text-[#1E1E1E] font-mono font-black text-sm sm:text-base tracking-wide border-t-[3px] border-l-[3px] border-t-[#FFFFFF] border-l-[#FFFFFF] border-b-[3px] border-r-[3px] border-b-[#555555] border-r-[#555555] outline outline-2 outline-[#141414] shadow-[0_3px_0_rgba(0,0,0,0.45)] active:translate-y-px transition-colors cursor-pointer select-none';
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   seed,
@@ -41,11 +43,14 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onDeleteWorld,
   onImportFilm,
   onOpenSettings,
+  onOpenModCreator,
+  onOpenSkinEditor,
   onEnterLandscape,
 }) => {
+  const [worldsOpen, setWorldsOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
-  const [createOpen, setCreateOpen] = useState(false);
   const [newWorldName, setNewWorldName] = useState('');
   const [newWorldSeed, setNewWorldSeed] = useState('');
   const [importStatus, setImportStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -82,6 +87,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
     const cleanName = newWorldName.trim() || `World ${savedWorlds.length + 1}`;
     onCreateWorld(cleanName, newWorldSeed);
     setCreateOpen(false);
+    setWorldsOpen(false);
   };
 
   const randomizeSeedInput = () => {
@@ -102,138 +108,120 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
     setEditingId(null);
     setEditName('');
   };
+
   return (
     <div
       style={{
         paddingTop: 'max(10px, var(--sa-top))',
-        paddingBottom: 'max(8px, var(--sa-bottom))',
-        paddingLeft: 'max(12px, var(--sa-left))',
-        paddingRight: 'max(12px, var(--sa-right))',
+        paddingBottom: 'max(10px, var(--sa-bottom))',
+        paddingLeft: 'max(14px, var(--sa-left))',
+        paddingRight: 'max(14px, var(--sa-right))',
       }}
-      className="absolute inset-0 z-20 flex flex-col justify-between gap-2 overflow-y-auto pointer-events-none @3xl:p-7"
+      className="absolute inset-0 z-20 flex flex-col items-center justify-between pointer-events-none select-none"
     >
-      <div className="flex flex-col @xl:flex-row items-stretch @xl:items-start justify-between gap-3 my-auto @3xl:my-0">
-        {/* Left: Minecraft 2 Title & New World Card */}
-        <div
-          className={`w-full @xl:flex-1 @xl:max-w-[430px] @3xl:max-w-lg pointer-events-auto bg-[#121418]/90 border border-[#343A46] rounded-xl shadow-2xl ${
-            compactHeight ? 'p-3' : 'p-4 @3xl:p-6'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2 mb-1">
-            <div className="flex items-center gap-1.5 text-[10px] @3xl:text-[11px] font-mono uppercase tracking-[0.16em] text-[#F2B138]">
-              <Compass className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Unlimited Multi-Biome Block World</span>
-            </div>
+      {/* Top Row: Subtle Fullscreen button on mobile */}
+      <div className="flex w-full items-start justify-end pointer-events-none">
+        {touchMode && (
+          <button
+            type="button"
+            onClick={onEnterLandscape}
+            title="Enter Fullscreen"
+            className="pointer-events-auto p-2 bg-[#C6C6C6] hover:bg-[#D8D8D8] text-[#1E1E1E] border-t-2 border-l-2 border-t-[#FFF] border-l-[#FFF] border-b-2 border-r-2 border-b-[#555] border-r-[#555] outline outline-2 outline-[#141414] cursor-pointer"
+          >
+            <Maximize2 className="w-4 h-4" />
+          </button>
+        )}
+      </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              {touchMode && (
-                <button
-                  type="button"
-                  onClick={onEnterLandscape}
-                  title="Enter Fullscreen"
-                  className="p-1.5 rounded-lg bg-[#1E222A] hover:bg-[#282D37] border border-[#3B4250] text-[#F2B138] cursor-pointer"
-                >
-                  <Maximize2 className="w-3.5 h-3.5" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                title="Render Distance & No-Lag Settings"
-                className="p-1.5 rounded-lg bg-[#1E222A] hover:bg-[#282D37] border border-[#3B4250] text-[#E4E8EE] cursor-pointer"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          <div className={`flex items-center gap-3 ${compactHeight ? 'mb-1.5' : 'mb-2.5'}`}>
-            {/* Official Minecraft 2 App Logo */}
-            <img
-              src="/app-logo.jpg"
-              alt="Minecraft 2 Logo"
-              draggable={false}
-              className={`shrink-0 rounded-2xl border-2 border-[#F2B138]/85 shadow-[0_6px_18px_rgba(0,0,0,0.55)] object-cover ${
-                compactHeight ? 'w-12 h-12' : 'w-15 h-15 @3xl:w-18 @3xl:h-18'
-              }`}
-            />
-
-            <div className="min-w-0 leading-none">
+      {/* Center Stage: Minecraft 2 Logo + Classic Gray Menu Stack + Live 3D Player */}
+      <div className="relative flex w-full max-w-5xl flex-1 items-center justify-center">
+        <div className="flex w-full max-w-md flex-col items-center pointer-events-auto">
+          {/* Beveled Minecraft 2 Logo Header */}
+          <div className={`relative flex flex-col items-center ${compactHeight ? 'mb-3' : 'mb-5'}`}>
+            <div className="relative">
               <h1
-                className={`font-black tracking-tight text-[#F7F3EA] drop-shadow-[0_3px_0_#1D231B] ${
-                  compactHeight ? 'text-2xl' : 'text-[28px] @3xl:text-[36px]'
+                className={`font-black uppercase tracking-[0.06em] text-[#D8D8D8] leading-none text-center ${
+                  compactHeight ? 'text-4xl' : 'text-5xl sm:text-6xl'
                 }`}
+                style={{
+                  textShadow:
+                    '0 5px 0 #3E3E3E, 0 8px 0 #1A1A1A, 3px 3px 0 #2B2B2B, -2px -2px 0 #141414, 2px -2px 0 #141414, -2px 2px 0 #141414',
+                }}
               >
                 Minecraft{' '}
-                <span className="text-[#F2B138] drop-shadow-[0_3px_0_#4A310B]">2</span>
+                <span
+                  className="text-[#F2B138]"
+                  style={{
+                    textShadow:
+                      '0 5px 0 #6A4409, 0 8px 0 #2B1B04, 2px 2px 0 #1A1A1A, -2px -2px 0 #141414',
+                  }}
+                >
+                  2
+                </span>
               </h1>
-              <div className="mt-1 text-[10px] @3xl:text-[11px] font-mono font-semibold uppercase tracking-[0.18em] text-[#9BA5B4] truncate">
-                Infinite Biomes · Save Worlds · Craft
+              {/* Classic Yellow Splash Text */}
+              <div
+                className="pointer-events-none absolute -bottom-2 -right-3 sm:-right-7 -rotate-12 font-mono text-xs sm:text-sm font-black text-[#FFE536] whitespace-nowrap animate-pulse"
+                style={{ textShadow: '2px 2px 0 #3F3F00' }}
+              >
+                Now with Oceans!
+              </div>
+            </div>
+
+            {/* Animated Creator Badge (kept as requested) */}
+            <div className="mt-4">
+              <div className="gtx-credit-badge inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0E1117]/92 border border-[#F2B138]/55">
+                <span className="gtx-credit-spark inline-block w-2 h-2 rotate-45 bg-[#F2B138] shrink-0" />
+                <span className="text-[11px] font-extrabold tracking-[0.12em] uppercase gtx-credit-text">
+                  Made by ForGTXgaming
+                </span>
+                <span className="gtx-credit-spark inline-block w-2 h-2 rotate-45 bg-[#56D8FF] shrink-0" />
               </div>
             </div>
           </div>
 
-          {/* Animated Creator Credit */}
-          <div className={compactHeight ? 'mb-2' : 'mb-3'}>
-            <div className="gtx-credit-badge inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0E1117]/95 border border-[#F2B138]/55">
-              <span className="gtx-credit-spark inline-block w-2 h-2 rotate-45 bg-[#F2B138] shrink-0" />
-              <span className="text-[11px] @3xl:text-xs font-extrabold tracking-[0.12em] uppercase gtx-credit-text">
-                Made by ForGTXgaming
-              </span>
-              <span className="gtx-credit-spark inline-block w-2 h-2 rotate-45 bg-[#56D8FF] shrink-0" />
-            </div>
-          </div>
-
-          <p
-            className={`text-[#C7CED8] leading-snug ${
-              compactHeight ? 'text-[11px] mb-2.5' : 'text-xs @3xl:text-sm mb-3.5'
-            }`}
-          >
-            Explore vast Azure Plains flower meadows with blue-leaf trees, Cherry Blossoms, Snowy Tundras, Deserts, Mesa Canyons, Jungles, Swamps, Mushroom Islands, Mountains, and Herobrine woods.
-          </p>
-
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Classic Minecraft Menu Buttons (ONLY real features!) */}
+          <div className={`flex w-full max-w-[300px] flex-col ${compactHeight ? 'gap-2' : 'gap-2.5'}`}>
             <button
               type="button"
-              onClick={openCreateModal}
-              className={`rounded-lg bg-[#F2B138] hover:bg-[#F7C25B] active:translate-y-px text-[#121418] font-bold text-xs @3xl:text-sm tracking-wide transition-colors cursor-pointer shadow-lg ${
-                compactHeight ? 'px-4 py-2' : 'px-5 py-2.5 @3xl:px-6 @3xl:py-3'
-              }`}
+              onClick={() => setWorldsOpen(true)}
+              className={MC_BUTTON_CLASS}
             >
-              Create World
+              Play
             </button>
 
             <button
               type="button"
-              onClick={onNewSeed}
-              title="Randomize terrain seed"
-              className={`inline-flex items-center gap-1.5 rounded-lg bg-[#1E222A] hover:bg-[#282D37] border border-[#3B4250] text-[#E4E8EE] text-xs font-mono transition-colors cursor-pointer tabular-nums ${
-                compactHeight ? 'px-3 py-2' : 'px-3.5 py-2.5 @3xl:py-3'
-              }`}
+              onClick={onOpenModCreator}
+              className={MC_BUTTON_CLASS}
             >
-              <RefreshCw className="w-3.5 h-3.5 text-[#9BA5B4]" />
-              <span>Seed #{seed}</span>
+              Mod Creator
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenSkinEditor}
+              className={MC_BUTTON_CLASS}
+            >
+              Skin Editor
             </button>
 
             <button
               type="button"
               onClick={onOpenSettings}
-              className={`inline-flex items-center gap-1.5 rounded-lg bg-[#1E222A] hover:bg-[#282D37] border border-[#3B4250] text-[#E4E8EE] text-xs font-medium cursor-pointer ${
-                compactHeight ? 'px-3 py-2' : 'px-3.5 py-2.5 @3xl:py-3'
-              }`}
+              className={MC_BUTTON_CLASS}
             >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-[#F2B138]" />
-              <span>Graphics</span>
+              Settings
             </button>
 
-            <div
-              className={`relative overflow-hidden inline-flex items-center gap-1.5 rounded-lg bg-[#17303A] hover:bg-[#1E404D] border border-[#56D8FF]/80 text-[#8EE6FF] text-xs font-bold cursor-pointer transition-colors ${
-                compactHeight ? 'px-3 py-2' : 'px-3.5 py-2.5 @3xl:py-3'
-              }`}
-              title="Import a saved .bm2 film with its world, inventory, and positions"
-            >
-              <Film className="w-3.5 h-3.5 shrink-0" />
-              <span>{importingFilm ? 'Importing…' : 'Import Film (.bm2)'}</span>
+            <div className="relative">
+              <button
+                type="button"
+                disabled={importingFilm}
+                className={`${MC_BUTTON_CLASS} !text-xs sm:!text-sm !py-2 !bg-[#B5C6C9] hover:!bg-[#C8DAE0]`}
+              >
+                {importingFilm ? 'Importing…' : 'Import Film (.bm2)'}
+              </button>
               <input
                 type="file"
                 accept=".bm2,.json,application/json,application/octet-stream,*/*"
@@ -242,166 +230,208 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                 className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
               />
             </div>
-          </div>
 
-          {importStatus && (
-            <div
-              className={`mt-2 text-[11px] font-semibold px-2.5 py-1.5 rounded-md border ${
-                importStatus.ok
-                  ? 'bg-[#1A2E1A] border-[#5B9A47] text-[#9AF082]'
-                  : 'bg-[#3A1619] border-[#E45252] text-[#FFD5D5]'
-              }`}
-            >
-              {importStatus.text}
-            </div>
-          )}
+            {importStatus && (
+              <div
+                className={`mt-1 text-[11px] font-mono font-bold px-2.5 py-1.5 text-center border-2 ${
+                  importStatus.ok
+                    ? 'bg-[#1D351A]/95 border-[#5B9A47] text-[#B8FF9E]'
+                    : 'bg-[#3A1619]/95 border-[#E45252] text-[#FFD5D5]'
+                }`}
+              >
+                {importStatus.text}
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* Right: Saved Worlds Panel (Side-by-side in landscape) */}
-        {savedWorlds.length > 0 && (
-          <div
-            className={`w-full @xl:w-[255px] @3xl:w-[310px] shrink-0 pointer-events-auto bg-[#121418]/90 border border-[#343A46] rounded-xl shadow-2xl ${
-              compactHeight ? 'p-3' : 'p-4'
-            }`}
+        {/* Right: Live 3D Player Character Preview (matching attached Minecraft menu reference) */}
+        <div className="pointer-events-auto hidden md:flex flex-col items-center absolute right-2 lg:right-8 bottom-4">
+          <div className="mb-1 px-2.5 py-0.5 bg-black/55 font-mono text-[11px] font-bold text-[#F4F1EA]">
+            Player
+          </div>
+          <CharacterPreview3D
+            className="w-40 h-56 lg:w-48 lg:h-64"
+            cameraDistance={5.1}
+            autoRotate
+            interactive
+          />
+          <button
+            type="button"
+            onClick={onOpenSkinEditor}
+            className="mt-1 px-3 py-1 bg-[#C6C6C6] hover:bg-[#D8D8D8] text-[#1E1E1E] font-mono text-[11px] font-bold border-t-2 border-l-2 border-t-[#FFF] border-l-[#FFF] border-b-2 border-r-2 border-b-[#555] border-r-[#555] outline outline-2 outline-[#141414] cursor-pointer"
           >
-            <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-[#7CD168] mb-2">
-              <FolderOpen className="w-4 h-4" />
-              <span>Saved Worlds ({savedWorlds.length})</span>
+            Edit Skin
+          </button>
+        </div>
+      </div>
+
+      {/* Bottom seed strip */}
+      <div className="flex items-center gap-2 pointer-events-auto">
+        <button
+          type="button"
+          onClick={onNewSeed}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-black/55 hover:bg-black/75 border border-white/20 text-[11px] font-mono text-[#E4E8EE] cursor-pointer"
+        >
+          <RefreshCw className="w-3 h-3 text-[#FFE536]" />
+          <span>World Seed #{seed}</span>
+        </button>
+      </div>
+
+      {/* Play -> Worlds List & Create Modal */}
+      {worldsOpen && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/72 p-3 pointer-events-auto"
+          onClick={() => setWorldsOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[88dvh] w-full max-w-lg flex-col bg-[#C6C6C6] text-[#1E1E1E] border-t-[3px] border-l-[3px] border-t-[#FFF] border-l-[#FFF] border-b-[3px] border-r-[3px] border-b-[#555] border-r-[#555] outline outline-2 outline-[#141414] shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b-2 border-[#555] bg-[#B4B4B4] px-4 py-2.5">
+              <h2 className="font-mono text-base font-black text-[#1E1E1E]">Select World</h2>
+              <button
+                type="button"
+                onClick={() => setWorldsOpen(false)}
+                className="p-1 bg-[#C6C6C6] hover:bg-[#D8D8D8] border-t-2 border-l-2 border-t-[#FFF] border-l-[#FFF] border-b-2 border-r-2 border-b-[#555] border-r-[#555] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            <div
-              className={`space-y-1.5 overflow-y-auto pr-1 ${
-                compactHeight ? 'max-h-[155px]' : 'max-h-[210px] @3xl:max-h-[270px]'
-              }`}
-            >
-              {savedWorlds.map((w) => {
-                const isEditing = editingId === w.id;
-                return (
-                  <div
-                    key={w.id}
-                    className="flex items-center justify-between gap-1.5 p-2 rounded-lg bg-[#1A1E25] border border-[#2D333E]"
-                  >
-                    {isEditing ? (
-                      <>
-                        <input
-                          type="text"
-                          value={editName}
-                          maxLength={40}
-                          autoFocus
-                          onChange={(e) => setEditName(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') commitRename();
-                            if (e.key === 'Escape') {
+            <div className="flex-1 overflow-y-auto p-3 space-y-2 bg-[#8B8B8B] border-y-2 border-[#373737]">
+              {savedWorlds.length === 0 ? (
+                <div className="py-10 text-center font-mono text-sm font-bold text-[#F4F1EA]">
+                  No saved worlds yet. Click &quot;Create New World&quot; to begin!
+                </div>
+              ) : (
+                savedWorlds.map((w) => {
+                  const isEditing = editingId === w.id;
+                  return (
+                    <div
+                      key={w.id}
+                      className="flex items-center justify-between gap-2 bg-[#C6C6C6] p-2.5 border-t-2 border-l-2 border-t-[#FFF] border-l-[#FFF] border-b-2 border-r-2 border-b-[#555] border-r-[#555]"
+                    >
+                      {isEditing ? (
+                        <>
+                          <input
+                            type="text"
+                            value={editName}
+                            maxLength={40}
+                            autoFocus
+                            onChange={(e) => setEditName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') commitRename();
+                              if (e.key === 'Escape') {
+                                setEditingId(null);
+                                setEditName('');
+                              }
+                            }}
+                            className="min-w-0 flex-1 bg-[#1A1A1A] px-2 py-1 text-xs font-mono text-white border border-[#555] outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={commitRename}
+                            className="p-1.5 bg-[#5E9C3C] text-white cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
                               setEditingId(null);
                               setEditName('');
-                            }
-                          }}
-                          className="min-w-0 flex-1 px-2 py-1 rounded bg-[#121418] border border-[#F2B138] text-[#F4F1EA] text-xs font-bold outline-none"
-                        />
-                        <button
-                          type="button"
-                          onClick={commitRename}
-                          title="Save Name"
-                          className="p-1.5 rounded bg-[#5B9A47] hover:bg-[#69AD53] text-white cursor-pointer shrink-0"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingId(null);
-                            setEditName('');
-                          }}
-                          title="Cancel"
-                          className="p-1.5 rounded bg-[#232730] hover:bg-[#2F3542] text-[#9BA5B4] cursor-pointer shrink-0"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => onLoadWorld(w.id)}
-                          className="min-w-0 flex-1 text-left cursor-pointer"
-                        >
-                          <div className="text-xs font-bold text-[#F4F1EA] truncate">
-                            {w.name}
-                          </div>
-                          <div className="text-[10px] font-mono text-[#9BA5B4] tabular-nums truncate">
-                            #{w.seed} · {w.modifiedChunkCount} edits ·{' '}
-                            {w.endlessMode ? 'Sandbox' : 'Challenge'}
-                          </div>
-                        </button>
+                            }}
+                            className="p-1.5 bg-[#555] text-white cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onLoadWorld(w.id)}
+                            className="min-w-0 flex-1 text-left cursor-pointer"
+                          >
+                            <div className="font-mono text-sm font-black text-[#1A1A1A] truncate">
+                              {w.name}
+                            </div>
+                            <div className="font-mono text-[10px] text-[#444] tabular-nums truncate">
+                              Seed #{w.seed} · {w.modifiedChunkCount} edits ·{' '}
+                              {w.endlessMode ? 'Sandbox' : 'Survival'}
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onLoadWorld(w.id)}
+                            className="px-3 py-1.5 bg-[#5E9C3C] hover:bg-[#6DB047] text-white font-mono text-xs font-bold border-t-2 border-l-2 border-t-[#8CD162] border-l-[#8CD162] border-b-2 border-r-2 border-b-[#2F5919] border-r-[#2F5919] cursor-pointer"
+                          >
+                            Play
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingId(w.id);
+                              setEditName(w.name);
+                            }}
+                            title="Rename"
+                            className="p-1.5 bg-[#A8A8A8] hover:bg-[#B8B8B8] border border-[#555] cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteWorld(w.id)}
+                            title="Delete"
+                            className="p-1.5 bg-[#B33A3A] hover:bg-[#C94848] text-white border border-[#555] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
 
-                        <button
-                          type="button"
-                          onClick={() => onLoadWorld(w.id)}
-                          className="px-2.5 py-1 rounded bg-[#5B9A47] hover:bg-[#69AD53] text-white text-[11px] font-bold cursor-pointer shrink-0"
-                        >
-                          Play
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingId(w.id);
-                            setEditName(w.name);
-                          }}
-                          title="Rename World"
-                          className="p-1.5 rounded bg-[#232730] hover:bg-[#2F3542] text-[#9BA5B4] hover:text-[#F2B138] cursor-pointer shrink-0"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => onDeleteWorld(w.id)}
-                          title="Delete Saved World"
-                          className="p-1.5 rounded bg-[#232730] hover:bg-[#3A2525] text-[#9BA5B4] hover:text-[#FF8585] cursor-pointer shrink-0"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </>
-                    )}
-                  </div>
-                );
-              })}
+            <div className="flex gap-2 p-3 bg-[#B4B4B4]">
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className={`${MC_BUTTON_CLASS} flex-1 !py-2 !bg-[#5E9C3C] hover:!bg-[#6EB149] !text-white !border-t-[#8CD162] !border-l-[#8CD162] !border-b-[#2F5919] !border-r-[#2F5919]`}
+              >
+                Create New World
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorldsOpen(false)}
+                className={`${MC_BUTTON_CLASS} !w-28 !py-2`}
+              >
+                Cancel
+              </button>
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      <div className="self-center pointer-events-auto bg-[#121418]/86 border border-[#2D333E] rounded-lg px-3 py-1 text-[10px] @3xl:text-xs font-mono text-[#C7CED8] tracking-wide text-center">
-        {touchMode
-          ? 'Left Stick Move · Drag Screen Look · Mine / Place / Jump · Auto-Saves'
-          : 'WASD Move · Space Jump · LMB Mine · RMB Place · E Bag & Craft · 1-9 Slot · Esc Pause'}
-      </div>
-
-      {/* Inline Create World Modal (World Name + Real Minecraft Seed) */}
+      {/* Create New World Modal */}
       {createOpen && (
         <div
-          className="fixed inset-0 z-40 flex items-center justify-center bg-[#090B0F]/75 p-4 pointer-events-auto"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 pointer-events-auto"
           onClick={() => setCreateOpen(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[390px] bg-[#14181F] border border-[#3B4250] rounded-xl shadow-2xl p-4 @3xl:p-5 text-[#F4F1EA]"
+            className="w-full max-w-[390px] bg-[#C6C6C6] text-[#1E1E1E] border-t-[3px] border-l-[3px] border-t-[#FFF] border-l-[#FFF] border-b-[3px] border-r-[3px] border-b-[#555] border-r-[#555] outline outline-2 outline-[#141414] shadow-2xl p-4"
           >
             <div className="flex items-center justify-between gap-2 mb-3">
-              <div>
-                <h2 className="text-sm @3xl:text-base font-extrabold tracking-wide text-[#F4F1EA]">
-                  Create New World
-                </h2>
-                <p className="text-[11px] font-mono text-[#9BA5B4]">
-                  Supports any text, positive, negative, or Minecraft seed
-                </p>
-              </div>
+              <h2 className="font-mono text-base font-black text-[#1E1E1E]">Create New World</h2>
               <button
                 type="button"
                 onClick={() => setCreateOpen(false)}
-                title="Close"
-                className="p-1.5 rounded-lg bg-[#1E222A] hover:bg-[#2A303C] text-[#9BA5B4] hover:text-white cursor-pointer"
+                className="p-1 bg-[#B4B4B4] hover:bg-[#D8D8D8] border border-[#555] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -409,9 +439,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
             <div className="space-y-3">
               <div>
-                <label className="block text-[11px] font-mono uppercase tracking-wider text-[#C7CED8] mb-1">
-                  World Name
-                </label>
+                <label className="block font-mono text-xs font-bold mb-1">World Name</label>
                 <input
                   type="text"
                   value={newWorldName}
@@ -423,12 +451,12 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                     if (e.key === 'Enter') handleSubmitCreate();
                     if (e.key === 'Escape') setCreateOpen(false);
                   }}
-                  className="w-full px-3 py-2 rounded-lg bg-[#0E1116] border border-[#343A46] focus:border-[#F2B138] text-[#F4F1EA] text-sm font-semibold outline-none"
+                  className="w-full px-3 py-2 bg-[#141414] border-2 border-[#555] focus:border-[#FFE536] text-white font-mono text-sm outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-mono uppercase tracking-wider text-[#C7CED8] mb-1">
+                <label className="block font-mono text-xs font-bold mb-1">
                   World Seed (optional)
                 </label>
                 <div className="flex items-center gap-2">
@@ -442,39 +470,39 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                       if (e.key === 'Enter') handleSubmitCreate();
                       if (e.key === 'Escape') setCreateOpen(false);
                     }}
-                    className="min-w-0 flex-1 px-3 py-2 rounded-lg bg-[#0E1116] border border-[#343A46] focus:border-[#F2B138] text-[#F4F1EA] text-sm font-mono outline-none"
+                    className="min-w-0 flex-1 px-3 py-2 bg-[#141414] border-2 border-[#555] focus:border-[#FFE536] text-white font-mono text-sm outline-none"
                   />
                   <button
                     type="button"
                     onClick={randomizeSeedInput}
                     title="Random Seed"
-                    className="p-2.5 rounded-lg bg-[#1E222A] hover:bg-[#2A303C] border border-[#3B4250] text-[#F2B138] cursor-pointer shrink-0"
+                    className="p-2.5 bg-[#A8A8A8] hover:bg-[#B8B8B8] border-t-2 border-l-2 border-t-[#FFF] border-l-[#FFF] border-b-2 border-r-2 border-b-[#555] border-r-[#555] cursor-pointer shrink-0"
                   >
                     <RefreshCw className="w-4 h-4" />
                   </button>
                 </div>
-                <div className="mt-1.5 text-[10px] font-mono text-[#8A94A6] tabular-nums">
+                <div className="mt-1 font-mono text-[10px] text-[#333] tabular-nums">
                   {parsedSeedPreview === null
                     ? 'Leave blank to generate a random seed.'
                     : isTextSeed
-                      ? `Minecraft seed hash: ${parsedSeedPreview}`
+                      ? `Seed hash: ${parsedSeedPreview}`
                       : `Numeric seed: ${parsedSeedPreview}`}
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 mt-4">
+            <div className="flex items-center gap-2 mt-4">
               <button
                 type="button"
                 onClick={() => setCreateOpen(false)}
-                className="px-4 py-2 rounded-lg bg-[#1E222A] hover:bg-[#2A303C] border border-[#3B4250] text-[#C7CED8] text-xs font-bold cursor-pointer"
+                className={`${MC_BUTTON_CLASS} flex-1 !py-2 !text-xs`}
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={handleSubmitCreate}
-                className="px-5 py-2 rounded-lg bg-[#F2B138] hover:bg-[#F7C25B] text-[#121418] text-xs font-bold tracking-wide cursor-pointer shadow-lg"
+                className={`${MC_BUTTON_CLASS} flex-1 !py-2 !text-xs !bg-[#5E9C3C] hover:!bg-[#6EB149] !text-white !border-t-[#8CD162] !border-l-[#8CD162] !border-b-[#2F5919] !border-r-[#2F5919]`}
               >
                 Create &amp; Play
               </button>

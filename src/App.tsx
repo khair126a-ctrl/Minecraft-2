@@ -21,7 +21,9 @@ import { GameHud } from './components/GameHud';
 import { GameModals } from './components/GameModals';
 import { InventoryModal } from './components/InventoryModal';
 import { MobileControls } from './components/MobileControls';
+import { ModCreatorModal } from './components/ModCreatorModal';
 import { SettingsModal } from './components/SettingsModal';
+import { SkinModelEditorModal } from './components/SkinModelEditorModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { soundEngine } from './game/audio';
 import { BbsStudioSnapshot, RenderedVideoResult } from './game/bbsTypes';
@@ -133,6 +135,8 @@ function GameShell() {
     loadPerformanceSettings()
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [modCreatorOpen, setModCreatorOpen] = useState(false);
+  const [skinEditorOpen, setSkinEditorOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [animateLookMode, setAnimateLookMode] = useState(false);
   const [bbs, setBbs] = useState<BbsStudioSnapshot | null>(null);
@@ -239,10 +243,12 @@ function GameShell() {
       const mode = hudModeRef.current;
       if (!engine || !mode) return;
 
-      if (settingsOpen) {
+      if (settingsOpen || modCreatorOpen || skinEditorOpen) {
         if (e.code === 'Escape') {
           e.preventDefault();
-          setSettingsOpen(false);
+          if (settingsOpen) setSettingsOpen(false);
+          else if (modCreatorOpen) setModCreatorOpen(false);
+          else if (skinEditorOpen) setSkinEditorOpen(false);
         }
         return;
       }
@@ -311,7 +317,7 @@ function GameShell() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [settingsOpen, commandOpen]);
+  }, [settingsOpen, modCreatorOpen, skinEditorOpen, commandOpen]);
 
   const canQuickCraft = useCallback((recipe: CraftingRecipe): boolean => {
     return engineRef.current
@@ -530,6 +536,8 @@ function GameShell() {
             onDeleteWorld={(id) => void handleDeleteWorld(id)}
             onImportFilm={handleImportFilm}
             onOpenSettings={handleOpenSettings}
+            onOpenModCreator={() => setModCreatorOpen(true)}
+            onOpenSkinEditor={() => setSkinEditorOpen(true)}
             onEnterLandscape={() => void tryLockLandscape(engineRef.current)}
           />
         )}
@@ -543,6 +551,12 @@ function GameShell() {
             <MobileControls
               rotatedLandscape={isRotatedLandscape}
               isFlying={hud.isFlying || Boolean(bbs?.open && bbs.freeCam)}
+              inWater={hud.isUnderwater}
+              controlScale={settings.controlScale}
+              controlOpacity={settings.controlOpacity}
+              swapControls={settings.swapControls}
+              showSprintButton={settings.showSprintButton}
+              autoSprint={settings.autoSprint}
               disableLookLayer={Boolean(
                 bbs?.open &&
                   (bbs.activeTab === 'animation' || bbs.activeTab === 'props') &&
@@ -628,6 +642,7 @@ function GameShell() {
             onQuickCraft={(recipeIndex) =>
               engineRef.current?.handleQuickCraft(recipeIndex, CRAFTING_RECIPES)
             }
+            onGiveItem={(itemId, count) => engineRef.current?.giveItem(itemId, count)}
             onClose={() => engineRef.current?.setMode('playing')}
           />
         )}
@@ -677,6 +692,17 @@ function GameShell() {
             onChange={handleApplySettings}
             onEnterLandscape={() => void tryLockLandscape(engineRef.current)}
             onClose={() => setSettingsOpen(false)}
+          />
+        )}
+
+        {modCreatorOpen && (
+          <ModCreatorModal onClose={() => setModCreatorOpen(false)} />
+        )}
+
+        {skinEditorOpen && (
+          <SkinModelEditorModal
+            onApplied={(model) => engineRef.current?.applyCustomSkinModel(model)}
+            onClose={() => setSkinEditorOpen(false)}
           />
         )}
       </div>

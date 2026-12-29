@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Layers, Maximize2, RotateCcw, SlidersHorizontal, Sparkles, X } from 'lucide-react';
+import { Check, Gamepad2, Layers, Maximize2, RotateCcw, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { PerformanceSettings, ResolutionScale } from '../game/storage';
 import { SHADER_PRESETS, TEXTURE_PACKS } from '../game/visualPresets';
 
@@ -10,7 +10,7 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-type SettingsTab = 'display' | 'shaders' | 'textures';
+type SettingsTab = 'display' | 'controls' | 'shaders' | 'textures';
 
 const SHADER_GROUPS = ['All', 'Cinematic', 'Vibrant', 'Atmosphere', 'Stylized'] as const;
 const PACK_STYLES = ['All', 'HD', 'Classic', 'Themed', 'Art'] as const;
@@ -97,6 +97,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span>Display</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('controls')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors shrink-0 ${
+              tab === 'controls'
+                ? 'bg-[#2E233A] border-[#C084FC] text-[#E9D5FF]'
+                : 'bg-[#1D212A] border-[#303642] text-[#C7CED8] hover:border-[#535D70]'
+            }`}
+          >
+            <Gamepad2 className="w-3.5 h-3.5" />
+            <span>Controls</span>
           </button>
           <button
             type="button"
@@ -258,6 +270,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               </div>
 
+              {/* Field of View (up to 120) */}
+              <div className="p-3 rounded-lg bg-[#101318] border border-[#2B313D] flex flex-col justify-center">
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="font-semibold text-[#E4E8EE]">Field of View (FOV)</span>
+                  <span className="font-mono text-[#F2B138] tabular-nums">
+                    {Math.round(settings.fov ?? 70)}°
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={50}
+                  max={120}
+                  step={1}
+                  value={settings.fov ?? 70}
+                  onChange={(e) =>
+                    onChange({ ...settings, fov: parseInt(e.target.value, 10) })
+                  }
+                  className="w-full accent-[#F2B138] cursor-pointer"
+                />
+                <div className="flex justify-between text-[9px] font-mono text-[#6E788A] mt-0.5">
+                  <span>50°</span>
+                  <span>Normal 70°</span>
+                  <span>Quake Pro 120°</span>
+                </div>
+              </div>
+
               {/* Look Sensitivity */}
               <div className="p-3 rounded-lg bg-[#101318] border border-[#2B313D] flex flex-col justify-center">
                 <div className="flex items-center justify-between text-xs mb-1.5">
@@ -303,6 +341,167 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
                 <span className="text-[10px] font-mono text-[#9AF082]">30 Packs →</span>
               </button>
+            </div>
+          )}
+
+          {tab === 'controls' && (
+            <div className="grid grid-cols-1 @xl:grid-cols-2 gap-3">
+              {/* Control Scale */}
+              <div className="p-3 rounded-lg bg-[#101318] border border-[#2B313D]">
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="font-semibold text-[#E4E8EE]">Touch Controls Size</span>
+                  <span className="font-mono text-[#C084FC] tabular-nums">
+                    {Math.round((settings.controlScale ?? 1) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.7}
+                  max={1.45}
+                  step={0.05}
+                  value={settings.controlScale ?? 1}
+                  onChange={(e) =>
+                    onChange({ ...settings, controlScale: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-[#C084FC] cursor-pointer"
+                />
+              </div>
+
+              {/* Control Opacity */}
+              <div className="p-3 rounded-lg bg-[#101318] border border-[#2B313D]">
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="font-semibold text-[#E4E8EE]">Touch Controls Opacity</span>
+                  <span className="font-mono text-[#C084FC] tabular-nums">
+                    {Math.round((settings.controlOpacity ?? 0.9) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.35}
+                  max={1.0}
+                  step={0.05}
+                  value={settings.controlOpacity ?? 0.9}
+                  onChange={(e) =>
+                    onChange({ ...settings, controlOpacity: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-[#C084FC] cursor-pointer"
+                />
+              </div>
+
+              {/* Swap Left / Right Controls */}
+              <div className="flex items-center justify-between p-3 rounded-lg bg-[#101318] border border-[#2B313D]">
+                <div>
+                  <div className="text-xs font-semibold text-[#E4E8EE]">Swap Left / Right</div>
+                  <div className="text-[11px] text-[#8B95A6]">
+                    Put joystick on the right side
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChange({ ...settings, swapControls: !settings.swapControls })
+                  }
+                  className={`px-3.5 py-1.5 rounded-lg border text-xs font-mono font-bold cursor-pointer ${
+                    settings.swapControls
+                      ? 'bg-[#2B4E24] border-[#5B9A47] text-[#8DE276]'
+                      : 'bg-[#222630] border-[#3A4150] text-[#9BA5B4]'
+                  }`}
+                >
+                  {settings.swapControls ? 'ON' : 'OFF'}
+                </button>
+              </div>
+
+              {/* Invert Y Axis */}
+              <div className="flex items-center justify-between p-3 rounded-lg bg-[#101318] border border-[#2B313D]">
+                <div>
+                  <div className="text-xs font-semibold text-[#E4E8EE]">Invert Y Look</div>
+                  <div className="text-[11px] text-[#8B95A6]">
+                    Flip vertical camera look direction
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onChange({ ...settings, invertY: !settings.invertY })}
+                  className={`px-3.5 py-1.5 rounded-lg border text-xs font-mono font-bold cursor-pointer ${
+                    settings.invertY
+                      ? 'bg-[#2B4E24] border-[#5B9A47] text-[#8DE276]'
+                      : 'bg-[#222630] border-[#3A4150] text-[#9BA5B4]'
+                  }`}
+                >
+                  {settings.invertY ? 'ON' : 'OFF'}
+                </button>
+              </div>
+
+              {/* Auto Sprint */}
+              <div className="flex items-center justify-between p-3 rounded-lg bg-[#101318] border border-[#2B313D]">
+                <div>
+                  <div className="text-xs font-semibold text-[#E4E8EE]">Auto Sprint</div>
+                  <div className="text-[11px] text-[#8B95A6]">
+                    Sprint automatically when moving forward
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onChange({ ...settings, autoSprint: !settings.autoSprint })}
+                  className={`px-3.5 py-1.5 rounded-lg border text-xs font-mono font-bold cursor-pointer ${
+                    settings.autoSprint
+                      ? 'bg-[#2B4E24] border-[#5B9A47] text-[#8DE276]'
+                      : 'bg-[#222630] border-[#3A4150] text-[#9BA5B4]'
+                  }`}
+                >
+                  {settings.autoSprint ? 'ON' : 'OFF'}
+                </button>
+              </div>
+
+              {/* Show Sprint Button */}
+              <div className="flex items-center justify-between p-3 rounded-lg bg-[#101318] border border-[#2B313D]">
+                <div>
+                  <div className="text-xs font-semibold text-[#E4E8EE]">Sprint Button</div>
+                  <div className="text-[11px] text-[#8B95A6]">
+                    Show dedicated Sprint toggle on touch HUD
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChange({
+                      ...settings,
+                      showSprintButton: settings.showSprintButton === false,
+                    })
+                  }
+                  className={`px-3.5 py-1.5 rounded-lg border text-xs font-mono font-bold cursor-pointer ${
+                    settings.showSprintButton !== false
+                      ? 'bg-[#2B4E24] border-[#5B9A47] text-[#8DE276]'
+                      : 'bg-[#222630] border-[#3A4150] text-[#9BA5B4]'
+                  }`}
+                >
+                  {settings.showSprintButton !== false ? 'ON' : 'OFF'}
+                </button>
+              </div>
+
+              {/* Camera Look Sensitivity */}
+              <div className="p-3 rounded-lg bg-[#101318] border border-[#2B313D] @xl:col-span-2">
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="font-semibold text-[#E4E8EE]">Camera Sensitivity</span>
+                  <span className="font-mono text-[#F2B138] tabular-nums">
+                    {settings.lookSensitivity.toFixed(1)}x
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.5}
+                  max={2.0}
+                  step={0.1}
+                  value={settings.lookSensitivity}
+                  onChange={(e) =>
+                    onChange({ ...settings, lookSensitivity: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-[#F2B138] cursor-pointer"
+                />
+                <p className="text-[11px] text-[#8B95A6] mt-1">
+                  Keyboard: Double-tap W or hold Shift to Sprint · Space to Swim Up · C to Dive / Crouch
+                </p>
+              </div>
             </div>
           )}
 

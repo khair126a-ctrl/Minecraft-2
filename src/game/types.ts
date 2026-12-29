@@ -101,6 +101,14 @@ export enum BlockId {
   TNT = 95,
   WHEAT_CROP = 96,
   BELL = 97,
+  // 4 New Biomes & Ocean Update Blocks
+  BAMBOO = 98,
+  MOSS_BLOCK = 99,
+  RED_TERRACOTTA = 100,
+  MAGMA_BLOCK = 101,
+  PRISMARINE = 102,
+  CORAL_BLOCK = 103,
+  SEA_LANTERN = 104,
 }
 
 export type BiomeType =
@@ -115,7 +123,11 @@ export type BiomeType =
   | 'Jungle'
   | 'Mountain'
   | 'Herobrine'
-  | 'Sandy Cove';
+  | 'Sandy Cove'
+  | 'Bamboo Jungle'
+  | 'Crimson Badlands'
+  | 'Volcanic Basalt'
+  | 'Deep Ocean';
 
 export const ALL_BIOMES: BiomeType[] = [
   'Azure Plains',
@@ -130,6 +142,10 @@ export const ALL_BIOMES: BiomeType[] = [
   'Mountain',
   'Herobrine',
   'Sandy Cove',
+  'Bamboo Jungle',
+  'Crimson Badlands',
+  'Volcanic Basalt',
+  'Deep Ocean',
 ];
 
 export type ArmorSlotKind = 'helmet' | 'chestplate' | 'leggings' | 'boots';
@@ -289,7 +305,15 @@ export type ItemId =
   | 'gold_helmet'
   | 'gold_chestplate'
   | 'gold_leggings'
-  | 'gold_boots';
+  | 'gold_boots'
+  // 4 New Biomes & Ocean Update Items
+  | 'bamboo'
+  | 'moss_block'
+  | 'red_terracotta'
+  | 'magma_block'
+  | 'prismarine'
+  | 'coral_block'
+  | 'sea_lantern';
 
 export type ToolKind = 'axe' | 'pickaxe' | 'shovel' | 'sword' | 'none';
 
@@ -394,6 +418,12 @@ export interface HudSnapshot {
   lastSavedAt: number | null;
   usingCraftingTable: boolean;
   isFlying: boolean;
+  isSprinting: boolean;
+  isUnderwater: boolean;
+  health: number; // 0..20
+  maxHealth: number; // 20
+  hunger: number; // 0..20
+  maxHunger: number; // 20
   statusToast: string | null;
   textureRevision: number;
 }
@@ -1029,6 +1059,13 @@ export const BLOCK_DEFS: Record<BlockId, BlockDefinition> = {
   [BlockId.TNT]: { id: BlockId.TNT, name: 'TNT', solid: true, transparent: false, liquid: false, hardness: 0.25, preferredTool: 'none', dropItem: 'tnt', dropCount: 1, particleColor: '#D43A2F' },
   [BlockId.WHEAT_CROP]: { id: BlockId.WHEAT_CROP, name: 'Wheat Crops', solid: false, transparent: true, liquid: false, hardness: 0.1, preferredTool: 'none', dropItem: 'wheat', dropCount: 2, particleColor: '#E8C54A' },
   [BlockId.BELL]: { id: BlockId.BELL, name: 'Village Bell', solid: true, transparent: false, liquid: false, hardness: 1.5, preferredTool: 'pickaxe', dropItem: 'bell', dropCount: 1, particleColor: '#F2C94C' },
+  [BlockId.BAMBOO]: { id: BlockId.BAMBOO, name: 'Bamboo Stalk', solid: true, transparent: false, liquid: false, hardness: 0.35, preferredTool: 'axe', dropItem: 'bamboo', dropCount: 1, particleColor: '#6EAB35' },
+  [BlockId.MOSS_BLOCK]: { id: BlockId.MOSS_BLOCK, name: 'Moss Block', solid: true, transparent: false, liquid: false, hardness: 0.3, preferredTool: 'shovel', dropItem: 'moss_block', dropCount: 1, particleColor: '#598A32' },
+  [BlockId.RED_TERRACOTTA]: { id: BlockId.RED_TERRACOTTA, name: 'Crimson Terracotta', solid: true, transparent: false, liquid: false, hardness: 1.5, preferredTool: 'pickaxe', dropItem: 'red_terracotta', dropCount: 1, particleColor: '#9E3E2F' },
+  [BlockId.MAGMA_BLOCK]: { id: BlockId.MAGMA_BLOCK, name: 'Magma Block', solid: true, transparent: false, liquid: false, hardness: 1.1, preferredTool: 'pickaxe', dropItem: 'magma_block', dropCount: 1, particleColor: '#E06020', emissive: true },
+  [BlockId.PRISMARINE]: { id: BlockId.PRISMARINE, name: 'Prismarine', solid: true, transparent: false, liquid: false, hardness: 1.8, preferredTool: 'pickaxe', dropItem: 'prismarine', dropCount: 1, particleColor: '#5BA89B' },
+  [BlockId.CORAL_BLOCK]: { id: BlockId.CORAL_BLOCK, name: 'Brain Coral', solid: true, transparent: false, liquid: false, hardness: 0.8, preferredTool: 'pickaxe', dropItem: 'coral_block', dropCount: 1, particleColor: '#D65B8E' },
+  [BlockId.SEA_LANTERN]: { id: BlockId.SEA_LANTERN, name: 'Sea Lantern', solid: true, transparent: false, liquid: false, hardness: 0.6, preferredTool: 'pickaxe', dropItem: 'sea_lantern', dropCount: 1, particleColor: '#B8F0E8', emissive: true },
 };
 
 export const ITEM_DEFS: Record<ItemId, ItemDefinition> = {
@@ -1671,6 +1708,14 @@ export const ITEM_DEFS: Record<ItemId, ItemDefinition> = {
   gold_chestplate: { id: 'gold_chestplate', name: 'Golden Chestplate', category: 'armor', maxStack: 1, armorSlot: 'chestplate', armorPoints: 5, accentColor: '#F5CB42', description: 'Gilded royal tunic (+5 Defense).' },
   gold_leggings: { id: 'gold_leggings', name: 'Golden Leggings', category: 'armor', maxStack: 1, armorSlot: 'leggings', armorPoints: 3, accentColor: '#F5CB42', description: 'Gilded leggings (+3 Defense).' },
   gold_boots: { id: 'gold_boots', name: 'Golden Boots', category: 'armor', maxStack: 1, armorSlot: 'boots', armorPoints: 1, accentColor: '#F5CB42', description: 'Shining gold boots (+1 Defense).' },
+  // 4 New Biomes & Ocean Update Items
+  bamboo: { id: 'bamboo', name: 'Bamboo Stalk', category: 'block', maxStack: 64, placeBlock: BlockId.BAMBOO, accentColor: '#6EAB35', description: 'Tall green stalk from Bamboo Jungles.' },
+  moss_block: { id: 'moss_block', name: 'Moss Block', category: 'block', maxStack: 64, placeBlock: BlockId.MOSS_BLOCK, accentColor: '#598A32', description: 'Lush soft moss carpet turf.' },
+  red_terracotta: { id: 'red_terracotta', name: 'Crimson Terracotta', category: 'block', maxStack: 64, placeBlock: BlockId.RED_TERRACOTTA, accentColor: '#9E3E2F', description: 'Deep red baked canyon clay.' },
+  magma_block: { id: 'magma_block', name: 'Magma Block', category: 'block', maxStack: 64, placeBlock: BlockId.MAGMA_BLOCK, accentColor: '#E06020', description: 'Glowing cracked volcanic rock.' },
+  prismarine: { id: 'prismarine', name: 'Prismarine', category: 'block', maxStack: 64, placeBlock: BlockId.PRISMARINE, accentColor: '#5BA89B', description: 'Sea-teal stone from deep oceans.' },
+  coral_block: { id: 'coral_block', name: 'Brain Coral', category: 'block', maxStack: 64, placeBlock: BlockId.CORAL_BLOCK, accentColor: '#D65B8E', description: 'Vibrant pink reef coral block.' },
+  sea_lantern: { id: 'sea_lantern', name: 'Sea Lantern', category: 'block', maxStack: 64, placeBlock: BlockId.SEA_LANTERN, accentColor: '#B8F0E8', description: 'Luminous underwater ocean lantern.' },
 };
 
 export const ALL_ITEM_IDS = Object.keys(ITEM_DEFS) as ItemId[];

@@ -104,6 +104,7 @@ public class MainActivity extends Activity {
             String safeMime = (mimeType != null && !mimeType.isEmpty()) ? mimeType : "video/mp4";
             String baseMime = safeMime.split(";")[0].trim().toLowerCase();
             boolean isBm2OrDoc = safeName.toLowerCase().endsWith(".bm2")
+                    || safeName.toLowerCase().endsWith(".m2s")
                     || safeName.toLowerCase().endsWith(".json")
                     || baseMime.equals("application/json")
                     || baseMime.equals("application/octet-stream");
@@ -209,11 +210,13 @@ public class MainActivity extends Activity {
                     lastSavedVideoUri = Uri.fromFile(save.legacyFile);
                     lastSavedVideoMime = save.mimeType;
                 }
-                final String msg = save.filename.toLowerCase().endsWith(".bm2") || save.mimeType.equals("application/octet-stream")
-                        ? "Saved film to Downloads/Minecraft2/" + save.filename
-                        : save.mimeType.startsWith("image/")
-                                ? "Saved to Gallery (Pictures/Minecraft2)"
-                                : "Saved to Gallery (Movies/Minecraft2)";
+                final String msg = save.filename.toLowerCase().endsWith(".m2s")
+                        ? "Saved skin model to Downloads/Minecraft2/" + save.filename
+                        : save.filename.toLowerCase().endsWith(".bm2") || save.mimeType.equals("application/octet-stream")
+                                ? "Saved film to Downloads/Minecraft2/" + save.filename
+                                : save.mimeType.startsWith("image/")
+                                        ? "Saved to Gallery (Pictures/Minecraft2)"
+                                        : "Saved to Gallery (Movies/Minecraft2)";
                 runOnUiThread(() -> Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show());
                 return true;
             } catch (Exception e) {
@@ -370,7 +373,7 @@ public class MainActivity extends Activity {
                         if (t == null) continue;
                         String lt = t.toLowerCase();
                         if (lt.contains("image")) wantsImage = true;
-                        if (lt.contains("bm2") || lt.contains("json") || lt.contains("octet-stream") || lt.equals("*/*")) {
+                        if (lt.contains("bm2") || lt.contains("m2s") || lt.contains("json") || lt.contains("octet-stream") || lt.equals("*/*")) {
                             wantsFilm = true;
                         }
                     }

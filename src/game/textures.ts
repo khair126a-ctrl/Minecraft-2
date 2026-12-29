@@ -135,6 +135,14 @@ export enum TileIndex {
   TNT_TOP = 116,
   WHEAT_CROP = 117,
   BELL = 118,
+  // 4 New Biomes & Ocean Update Tiles (119..125)
+  BAMBOO = 119,
+  MOSS_BLOCK = 120,
+  RED_TERRACOTTA = 121,
+  MAGMA_BLOCK = 122,
+  PRISMARINE = 123,
+  CORAL_BLOCK = 124,
+  SEA_LANTERN = 125,
 }
 
 export type FaceDir = 'top' | 'bottom' | 'side';
@@ -312,6 +320,13 @@ export function getBlockTile(blockId: BlockId, face: FaceDir): TileIndex {
       return face === 'side' ? TileIndex.TNT_SIDE : TileIndex.TNT_TOP;
     case BlockId.WHEAT_CROP: return TileIndex.WHEAT_CROP;
     case BlockId.BELL: return TileIndex.BELL;
+    case BlockId.BAMBOO: return TileIndex.BAMBOO;
+    case BlockId.MOSS_BLOCK: return TileIndex.MOSS_BLOCK;
+    case BlockId.RED_TERRACOTTA: return TileIndex.RED_TERRACOTTA;
+    case BlockId.MAGMA_BLOCK: return TileIndex.MAGMA_BLOCK;
+    case BlockId.PRISMARINE: return TileIndex.PRISMARINE;
+    case BlockId.CORAL_BLOCK: return TileIndex.CORAL_BLOCK;
+    case BlockId.SEA_LANTERN: return TileIndex.SEA_LANTERN;
     default:
       return TileIndex.STONE;
   }
@@ -2451,6 +2466,75 @@ export function buildAtlasCanvas(): HTMLCanvasElement {
     }
     if (y === 13 && x >= 3 && x <= 12) return '#D9A726';
     return '#8A633C';
+  });
+
+  // Bamboo Stalk
+  drawTilePixels(ctx, TileIndex.BAMBOO, (x, y) => {
+    const joint = y === 4 || y === 11;
+    if (x < 3 || x > 12) return joint ? '#3F6E20' : '#4C8228';
+    if (joint) return '#487A24';
+    const n = hash2D(x, y, 191);
+    if (x === 5 || x === 6) return n > 0.4 ? '#8DC949' : '#78B53A';
+    return n > 0.55 ? '#6CA832' : '#589428';
+  });
+
+  // Moss Block
+  drawTilePixels(ctx, TileIndex.MOSS_BLOCK, (x, y) => {
+    const n = hash2D(x, y, 193);
+    if (n > 0.78) return '#74B03C';
+    if (n > 0.48) return '#5D9131';
+    if (n > 0.2) return '#4D7C28';
+    return '#3D6320';
+  });
+
+  // Crimson Terracotta
+  drawTilePixels(ctx, TileIndex.RED_TERRACOTTA, (x, y) => {
+    const band = (y + Math.floor(Math.sin(x * 0.45) * 0.8)) % 6;
+    const n = hash2D(x, y, 197);
+    if (band === 0) return n > 0.45 ? '#8B2E22' : '#78251B';
+    if (band === 3) return n > 0.5 ? '#B8503D' : '#A64232';
+    return n > 0.5 ? '#9E3E2F' : '#8F3628';
+  });
+
+  // Magma Block (glowing lava fissures)
+  drawTilePixels(ctx, TileIndex.MAGMA_BLOCK, (x, y) => {
+    const crack =
+      Math.abs(((x * 3 + y * 5) % 11) - 5) <= 0.8 ||
+      Math.abs(((x * 7 - y * 3 + 40) % 13) - 6) <= 0.7;
+    const n = hash2D(x, y, 199);
+    if (crack) {
+      return n > 0.65 ? '#FFDF4D' : n > 0.3 ? '#FF7B1F' : '#D93B0F';
+    }
+    return n > 0.6 ? '#4A2B24' : n > 0.3 ? '#361E19' : '#261411';
+  });
+
+  // Prismarine (deep sea-teal mosaic)
+  drawTilePixels(ctx, TileIndex.PRISMARINE, (x, y) => {
+    const crack = (x + y * 2) % 7 === 0 || (x * 2 - y + 32) % 9 === 0;
+    const n = hash2D(x, y, 211);
+    if (crack) return '#396E6C';
+    if (n > 0.75) return '#7ED4C2';
+    if (n > 0.42) return '#5BA89B';
+    return '#4A8E86';
+  });
+
+  // Brain Coral Block
+  drawTilePixels(ctx, TileIndex.CORAL_BLOCK, (x, y) => {
+    const wave = Math.sin(x * 0.9 + Math.cos(y * 0.8) * 1.4);
+    const n = hash2D(x, y, 223);
+    if (wave > 0.45) return n > 0.5 ? '#F28AB8' : '#E36FA1';
+    if (wave < -0.45) return '#9E3462';
+    return n > 0.5 ? '#CF5287' : '#BD4276';
+  });
+
+  // Sea Lantern
+  drawTilePixels(ctx, TileIndex.SEA_LANTERN, (x, y) => {
+    const border = x <= 1 || x >= 14 || y <= 1 || y >= 14;
+    if (border) return (x + y) % 2 === 0 ? '#79B3AB' : '#96C9C2';
+    const d = Math.hypot(x - 7.5, y - 7.5);
+    if (d < 3.4) return '#F2FFFD';
+    if (d < 5.6) return '#C9F5EE';
+    return '#A6E0D7';
   });
 
   return canvas;

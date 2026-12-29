@@ -4,7 +4,10 @@ import { buildHeldItemMesh } from './models';
 import { NullableSlot } from './types';
 import { getCachedWebTextures, onWebTexturesReady } from './webTextures';
 
-const PX = 1.95 / 32; // 32px tall => 1.95 blocks tall (full third-person presence)
+import { M2sModelPart } from './skinModelTypes';
+
+export const CHARACTER_SCALE = 1.3;
+const PX = 1.95 / 32; // 32px tall => 1.95 blocks base, scaled by CHARACTER_SCALE (1.3)
 
 export interface FaceRect {
   x: number;
@@ -422,6 +425,8 @@ export class SteveCharacterRig {
   private readonly leftLegPivot = new THREE.Group();
   private readonly heldMount = new THREE.Group();
   private readonly armorMeshes: THREE.Mesh[] = [];
+  private readonly outerLayerMeshes: THREE.Mesh[] = [];
+  private readonly customPartMeshes: THREE.Mesh[] = [];
   private readonly boneMeshes: Record<BbsBoneId, THREE.Mesh> = {} as Record<BbsBoneId, THREE.Mesh>;
   private readonly boneHighlightLine: THREE.LineSegments;
   private labelSprite: THREE.Sprite | null = null;
@@ -430,6 +435,8 @@ export class SteveCharacterRig {
 
   private readonly skinCanvas: HTMLCanvasElement;
   private readonly skinMaterial: THREE.MeshStandardMaterial;
+  private readonly outerSkinMaterial: THREE.MeshStandardMaterial;
+  private secondLayerVisible = true;
   private readonly unsubWebTex: () => void;
   private heldItemMesh: THREE.Group | null = null;
   private heldKey = '';
@@ -477,6 +484,16 @@ export class SteveCharacterRig {
       roughness: 0.86,
       metalness: 0.02,
     });
+    this.outerSkinMaterial = new THREE.MeshStandardMaterial({
+      map: this.skinTexture,
+      transparent: true,
+      alphaTest: 0.1,
+      side: THREE.DoubleSide,
+      roughness: 0.86,
+      metalness: 0.02,
+    });
+
+    this.root.scale.setScalar(CHARACTER_SCALE);
 
     // Pelvis / waist pivot sits at top of legs (12px)
     this.bodyTiltGroup.position.set(0, 12 * PX, 0);
@@ -632,6 +649,79 @@ export class SteveCharacterRig {
     addArmorBox(this.rightLegPivot, 4.9 * PX, 3.6 * PX, 4.9 * PX, -10.3 * PX); // R Boot
     addArmorBox(this.leftLegPivot, 4.9 * PX, 3.6 * PX, 4.9 * PX, -10.3 * PX); // L Boot
 
+    // Second Layer (Hat, Jacket, Sleeves, Pants Overlay — standard 64x64 Minecraft UVs)
+    const addOuterLayerBox = (
+      parent: THREE.Object3D,
+      w: number,
+      h: number,
+      d: number,
+      py: number,
+      regions: BoxFaceRegions
+    ) => {
+      const geo = new THREE.BoxGeometry(w, h, d);
+      applySkinBoxUVs(geo, regions);
+      const m = new THREE.Mesh(geo, this.outerSkinMaterial);
+      m.position.set(0, py, 0);
+      m.visible = this.secondLayerVisible;
+      parent.add(m);
+      this.outerLayerMeshes.push(m);
+    };
+
+    // Hat / Head overlay
+    addOuterLayerBox(this.headPivot, 8.9 * PX, 8.9 * PX, 8.9 * PX, 4 * PX, [
+      { x: 32, y: 8, w: 8, h: 8 }, // +X Right
+      { x: 48, y: 8, w: 8, h: 8 }, // -X Left
+      { x: 40, y: 0, w: 8, h: 8 }, // +Y Top
+      { x: 48, y: 0, w: 8, h: 8 }, // -Y Bottom
+      { x: 56, y: 8, w: 8, h: 8 }, // +Z Back
+      { x: 40, y: 8, w: 8, h: 8 }, // -Z Front
+    ]);
+    // Jacket / Torso overlay
+    addOuterLayerBox(this.upperBodyPivot, 8.5 * PX, 12.5 * PX, 4.5 * PX, 6 * PX, [
+      { x: 16, y: 36, w: 4, h: 12 }, // +X Right
+      { x: 28, y: 36, w: 4, h: 12 }, // -X Left
+      { x: 20, y: 32, w: 8, h: 4 }, // +Y Top
+      { x: 28, y: 32, w: 8, h: 4 }, // -Y Bottom
+      { x: 32, y: 36, w: 8, h: 12 }, // +Z Back
+      { x: 20, y: 36, w: 8, h: 12 }, // -Z Front
+    ]);
+    // Right Sleeve overlay
+    addOuterLayerBox(this.rightArmPivot, 4.5 * PX, 12.5 * PX, 4.5 * PX, -4 * PX, [
+      { x: 40, y: 36, w: 4, h: 12 }, // +X Right
+      { x: 48, y: 36, w: 4, h: 12 }, // -X Left
+      { x: 44, y: 32, w: 4, h: 4 }, // +Y Top
+      { x: 48, y: 32, w: 4, h: 4 }, // -Y Bottom
+      { x: 52, y: 36, w: 4, h: 12 }, // +Z Back
+      { x: 44, y: 36, w: 4, h: 12 }, // -Z Front
+    ]);
+    // Left Sleeve overlay
+    addOuterLayerBox(this.leftArmPivot, 4.5 * PX, 12.5 * PX, 4.5 * PX, -4 * PX, [
+      { x: 48, y: 52, w: 4, h: 12 }, // +X Right
+      { x: 56, y: 52, w: 4, h: 12 }, // -X Left
+      { x: 52, y: 48, w: 4, h: 4 }, // +Y Top
+      { x: 56, y: 48, w: 4, h: 4 }, // -Y Bottom
+      { x: 60, y: 52, w: 4, h: 12 }, // +Z Back
+      { x: 52, y: 52, w: 4, h: 12 }, // -Z Front
+    ]);
+    // Right Pant overlay
+    addOuterLayerBox(this.rightLegPivot, 4.5 * PX, 12.5 * PX, 4.5 * PX, -6 * PX, [
+      { x: 0, y: 36, w: 4, h: 12 }, // +X Right
+      { x: 8, y: 36, w: 4, h: 12 }, // -X Left
+      { x: 4, y: 32, w: 4, h: 4 }, // +Y Top
+      { x: 8, y: 32, w: 4, h: 4 }, // -Y Bottom
+      { x: 12, y: 36, w: 4, h: 12 }, // +Z Back
+      { x: 4, y: 36, w: 4, h: 12 }, // -Z Front
+    ]);
+    // Left Pant overlay
+    addOuterLayerBox(this.leftLegPivot, 4.5 * PX, 12.5 * PX, 4.5 * PX, -6 * PX, [
+      { x: 0, y: 52, w: 4, h: 12 }, // +X Right
+      { x: 8, y: 52, w: 4, h: 12 }, // -X Left
+      { x: 4, y: 48, w: 4, h: 4 }, // +Y Top
+      { x: 8, y: 48, w: 4, h: 4 }, // -Y Bottom
+      { x: 12, y: 52, w: 4, h: 12 }, // +Z Back
+      { x: 4, y: 52, w: 4, h: 12 }, // -Z Front
+    ]);
+
     this.setShadowsEnabled(shadowsEnabled);
     this.root.visible = false;
   }
@@ -760,6 +850,64 @@ export class SteveCharacterRig {
   public setArmorVisible(visible: boolean): void {
     for (const m of this.armorMeshes) {
       m.visible = visible;
+    }
+  }
+
+  public setSecondLayerVisible(visible: boolean): void {
+    this.secondLayerVisible = visible;
+    for (const m of this.outerLayerMeshes) {
+      m.visible = visible;
+    }
+  }
+
+  public setCustomModelParts(parts: M2sModelPart[]): void {
+    for (const m of this.customPartMeshes) {
+      m.parent?.remove(m);
+      m.geometry?.dispose();
+      const mat = m.material;
+      if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+      else mat?.dispose();
+    }
+    this.customPartMeshes.length = 0;
+
+    for (const p of parts) {
+      const parent = this.getBonePivot(p.parentBone, 'rotate');
+      const sx = Math.max(0.25, p.sx) * PX;
+      const sy = Math.max(0.25, p.sy) * PX;
+      const sz = Math.max(0.25, p.sz) * PX;
+
+      let geo: THREE.BufferGeometry;
+      if (p.shape === 'pyramid') {
+        const cone = new THREE.ConeGeometry(0.5, 1, 4);
+        cone.rotateY(Math.PI / 4);
+        cone.scale(sx * Math.SQRT2, sy, sz * Math.SQRT2);
+        geo = cone;
+      } else {
+        geo = new THREE.BoxGeometry(sx, sy, sz);
+      }
+
+      const opacity = typeof p.opacity === 'number' ? Math.max(0.1, Math.min(1, p.opacity)) : 1;
+      const mat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(p.color || '#F2B138'),
+        roughness: 0.72,
+        metalness: 0.08,
+        transparent: opacity < 0.99,
+        opacity,
+      });
+
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(p.px * PX, p.py * PX, p.pz * PX);
+      mesh.rotation.set(
+        THREE.MathUtils.degToRad(p.rx || 0),
+        THREE.MathUtils.degToRad(p.ry || 0),
+        THREE.MathUtils.degToRad(p.rz || 0)
+      );
+      mesh.castShadow = this.shadowsEnabled;
+      mesh.receiveShadow = this.shadowsEnabled;
+      mesh.frustumCulled = false;
+      mesh.userData.m2sPartId = p.id;
+      parent.add(mesh);
+      this.customPartMeshes.push(mesh);
     }
   }
 
@@ -1210,7 +1358,9 @@ export class SteveCharacterRig {
         }
       }
     });
+    this.setCustomModelParts([]);
     this.skinMaterial.dispose();
+    this.outerSkinMaterial.dispose();
     this.skinTexture.dispose();
   }
 }

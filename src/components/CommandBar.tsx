@@ -47,6 +47,10 @@ const BIOME_META: Record<BiomeType, { desc: string; dot: string }> = {
   Mountain: { desc: 'Towering stone peaks only', dot: 'bg-[#949CA8]' },
   Herobrine: { desc: 'Leafless oak woods', dot: 'bg-[#E5E7EB]' },
   'Sandy Cove': { desc: 'Warm sand & clear water', dot: 'bg-[#D9C789]' },
+  'Bamboo Jungle': { desc: 'Moss hills & tall bamboo stalks', dot: 'bg-[#7CB342]' },
+  'Crimson Badlands': { desc: 'Red terracotta & sandstone mesas', dot: 'bg-[#B33A3A]' },
+  'Volcanic Basalt': { desc: 'Basalt spires, obsidian & magma', dot: 'bg-[#D84315]' },
+  'Deep Ocean': { desc: 'Wide deep sea, coral reefs & sea lanterns', dot: 'bg-[#1D78A8]' },
 };
 
 const TIME_OPTIONS: Array<{
