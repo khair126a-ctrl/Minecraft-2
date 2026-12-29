@@ -413,6 +413,65 @@ function getTileSpec(tile: TileIndex): TileMaterialSpec {
         smoothUpscale: false,
       };
 
+    // 4 New Biomes, Ocean & Nether blocks
+    case TileIndex.BAMBOO:
+      return {
+        cls: 'organic_foliage',
+        roughness: 205,
+        normalStrength: 1.25,
+        saturation: 1.18,
+        contrast: 1.14,
+        smoothUpscale: false,
+      };
+    case TileIndex.MOSS_BLOCK:
+      return {
+        cls: 'grass_top',
+        roughness: 242,
+        normalStrength: 1.3,
+        saturation: 1.18,
+        contrast: 1.15,
+        smoothUpscale: false,
+      };
+    case TileIndex.RED_TERRACOTTA:
+      return {
+        cls: 'sand',
+        roughness: 214,
+        normalStrength: 1.15,
+        saturation: 1.16,
+        contrast: 1.15,
+        smoothUpscale: false,
+      };
+    case TileIndex.PRISMARINE:
+      return {
+        cls: 'brick',
+        roughness: 165,
+        normalStrength: 1.35,
+        saturation: 1.18,
+        contrast: 1.16,
+        smoothUpscale: false,
+      };
+    case TileIndex.CORAL_BLOCK:
+      return {
+        cls: 'organic_foliage',
+        roughness: 200,
+        normalStrength: 1.5,
+        saturation: 1.2,
+        contrast: 1.16,
+        smoothUpscale: false,
+      };
+    case TileIndex.MAGMA_BLOCK:
+    case TileIndex.SEA_LANTERN:
+    case TileIndex.FIRE:
+    case TileIndex.NETHER_PORTAL:
+      return {
+        cls: 'emissive_warm',
+        roughness: tile === TileIndex.NETHER_PORTAL ? 40 : 120,
+        normalStrength: 1.0,
+        saturation: 1.25,
+        contrast: 1.18,
+        smoothUpscale: false,
+      };
+
     default:
       return DEFAULT_SPEC;
   }
@@ -497,7 +556,7 @@ export function buildPbrAtlasesFromBase(
   // Reusable per-tile heightfield (32x32)
   const heightField = new Float32Array(PBR_TILE_PX * PBR_TILE_PX);
 
-  const maxTile = TileIndex.BELL;
+  const maxTile = TileIndex.NETHER_PORTAL;
   for (let tileIdx = 0; tileIdx <= maxTile; tileIdx++) {
     const col = tileIdx % ATLAS_TILES_PER_ROW;
     const row = Math.floor(tileIdx / ATLAS_TILES_PER_ROW);

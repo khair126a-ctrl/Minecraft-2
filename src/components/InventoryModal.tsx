@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BookOpen, PackagePlus, X } from 'lucide-react';
+import { BookOpen, PackagePlus, Sparkles, X } from 'lucide-react';
 import { getEnabledModBlocks, getEnabledModItems } from '../game/modStorage';
 import { getItemIconDataUrl } from '../game/textures';
 import {
+  ALL_ITEM_IDS,
   CRAFTING_RECIPES,
   CraftingRecipe,
   HudSnapshot,
@@ -76,7 +77,24 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
 }) => {
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
   const [splitTapMode, setSplitTapMode] = useState(false);
-  const [sidePanel, setSidePanel] = useState<'none' | 'recipes' | 'mods'>('none');
+  const [sidePanel, setSidePanel] = useState<'none' | 'recipes' | 'mods' | 'creative'>(() =>
+    hud.isCreative ? 'creative' : 'none'
+  );
+  const [creativeQuery, setCreativeQuery] = useState('');
+
+  const creativeItems = useMemo(() => {
+    if (!hud.isCreative) return [];
+    const q = creativeQuery.trim().toLowerCase();
+    return ALL_ITEM_IDS.filter((id) => {
+      if (!q) return true;
+      const def = ITEM_DEFS[id];
+      return (
+        id.includes(q) ||
+        def.name.toLowerCase().includes(q) ||
+        def.category.toLowerCase().includes(q)
+      );
+    });
+  }, [hud.isCreative, creativeQuery]);
 
   const modItems = useMemo(() => getEnabledModItems(), []);
   const modBlocks = useMemo(() => getEnabledModBlocks(), []);
@@ -157,6 +175,46 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                         {recipe.hint}
                       </div>
                     </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {sidePanel === 'creative' && hud.isCreative && (
+          <div className="flex max-h-[210px] w-full flex-col bg-[#C6C6C6] text-[#1E1E1E] border-t-[3px] border-l-[3px] border-t-[#FFF] border-l-[#FFF] border-b-[3px] border-r-[3px] border-b-[#555] border-r-[#555] outline outline-2 outline-[#141414] p-2.5 @xl:max-h-[420px] @xl:w-64">
+            <div className="mb-1.5 flex items-center justify-between border-b-2 border-[#555] pb-1">
+              <span className="font-mono text-xs font-black">Creative Items</span>
+              <button
+                type="button"
+                onClick={() => setSidePanel('none')}
+                className="cursor-pointer hover:opacity-70"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <input
+              type="text"
+              value={creativeQuery}
+              onChange={(e) => setCreativeQuery(e.target.value)}
+              placeholder="Search items..."
+              className="mb-2 w-full bg-[#8B8B8B] px-2 py-1 font-mono text-[11px] text-white placeholder-[#E5E5E5] border-t border-l border-t-[#373737] border-l-[#373737] border-b border-r border-b-[#FFF] border-r-[#FFF] focus:outline-none"
+            />
+            <div className="flex-1 overflow-y-auto grid grid-cols-5 gap-1 pr-0.5 content-start">
+              {creativeItems.map((id) => {
+                const def = ITEM_DEFS[id];
+                const icon = getItemIconDataUrl(id);
+                const qty = def.maxStack === 1 ? 1 : 64;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => onGiveItem?.(id, qty)}
+                    title={`${def.name} (x${qty})`}
+                    className="flex aspect-square items-center justify-center bg-[#8B8B8B] hover:bg-[#A6A6A6] border-t border-l border-t-[#373737] border-l-[#373737] border-b border-r border-b-[#FFF] border-r-[#FFF] cursor-pointer"
+                  >
+                    <img src={icon} alt={def.name} className="w-6 h-6 pixelated" />
                   </button>
                 );
               })}
@@ -372,6 +430,22 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                   <BookOpen className="w-3.5 h-3.5" />
                   <span>Recipes</span>
                 </button>
+
+                {hud.isCreative && (
+                  <button
+                    type="button"
+                    onClick={() => setSidePanel((p) => (p === 'creative' ? 'none' : 'creative'))}
+                    className={`inline-flex items-center gap-1 px-2 py-1 font-mono text-[10px] font-bold border-t-2 border-l-2 border-b-2 border-r-2 cursor-pointer ${
+                      sidePanel === 'creative'
+                        ? 'bg-[#C99B1D] text-white border-t-[#FFE58F] border-l-[#FFE58F] border-b-[#6B4F00] border-r-[#6B4F00]'
+                        : 'bg-[#B4B4B4] hover:bg-[#D0D0D0] text-[#1E1E1E] border-t-[#FFF] border-l-[#FFF] border-b-[#555] border-r-[#555]'
+                    }`}
+                    title="Creative Item Catalog"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Creative</span>
+                  </button>
+                )}
 
                 {hasMods && (
                   <button

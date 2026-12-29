@@ -143,6 +143,9 @@ export enum TileIndex {
   PRISMARINE = 123,
   CORAL_BLOCK = 124,
   SEA_LANTERN = 125,
+  // Fire & Nether Portal Update Tiles (126..127)
+  FIRE = 126,
+  NETHER_PORTAL = 127,
 }
 
 export type FaceDir = 'top' | 'bottom' | 'side';
@@ -327,6 +330,8 @@ export function getBlockTile(blockId: BlockId, face: FaceDir): TileIndex {
     case BlockId.PRISMARINE: return TileIndex.PRISMARINE;
     case BlockId.CORAL_BLOCK: return TileIndex.CORAL_BLOCK;
     case BlockId.SEA_LANTERN: return TileIndex.SEA_LANTERN;
+    case BlockId.FIRE: return TileIndex.FIRE;
+    case BlockId.NETHER_PORTAL: return TileIndex.NETHER_PORTAL;
     default:
       return TileIndex.STONE;
   }
@@ -885,9 +890,9 @@ export function buildAtlasCanvas(): HTMLCanvasElement {
       'MMMMMMMMMMMMMMLL',
     ],
     {
-      M: 'rgba(54, 126, 202, 0.80)',
-      L: 'rgba(118, 190, 246, 0.84)',
-      S: 'rgba(40, 102, 174, 0.82)',
+      M: 'rgba(26, 92, 174, 0.96)',
+      L: 'rgba(66, 146, 224, 0.95)',
+      S: 'rgba(16, 66, 138, 0.98)',
     }
   );
 
@@ -2537,6 +2542,33 @@ export function buildAtlasCanvas(): HTMLCanvasElement {
     return '#A6E0D7';
   });
 
+  // Fire — vibrant flickering flame cutout
+  drawTilePixels(ctx, TileIndex.FIRE, (x, y) => {
+    const cx = 7.5;
+    const dx = Math.abs(x - cx);
+    const height = 15 - y;
+    const sway = Math.sin(x * 1.15 + 0.6) * 2.2 + Math.cos(x * 0.6) * 1.2;
+    const maxW = 7.8 - height * 0.36;
+    if (y < 2 || dx > maxW + Math.max(0, sway * 0.4)) {
+      // Extra jagged tongue tips
+      const tongue = (x === 3 || x === 7 || x === 12) && y >= 2 && y <= 8;
+      if (!tongue) return 'rgba(0,0,0,0)';
+    }
+    if (height <= 3 && dx < 3.6) return '#FFF6B0';
+    if (height <= 6 && dx < 4.5) return '#FFD43B';
+    if (height <= 10) return (x + y) % 2 === 0 ? '#FF8A1C' : '#FF6610';
+    return '#DC2626';
+  });
+
+  // Nether Portal — glowing swirling violet energy
+  drawTilePixels(ctx, TileIndex.NETHER_PORTAL, (x, y) => {
+    const swirl = Math.sin((x - 7.5) * 0.7 + (y - 7.5) * 0.55) + Math.cos(Math.hypot(x - 7.5, y - 7.5) * 1.1);
+    if (swirl > 0.75) return 'rgba(224, 152, 255, 0.92)';
+    if (swirl > 0.1) return 'rgba(168, 85, 247, 0.88)';
+    if (swirl > -0.6) return 'rgba(118, 34, 198, 0.85)';
+    return 'rgba(72, 16, 138, 0.86)';
+  });
+
   return canvas;
 }
 
@@ -2590,6 +2622,19 @@ function applyWebPackToAtlas(canvas: HTMLCanvasElement, pack: LoadedWebTexturePa
   paint(TileIndex.OAK_PLANKS, pack.planks);
   paint(TileIndex.SAND, pack.sand);
   paint(TileIndex.WATER, pack.water);
+  // Deepen & solidify web texture pack water so oceans stay rich blue rather than washed-out clear
+  {
+    const [wx, wy] = paintTileOrigin(TileIndex.WATER);
+    const wImg = ctx.getImageData(wx, wy, TILE_PX, TILE_PX);
+    const d = wImg.data;
+    for (let i = 0; i < d.length; i += 4) {
+      d[i] = Math.round(d[i] * 0.62);
+      d[i + 1] = Math.round(d[i + 1] * 0.76);
+      d[i + 2] = Math.min(255, Math.round(d[i + 2] * 0.98 + 18));
+      d[i + 3] = Math.max(232, Math.min(250, Math.round(d[i + 3] * 1.35 + 90)));
+    }
+    ctx.putImageData(wImg, wx, wy);
+  }
   paint(TileIndex.GLASS, pack.glass);
   paint(TileIndex.CRAFTING_TOP, pack.craftingTop);
   paint(TileIndex.CRAFTING_SIDE, pack.craftingSide);
@@ -3434,6 +3479,29 @@ export function getItemIconDataUrl(itemId: ItemId): string {
         break;
       case 'wheat_crop':
         ctx.drawImage(getTileImageData(TileIndex.WHEAT_CROP), 0, 0, 16, 16, 4, 4, 40, 40);
+        break;
+      case 'fire':
+        ctx.drawImage(getTileImageData(TileIndex.FIRE), 0, 0, 16, 16, 4, 4, 40, 40);
+        break;
+      case 'nether_portal':
+        ctx.drawImage(getTileImageData(TileIndex.NETHER_PORTAL), 0, 0, 16, 16, 4, 4, 40, 40);
+        break;
+      case 'flint_and_steel':
+        // Steel striker arch
+        ctx.fillStyle = '#E5E7EB';
+        ctx.fillRect(10, 18, 6, 14);
+        ctx.fillRect(14, 14, 12, 6);
+        ctx.fillRect(14, 30, 10, 5);
+        ctx.fillStyle = '#9CA3AF';
+        ctx.fillRect(12, 20, 4, 10);
+        // Dark flint stone
+        ctx.fillStyle = '#374151';
+        ctx.fillRect(26, 20, 12, 12);
+        ctx.fillStyle = '#1F2937';
+        ctx.fillRect(28, 24, 10, 10);
+        // Tiny spark
+        ctx.fillStyle = '#FFE047';
+        ctx.fillRect(24, 14, 4, 4);
         break;
       default: {
         const def = ITEM_DEFS[itemId];

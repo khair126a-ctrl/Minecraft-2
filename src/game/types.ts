@@ -109,6 +109,9 @@ export enum BlockId {
   PRISMARINE = 102,
   CORAL_BLOCK = 103,
   SEA_LANTERN = 104,
+  // Fire & Nether Portal Update Blocks
+  FIRE = 105,
+  NETHER_PORTAL = 106,
 }
 
 export type BiomeType =
@@ -313,7 +316,11 @@ export type ItemId =
   | 'magma_block'
   | 'prismarine'
   | 'coral_block'
-  | 'sea_lantern';
+  | 'sea_lantern'
+  // Fire & Nether Portal Update Items
+  | 'flint_and_steel'
+  | 'fire'
+  | 'nether_portal';
 
 export type ToolKind = 'axe' | 'pickaxe' | 'shovel' | 'sword' | 'none';
 
@@ -418,12 +425,16 @@ export interface HudSnapshot {
   lastSavedAt: number | null;
   usingCraftingTable: boolean;
   isFlying: boolean;
+  isCreative: boolean;
   isSprinting: boolean;
   isUnderwater: boolean;
   health: number; // 0..20
   maxHealth: number; // 20
   hunger: number; // 0..20
   maxHunger: number; // 20
+  air: number; // 0..10 bubbles
+  maxAir: number; // 10
+  inNether: boolean;
   statusToast: string | null;
   textureRevision: number;
 }
@@ -1066,6 +1077,8 @@ export const BLOCK_DEFS: Record<BlockId, BlockDefinition> = {
   [BlockId.PRISMARINE]: { id: BlockId.PRISMARINE, name: 'Prismarine', solid: true, transparent: false, liquid: false, hardness: 1.8, preferredTool: 'pickaxe', dropItem: 'prismarine', dropCount: 1, particleColor: '#5BA89B' },
   [BlockId.CORAL_BLOCK]: { id: BlockId.CORAL_BLOCK, name: 'Brain Coral', solid: true, transparent: false, liquid: false, hardness: 0.8, preferredTool: 'pickaxe', dropItem: 'coral_block', dropCount: 1, particleColor: '#D65B8E' },
   [BlockId.SEA_LANTERN]: { id: BlockId.SEA_LANTERN, name: 'Sea Lantern', solid: true, transparent: false, liquid: false, hardness: 0.6, preferredTool: 'pickaxe', dropItem: 'sea_lantern', dropCount: 1, particleColor: '#B8F0E8', emissive: true },
+  [BlockId.FIRE]: { id: BlockId.FIRE, name: 'Fire', solid: false, transparent: true, liquid: false, hardness: 0.05, preferredTool: 'none', dropItem: null, dropCount: 0, particleColor: '#FF7B1F', emissive: true },
+  [BlockId.NETHER_PORTAL]: { id: BlockId.NETHER_PORTAL, name: 'Nether Portal', solid: false, transparent: true, liquid: false, hardness: 99, preferredTool: 'none', dropItem: null, dropCount: 0, particleColor: '#A855F7', emissive: true },
 };
 
 export const ITEM_DEFS: Record<ItemId, ItemDefinition> = {
@@ -1716,6 +1729,10 @@ export const ITEM_DEFS: Record<ItemId, ItemDefinition> = {
   prismarine: { id: 'prismarine', name: 'Prismarine', category: 'block', maxStack: 64, placeBlock: BlockId.PRISMARINE, accentColor: '#5BA89B', description: 'Sea-teal stone from deep oceans.' },
   coral_block: { id: 'coral_block', name: 'Brain Coral', category: 'block', maxStack: 64, placeBlock: BlockId.CORAL_BLOCK, accentColor: '#D65B8E', description: 'Vibrant pink reef coral block.' },
   sea_lantern: { id: 'sea_lantern', name: 'Sea Lantern', category: 'block', maxStack: 64, placeBlock: BlockId.SEA_LANTERN, accentColor: '#B8F0E8', description: 'Luminous underwater ocean lantern.' },
+  // Fire & Nether Portal Update Items
+  flint_and_steel: { id: 'flint_and_steel', name: 'Flint and Steel', category: 'tool', maxStack: 1, accentColor: '#C4C8D0', description: 'Lights fire and ignites Obsidian Nether Portals.' },
+  fire: { id: 'fire', name: 'Fire', category: 'block', maxStack: 64, placeBlock: BlockId.FIRE, accentColor: '#FF7B1F', description: 'Blazing flame.' },
+  nether_portal: { id: 'nether_portal', name: 'Nether Portal', category: 'block', maxStack: 64, placeBlock: BlockId.NETHER_PORTAL, accentColor: '#A855F7', description: 'Swirling violet gateway to the Nether.' },
 };
 
 export const ALL_ITEM_IDS = Object.keys(ITEM_DEFS) as ItemId[];
@@ -2107,6 +2124,10 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'gold_chestplate_craft', name: 'Golden Chestplate', output: { itemId: 'gold_chestplate', count: 1 }, shapeless: false, requiresTable: true, pattern: ['gold_ingot',null,'gold_ingot','gold_ingot','gold_ingot','gold_ingot','gold_ingot','gold_ingot','gold_ingot'], hint: 'Table: 8 Gold Ingots' },
   { id: 'gold_leggings_craft', name: 'Golden Leggings', output: { itemId: 'gold_leggings', count: 1 }, shapeless: false, requiresTable: true, pattern: ['gold_ingot','gold_ingot','gold_ingot','gold_ingot',null,'gold_ingot','gold_ingot',null,'gold_ingot'], hint: 'Table: 7 Gold Ingots' },
   { id: 'gold_boots_craft', name: 'Golden Boots', output: { itemId: 'gold_boots', count: 1 }, shapeless: false, requiresTable: true, pattern: ['gold_ingot',null,'gold_ingot','gold_ingot',null,'gold_ingot',null,null,null], hint: 'Table: 4 Gold Ingots' },
+  // Fire, Flint & Steel & Nether Portal Recipes
+  { id: 'flint_from_gravel', name: 'Flint', output: { itemId: 'flint', count: 1 }, shapeless: true, requiresTable: false, pattern: ['gravel'], hint: '1 Gravel' },
+  { id: 'flint_and_steel_craft', name: 'Flint and Steel', output: { itemId: 'flint_and_steel', count: 1 }, shapeless: true, requiresTable: false, pattern: ['iron_ingot', 'flint'], hint: 'Iron Ingot + Flint' },
+  { id: 'obsidian_craft', name: 'Obsidian (x2)', output: { itemId: 'obsidian', count: 2 }, shapeless: true, requiresTable: false, pattern: ['basalt', 'magma_block'], hint: 'Basalt + Magma Block' },
 ];
 
 export const SHELTER_BLOCK_IDS = new Set<BlockId>([

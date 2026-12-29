@@ -7,6 +7,7 @@ import {
   Feather,
   Moon,
   Package,
+  Sparkles,
   Sun,
   Sunrise,
   Terminal,
@@ -25,12 +26,14 @@ import { SettlementType } from '../game/world';
 
 interface CommandBarProps {
   isFlying: boolean;
+  isCreative: boolean;
   onTeleportBiome: (biome: BiomeType) => void;
   onTeleportSettlement: (type: SettlementType) => void;
   onGiveItem: (itemId: ItemId, count?: number) => void;
   onSetTime: (preset: TimePreset) => void;
   onSetWeather: (weather: WeatherType) => void;
   onToggleFly: (forceState?: boolean) => void;
+  onSetCreative: (enabled?: boolean) => void;
   onClose: () => void;
 }
 
@@ -162,6 +165,9 @@ const SETTLEMENT_OPTIONS: Array<{
 ];
 
 const COMMAND_LIST = [
+  { cmd: '/creative', desc: 'Enable Creative mode (fly, instant break, infinite items)', hint: 'on · off' },
+  { cmd: '/survival', desc: 'Switch back to Survival mode', hint: 'Survival' },
+  { cmd: '/gamemode', desc: 'creative · survival', hint: 'Switch mode' },
   { cmd: '/give', desc: 'Get any block, ore, sword, armor or item', hint: 'Search all items' },
   { cmd: '/tp', desc: 'Teleport to a village, castle or biome', hint: 'Tap to pick' },
   { cmd: '/fly', desc: 'Toggle flying like Minecraft', hint: 'on · off · toggle' },
@@ -171,12 +177,14 @@ const COMMAND_LIST = [
 
 export const CommandBar: React.FC<CommandBarProps> = ({
   isFlying,
+  isCreative,
   onTeleportBiome,
   onTeleportSettlement,
   onGiveItem,
   onSetTime,
   onSetWeather,
   onToggleFly,
+  onSetCreative,
   onClose,
 }) => {
   const [input, setInput] = useState('');
@@ -197,12 +205,18 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   const isTimeStage = lower === '/time' || lower.startsWith('/time ');
   const isWeatherStage = lower === '/weather' || lower.startsWith('/weather ');
   const isFlyStage = lower === '/fly' || lower.startsWith('/fly ');
+  const isCreativeStage = lower === '/creative' || lower.startsWith('/creative ');
+  const isSurvivalStage = lower === '/survival' || lower.startsWith('/survival ');
+  const isGamemodeStage = lower === '/gamemode' || lower.startsWith('/gamemode ');
   const showCommandSuggestions =
     !isTpStage &&
     !isGiveStage &&
     !isTimeStage &&
     !isWeatherStage &&
     !isFlyStage &&
+    !isCreativeStage &&
+    !isSurvivalStage &&
+    !isGamemodeStage &&
     trimmed.startsWith('/');
 
   const matchingCommands = showCommandSuggestions
@@ -269,7 +283,43 @@ export const CommandBar: React.FC<CommandBarProps> = ({
     ? flyOptions.filter((o) => (flyFilter ? o.label.includes(flyFilter) : true))
     : [];
 
+  const creativeFilter = isCreativeStage ? lower.slice(9).trim() : '';
+  const gamemodeFilter = isGamemodeStage ? lower.slice(9).trim() : '';
+  const gamemodeOptions = [
+    {
+      id: 'creative',
+      label: 'creative',
+      desc: 'Fly, instant break, infinite items & all-item Bag catalog',
+      state: true,
+    },
+    {
+      id: 'survival',
+      label: 'survival',
+      desc: 'Health, hunger, drowning, normal mining & crafting',
+      state: false,
+    },
+  ];
+  const matchingCreativeOptions = isCreativeStage
+    ? [
+        { id: 'on', label: 'on', desc: 'Enable Creative mode', state: true },
+        { id: 'off', label: 'off', desc: 'Return to Survival mode', state: false },
+      ].filter((o) => (creativeFilter ? o.label.includes(creativeFilter) : true))
+    : [];
+  const matchingGamemodeOptions = isGamemodeStage
+    ? gamemodeOptions.filter((o) =>
+        gamemodeFilter ? o.label.includes(gamemodeFilter) : true
+      )
+    : [];
+
   const selectCommand = (cmd: string) => {
+    if (cmd === '/creative') {
+      handlePickCreative(true);
+      return;
+    }
+    if (cmd === '/survival') {
+      handlePickCreative(false);
+      return;
+    }
     setInput(`${cmd} `);
     inputRef.current?.focus();
   };
@@ -304,14 +354,62 @@ export const CommandBar: React.FC<CommandBarProps> = ({
     onClose();
   };
 
+  const handlePickCreative = (state?: boolean) => {
+    onSetCreative(state);
+    onClose();
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (showCommandSuggestions && matchingCommands.length === 1) {
-      if (matchingCommands[0].cmd === '/fly') {
+      const only = matchingCommands[0].cmd;
+      if (only === '/fly') {
         handlePickFly();
         return;
       }
-      selectCommand(matchingCommands[0].cmd);
+      if (only === '/creative') {
+        handlePickCreative(true);
+        return;
+      }
+      if (only === '/survival') {
+        handlePickCreative(false);
+        return;
+      }
+      selectCommand(only);
+      return;
+    }
+    if (isSurvivalStage) {
+      handlePickCreative(false);
+      return;
+    }
+    if (isCreativeStage) {
+      if (!creativeFilter || creativeFilter === 'on' || creativeFilter === 'true' || creativeFilter === '1') {
+        handlePickCreative(true);
+      } else if (creativeFilter === 'off' || creativeFilter === 'false' || creativeFilter === '0') {
+        handlePickCreative(false);
+      } else if (creativeFilter === 'toggle') {
+        handlePickCreative();
+      } else if (matchingCreativeOptions.length === 1) {
+        handlePickCreative(matchingCreativeOptions[0].state);
+      }
+      return;
+    }
+    if (isGamemodeStage) {
+      if (
+        gamemodeFilter === 'creative' ||
+        gamemodeFilter === 'c' ||
+        gamemodeFilter === '1'
+      ) {
+        handlePickCreative(true);
+      } else if (
+        gamemodeFilter === 'survival' ||
+        gamemodeFilter === 's' ||
+        gamemodeFilter === '0'
+      ) {
+        handlePickCreative(false);
+      } else if (matchingGamemodeOptions.length === 1) {
+        handlePickCreative(matchingGamemodeOptions[0].state);
+      }
       return;
     }
     if (isFlyStage) {
@@ -400,7 +498,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
                 onClose();
               }
             }}
-            placeholder="Try /give diamond_sword, /tp village, /fly..."
+            placeholder="Try /creative, /survival, /give, /tp, /fly..."
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
@@ -433,7 +531,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
         {!trimmed && (
           <div className="px-3 py-2 text-[11px] text-[#8E98A8] flex items-center justify-between gap-2">
             <span>
-              Type <span className="font-mono text-[#F2B138]">/</span> for /give, /tp, /fly, /time, /weather
+              Type <span className="font-mono text-[#F2B138]">/</span> for /creative, /give, /tp, /fly, /time, /weather
             </span>
             <button
               type="button"
@@ -690,6 +788,45 @@ export const CommandBar: React.FC<CommandBarProps> = ({
                 Try: /fly, /fly on, /fly off
               </div>
             )}
+          </div>
+        )}
+        {(isCreativeStage || isGamemodeStage || isSurvivalStage) && (
+          <div className="p-1.5 flex flex-col gap-1 max-h-56 overflow-y-auto">
+            <div className="px-2 pt-0.5 pb-1 text-[10px] font-mono uppercase tracking-wider text-[#8E98A8] flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1.5">
+                <Sparkles className="w-3 h-3 text-[#FFE536]" />
+                <span>Game Mode</span>
+              </div>
+              <span className={isCreative ? 'text-[#FFE536]' : 'text-[#7CD168]'}>
+                Currently {isCreative ? 'CREATIVE' : 'SURVIVAL'}
+              </span>
+            </div>
+            {(isCreativeStage ? matchingCreativeOptions : gamemodeOptions).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => handlePickCreative(opt.state)}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#1D222B] hover:bg-[#28313F] border text-left cursor-pointer transition-colors ${
+                  isCreative === opt.state
+                    ? 'border-[#FFE536]'
+                    : 'border-[#343C4B] hover:border-[#FFE536]'
+                }`}
+              >
+                <div className="flex items-center gap-2 shrink-0">
+                  <Sparkles
+                    className={`w-3.5 h-3.5 ${
+                      opt.state ? 'text-[#FFE536]' : 'text-[#7CD168]'
+                    }`}
+                  />
+                  <span className="font-mono text-xs font-bold text-[#F4F1EA]">
+                    {isCreativeStage ? `/creative ${opt.label}` : `/gamemode ${opt.label}`}
+                  </span>
+                </div>
+                <span className="text-[11px] text-[#9BA5B4] text-right">
+                  {opt.desc}
+                </span>
+              </button>
+            ))}
           </div>
         )}
       </div>

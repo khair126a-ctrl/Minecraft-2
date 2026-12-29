@@ -5,6 +5,16 @@ import { BiomeType, BLOCK_DEFS, BlockId, NullableSlot } from './types';
 export const CHUNK_SIZE = 16;
 export const WORLD_Y = 48;
 export const WATER_Y = 12;
+export const NETHER_CENTER_X = 20000;
+export const NETHER_CENTER_Z = 20000;
+export const NETHER_HALF_SPAN = 900;
+
+export function isInNetherCoords(x: number, z: number): boolean {
+  return (
+    Math.abs(x - NETHER_CENTER_X) < NETHER_HALF_SPAN &&
+    Math.abs(z - NETHER_CENTER_Z) < NETHER_HALF_SPAN
+  );
+}
 
 export type SettlementType =
   | 'village'
@@ -574,11 +584,11 @@ export class VoxelWorld {
       const ridge = 1 - Math.abs(this.nHeight.fbm(x * 0.03 + 3.7, z * 0.03 - 6.1, 2) * 2 - 1);
       rawHeight = 15.6 + Math.pow(ridge, 1.3) * 10.5 + detail * 0.7;
     } else if (biome === 15) {
-      // Deep Ocean: broad, deep ocean floor (depth 4..8 blocks below WATER_Y=12)
+      // Deep Ocean: broad, deep ocean floor (depth 7..10 blocks below WATER_Y=12)
       const trench = this.nHeight.fbm(x * 0.032 + 12.1, z * 0.032 - 8.4, 2);
-      const reefBump = this.nOre.value2D(x * 0.09, z * 0.09) > 0.68 ? 1.8 : 0;
-      const shoreBlend = Math.min(1, Math.max(0, (oceanField - 0.545) / 0.06));
-      const oceanBed = 4.2 + trench * 3.2 + reefBump;
+      const reefBump = this.nOre.value2D(x * 0.09, z * 0.09) > 0.7 ? 1.4 : 0;
+      const shoreBlend = Math.min(1, Math.max(0, (oceanField - 0.545) / 0.05));
+      const oceanBed = 1.6 + trench * 2.1 + reefBump;
       rawHeight = 12.2 * (1 - shoreBlend) + oceanBed * shoreBlend;
     }
 
@@ -619,6 +629,7 @@ export class VoxelWorld {
   }
 
   public getBiomeAt(x: number, z: number): BiomeType {
+    if (isInNetherCoords(x, z)) return 'Volcanic Basalt';
     const { biome } = this.sampleRawClimate(Math.floor(x), Math.floor(z));
     if (biome === 1) return 'Mountain';
     if (biome === 2) return 'Sandy Cove';
@@ -845,6 +856,58 @@ export class VoxelWorld {
     const data = new Uint8Array(CHUNK_SIZE * WORLD_Y * CHUNK_SIZE);
     const startX = cx * CHUNK_SIZE;
     const startZ = cz * CHUNK_SIZE;
+
+    // Dedicated Nether dimension terrain around (NETHER_CENTER_X, NETHER_CENTER_Z)
+    if (isInNetherCoords(startX + 8, startZ + 8)) {
+      for (let lz = 0; lz < CHUNK_SIZE; lz++) {
+        const z = startZ + lz;
+        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+          const x = startX + lx;
+          const distCenter = Math.hypot(x - NETHER_CENTER_X, z - NETHER_CENTER_Z);
+          const hills = this.nHeight.fbm(x * 0.032 + 4.1, z * 0.032 - 6.7, 3);
+          const crag = this.nOre.value2D(x * 0.14, z * 0.14);
+          let surfaceY = Math.round(11 + hills * 7 + (crag > 0.72 ? 2 : 0));
+          // Keep arrival clearing flat around portal spawn
+          if (distCenter < 11) surfaceY = 12;
+          surfaceY = Math.max(4, Math.min(24, surfaceY));
+
+          for (let y = 0; y <= surfaceY; y++) {
+            let block = BlockId.NETHERRACK;
+            if (y === 0) {
+              block = BlockId.OBSIDIAN;
+            } else if (y === surfaceY && distCenter >= 10) {
+              const patch = this.nOre.value2D(x * 0.19 + 8.3, z * 0.19 - 3.1);
+              block =
+                patch > 0.84
+                  ? BlockId.MAGMA_BLOCK
+                  : patch > 0.68
+                    ? BlockId.BASALT
+                    : patch > 0.61
+                      ? BlockId.NETHER_BRICKS
+                      : BlockId.NETHERRACK;
+            } else if (y <= 3) {
+              block = crag > 0.5 ? BlockId.BASALT : BlockId.OBSIDIAN;
+            }
+            data[this.localIdx(lx, y, lz)] = block;
+          }
+
+          // Scattered glowing glowstone clusters & occasional basalt spires
+          if (distCenter > 10 && surfaceY + 4 < WORLD_Y) {
+            const roll = this.nTree.hash(x * 19 + 3, z * 29 - 5);
+            if (roll > 0.994) {
+              const h = roll > 0.998 ? 4 : 3;
+              for (let dy = 1; dy <= h; dy++) {
+                data[this.localIdx(lx, surfaceY + dy, lz)] =
+                  dy === h ? BlockId.GLOWSTONE : BlockId.BASALT;
+              }
+            } else if (roll > 0.985 && roll <= 0.988) {
+              data[this.localIdx(lx, surfaceY + 1, lz)] = BlockId.FIRE;
+            }
+          }
+        }
+      }
+      return data;
+    }
 
     // 1. Base terrain strata & water
     for (let lz = 0; lz < CHUNK_SIZE; lz++) {
@@ -2707,12 +2770,46 @@ export class VoxelWorld {
             blockId === BlockId.RED_POPPY ||
             blockId === BlockId.WHITE_DAISY ||
             blockId === BlockId.WHEAT_CROP ||
-            blockId === BlockId.LANTERN
+            blockId === BlockId.LANTERN ||
+            blockId === BlockId.FIRE
           ) {
-            if (blockId === BlockId.LANTERN) {
+            if (blockId === BlockId.LANTERN || blockId === BlockId.FIRE) {
               torches.push({ x, y, z });
             }
             pushCrossPlant(x, y, z, getBlockTile(blockId, 'side'));
+            continue;
+          }
+
+          if (blockId === BlockId.NETHER_PORTAL) {
+            torches.push({ x, y, z });
+            const hasObsOrPortalX =
+              fastGet(x - 1, y, z) === BlockId.OBSIDIAN ||
+              fastGet(x + 1, y, z) === BlockId.OBSIDIAN ||
+              fastGet(x - 1, y, z) === BlockId.NETHER_PORTAL ||
+              fastGet(x + 1, y, z) === BlockId.NETHER_PORTAL;
+            if (hasObsOrPortalX) {
+              // Plane parallel to X axis
+              pushFace(
+                true,
+                x, y, z,
+                [[0, 0, 0.5], [1, 0, 0.5], [1, 1, 0.5], [0, 1, 0.5]],
+                [0, 0, 1],
+                TileIndex.NETHER_PORTAL,
+                [1, 1, 1, 1],
+                1.35
+              );
+            } else {
+              // Plane parallel to Z axis
+              pushFace(
+                true,
+                x, y, z,
+                [[0.5, 0, 0], [0.5, 0, 1], [0.5, 1, 1], [0.5, 1, 0]],
+                [1, 0, 0],
+                TileIndex.NETHER_PORTAL,
+                [1, 1, 1, 1],
+                1.35
+              );
+            }
             continue;
           }
 

@@ -477,6 +477,7 @@ export const BBS_HELD_ITEMS: Array<{ id: ItemId | null; label: string }> = [
   { id: 'sea_lantern', label: 'Sea Lantern' },
   { id: 'magma_block', label: 'Magma Block' },
   { id: 'coral_block', label: 'Coral Block' },
+  { id: 'flint_and_steel', label: 'Flint & Steel' },
 ];
 
 export const BBS_PROP_BLOCK_PRESETS: Array<{ id: BlockId; label: string }> = [
@@ -571,6 +572,8 @@ export const BBS_PROP_BLOCK_PRESETS: Array<{ id: BlockId; label: string }> = [
   { id: BlockId.RED_MUSHROOM_BLOCK, label: 'Red Shroom' },
   { id: BlockId.BROWN_MUSHROOM_BLOCK, label: 'Brn Shroom' },
   { id: BlockId.MUSHROOM_STEM, label: 'Shroom Stm' },
+  { id: BlockId.FIRE, label: 'Fire' },
+  { id: BlockId.NETHER_PORTAL, label: 'Nether Prtl' },
 ];
 
 export function makeBbsId(prefix: string): string {

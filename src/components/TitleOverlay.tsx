@@ -29,7 +29,7 @@ interface TitleOverlayProps {
 }
 
 const MC_BUTTON_CLASS =
-  'w-full py-2.5 sm:py-3 px-4 bg-[#C6C6C6] hover:bg-[#D8D8D8] active:bg-[#AEAEAE] text-[#1E1E1E] font-mono font-black text-sm sm:text-base tracking-wide border-t-[3px] border-l-[3px] border-t-[#FFFFFF] border-l-[#FFFFFF] border-b-[3px] border-r-[3px] border-b-[#555555] border-r-[#555555] outline outline-2 outline-[#141414] shadow-[0_3px_0_rgba(0,0,0,0.45)] active:translate-y-px transition-colors cursor-pointer select-none';
+  'w-full py-2 sm:py-2.5 px-4 bg-[#C6C6C6] hover:bg-[#D8D8D8] active:bg-[#AEAEAE] text-[#1E1E1E] font-mono font-black text-sm sm:text-base tracking-wide border-t-[3px] border-l-[3px] border-t-[#FFFFFF] border-l-[#FFFFFF] border-b-[3px] border-r-[3px] border-b-[#555555] border-r-[#555555] shadow-[0_0_0_2px_#141414,0_4px_0_rgba(0,0,0,0.45)] active:translate-y-px transition-colors cursor-pointer select-none';
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   seed,
@@ -133,59 +133,72 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         )}
       </div>
 
-      {/* Center Stage: Minecraft 2 Logo + Classic Gray Menu Stack + Live 3D Player */}
-      <div className="relative flex w-full max-w-5xl flex-1 items-center justify-center">
-        <div className="flex w-full max-w-md flex-col items-center pointer-events-auto">
-          {/* Beveled Minecraft 2 Logo Header */}
-          <div className={`relative flex flex-col items-center ${compactHeight ? 'mb-3' : 'mb-5'}`}>
-            <div className="relative">
-              <h1
-                className={`font-black uppercase tracking-[0.06em] text-[#D8D8D8] leading-none text-center ${
-                  compactHeight ? 'text-4xl' : 'text-5xl sm:text-6xl'
-                }`}
+      {/* Center Stage: Clean Non-Overlapping Minecraft 2 Menu + Live 3D Player */}
+      <div className="flex w-full max-w-5xl flex-1 min-h-0 flex-col items-center justify-center overflow-y-auto px-2 py-1">
+        {/* Beveled Minecraft 2 Logo Header */}
+        <div className={`relative flex flex-col items-center shrink-0 ${compactHeight ? 'mb-2' : 'mb-4'}`}>
+          <div className="relative inline-block">
+            <h1
+              className={`font-black uppercase tracking-[0.06em] text-[#D8D8D8] leading-none text-center ${
+                compactHeight ? 'text-3xl sm:text-4xl' : 'text-4xl sm:text-6xl'
+              }`}
+              style={{
+                textShadow:
+                  '0 4px 0 #3E3E3E, 0 7px 0 #1A1A1A, 2px 2px 0 #2B2B2B, -2px -2px 0 #141414, 2px -2px 0 #141414, -2px 2px 0 #141414',
+              }}
+            >
+              Minecraft{' '}
+              <span
+                className="text-[#F2B138]"
                 style={{
                   textShadow:
-                    '0 5px 0 #3E3E3E, 0 8px 0 #1A1A1A, 3px 3px 0 #2B2B2B, -2px -2px 0 #141414, 2px -2px 0 #141414, -2px 2px 0 #141414',
+                    '0 4px 0 #6A4409, 0 7px 0 #2B1B04, 2px 2px 0 #1A1A1A, -2px -2px 0 #141414',
                 }}
               >
-                Minecraft{' '}
-                <span
-                  className="text-[#F2B138]"
-                  style={{
-                    textShadow:
-                      '0 5px 0 #6A4409, 0 8px 0 #2B1B04, 2px 2px 0 #1A1A1A, -2px -2px 0 #141414',
-                  }}
-                >
-                  2
-                </span>
-              </h1>
-              {/* Classic Yellow Splash Text */}
-              <div
-                className="pointer-events-none absolute -bottom-2 -right-3 sm:-right-7 -rotate-12 font-mono text-xs sm:text-sm font-black text-[#FFE536] whitespace-nowrap animate-pulse"
-                style={{ textShadow: '2px 2px 0 #3F3F00' }}
-              >
-                Now with Oceans!
-              </div>
-            </div>
-
-            {/* Animated Creator Badge (kept as requested) */}
-            <div className="mt-4">
-              <div className="gtx-credit-badge inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0E1117]/92 border border-[#F2B138]/55">
-                <span className="gtx-credit-spark inline-block w-2 h-2 rotate-45 bg-[#F2B138] shrink-0" />
-                <span className="text-[11px] font-extrabold tracking-[0.12em] uppercase gtx-credit-text">
-                  Made by ForGTXgaming
-                </span>
-                <span className="gtx-credit-spark inline-block w-2 h-2 rotate-45 bg-[#56D8FF] shrink-0" />
-              </div>
+                2
+              </span>
+            </h1>
+            {/* Classic Yellow Splash Text — tucked neatly beside title without overlapping badge */}
+            <div
+              className={`pointer-events-none font-mono font-black text-[#FFE536] whitespace-nowrap animate-pulse ${
+                compactHeight
+                  ? 'hidden'
+                  : 'absolute -top-2 -right-3 sm:-right-8 rotate-12 text-xs sm:text-sm'
+              }`}
+              style={{ textShadow: '2px 2px 0 #3F3F00' }}
+            >
+              Nether &amp; Deep Oceans!
             </div>
           </div>
 
+          {/* Animated Creator Badge (kept as requested) */}
+          <div className={compactHeight ? 'mt-1.5' : 'mt-3'}>
+            <div className="gtx-credit-badge inline-flex items-center gap-2 px-3 py-0.5 sm:py-1 rounded-full bg-[#0E1117]/92 border border-[#F2B138]/55">
+              <span className="gtx-credit-spark inline-block w-1.5 h-1.5 rotate-45 bg-[#F2B138] shrink-0" />
+              <span className="text-[10px] sm:text-[11px] font-extrabold tracking-[0.12em] uppercase gtx-credit-text">
+                Made by ForGTXgaming
+              </span>
+              <span className="gtx-credit-spark inline-block w-1.5 h-1.5 rotate-45 bg-[#56D8FF] shrink-0" />
+            </div>
+          </div>
+        </div>
+
+        {/* Non-overlapping side-by-side menu buttons & 3D player preview */}
+        <div
+          className={`flex w-full items-center justify-center ${
+            compactHeight ? 'flex-row gap-5' : 'flex-col @xl:flex-row gap-4 @xl:gap-10'
+          }`}
+        >
           {/* Classic Minecraft Menu Buttons (ONLY real features!) */}
-          <div className={`flex w-full max-w-[300px] flex-col ${compactHeight ? 'gap-2' : 'gap-2.5'}`}>
+          <div
+            className={`pointer-events-auto flex w-full max-w-[270px] sm:max-w-[290px] flex-col shrink-0 ${
+              compactHeight ? 'gap-1.5' : 'gap-2.5'
+            }`}
+          >
             <button
               type="button"
               onClick={() => setWorldsOpen(true)}
-              className={MC_BUTTON_CLASS}
+              className={`${MC_BUTTON_CLASS} ${compactHeight ? '!py-1.5 !text-xs' : ''}`}
             >
               Play
             </button>
@@ -193,7 +206,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             <button
               type="button"
               onClick={onOpenModCreator}
-              className={MC_BUTTON_CLASS}
+              className={`${MC_BUTTON_CLASS} ${compactHeight ? '!py-1.5 !text-xs' : ''}`}
             >
               Mod Creator
             </button>
@@ -201,7 +214,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             <button
               type="button"
               onClick={onOpenSkinEditor}
-              className={MC_BUTTON_CLASS}
+              className={`${MC_BUTTON_CLASS} ${compactHeight ? '!py-1.5 !text-xs' : ''}`}
             >
               Skin Editor
             </button>
@@ -209,7 +222,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             <button
               type="button"
               onClick={onOpenSettings}
-              className={MC_BUTTON_CLASS}
+              className={`${MC_BUTTON_CLASS} ${compactHeight ? '!py-1.5 !text-xs' : ''}`}
             >
               Settings
             </button>
@@ -218,7 +231,9 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               <button
                 type="button"
                 disabled={importingFilm}
-                className={`${MC_BUTTON_CLASS} !text-xs sm:!text-sm !py-2 !bg-[#B5C6C9] hover:!bg-[#C8DAE0]`}
+                className={`${MC_BUTTON_CLASS} ${
+                  compactHeight ? '!py-1 !text-[11px]' : '!text-xs sm:!text-sm !py-2'
+                } !bg-[#B5C6C9] hover:!bg-[#C8DAE0]`}
               >
                 {importingFilm ? 'Importing…' : 'Import Film (.bm2)'}
               </button>
@@ -233,7 +248,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
             {importStatus && (
               <div
-                className={`mt-1 text-[11px] font-mono font-bold px-2.5 py-1.5 text-center border-2 ${
+                className={`mt-0.5 text-[11px] font-mono font-bold px-2.5 py-1 text-center border-2 ${
                   importStatus.ok
                     ? 'bg-[#1D351A]/95 border-[#5B9A47] text-[#B8FF9E]'
                     : 'bg-[#3A1619]/95 border-[#E45252] text-[#FFD5D5]'
@@ -243,26 +258,26 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               </div>
             )}
           </div>
-        </div>
 
-        {/* Right: Live 3D Player Character Preview (matching attached Minecraft menu reference) */}
-        <div className="pointer-events-auto hidden md:flex flex-col items-center absolute right-2 lg:right-8 bottom-4">
-          <div className="mb-1 px-2.5 py-0.5 bg-black/55 font-mono text-[11px] font-bold text-[#F4F1EA]">
-            Player
+          {/* Dedicated Right Column: Live 3D Player Character Preview */}
+          <div className="pointer-events-auto hidden @lg:flex flex-col items-center shrink-0">
+            <div className="mb-1 px-2.5 py-0.5 bg-black/60 font-mono text-[11px] font-bold text-[#F4F1EA]">
+              Player
+            </div>
+            <CharacterPreview3D
+              className={compactHeight ? 'w-32 h-36' : 'w-40 h-52 lg:w-44 lg:h-60'}
+              cameraDistance={5.2}
+              autoRotate
+              interactive
+            />
+            <button
+              type="button"
+              onClick={onOpenSkinEditor}
+              className="mt-1 px-3 py-1 bg-[#C6C6C6] hover:bg-[#D8D8D8] text-[#1E1E1E] font-mono text-[11px] font-bold border-t-2 border-l-2 border-t-[#FFF] border-l-[#FFF] border-b-2 border-r-2 border-b-[#555] border-r-[#555] shadow-[0_0_0_2px_#141414] cursor-pointer"
+            >
+              Edit Skin
+            </button>
           </div>
-          <CharacterPreview3D
-            className="w-40 h-56 lg:w-48 lg:h-64"
-            cameraDistance={5.1}
-            autoRotate
-            interactive
-          />
-          <button
-            type="button"
-            onClick={onOpenSkinEditor}
-            className="mt-1 px-3 py-1 bg-[#C6C6C6] hover:bg-[#D8D8D8] text-[#1E1E1E] font-mono text-[11px] font-bold border-t-2 border-l-2 border-t-[#FFF] border-l-[#FFF] border-b-2 border-r-2 border-b-[#555] border-r-[#555] outline outline-2 outline-[#141414] cursor-pointer"
-          >
-            Edit Skin
-          </button>
         </div>
       </div>
 

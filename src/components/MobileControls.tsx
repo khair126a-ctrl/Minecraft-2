@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import { ArrowDown, ArrowUp, Box, Pickaxe, Zap } from 'lucide-react';
+import { CustomControlLayout } from '../game/storage';
 
 interface MobileControlsProps {
   rotatedLandscape: boolean;
@@ -11,6 +12,7 @@ interface MobileControlsProps {
   swapControls?: boolean;
   showSprintButton?: boolean;
   autoSprint?: boolean;
+  customControlLayout?: CustomControlLayout;
   onMove: (x: number, y: number, sprint: boolean) => void;
   onLookDelta: (dx: number, dy: number) => void;
   onMineChange: (active: boolean) => void;
@@ -46,6 +48,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   swapControls = false,
   showSprintButton = true,
   autoSprint = false,
+  customControlLayout,
   onMove,
   onLookDelta,
   onMineChange,
@@ -556,15 +559,24 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           mouseMode.current = 'joy';
           updateJoystickFromPoint(e.clientX, e.clientY);
         }}
-        style={{
-          ...(swapControls
-            ? { right: 'max(14px, var(--sa-right))' }
-            : { left: 'max(14px, var(--sa-left))' }),
-          bottom: 'max(12px, var(--sa-bottom))',
-          opacity: controlOpacity,
-          transform: `scale(${controlScale})`,
-          transformOrigin: swapControls ? 'bottom right' : 'bottom left',
-        }}
+        style={
+          customControlLayout?.joy
+            ? {
+                left: `${customControlLayout.joy.x}%`,
+                top: `${customControlLayout.joy.y}%`,
+                opacity: controlOpacity,
+                transform: `translate(-50%, -50%) scale(${controlScale})`,
+              }
+            : {
+                ...(swapControls
+                  ? { right: 'max(14px, var(--sa-right))' }
+                  : { left: 'max(14px, var(--sa-left))' }),
+                bottom: 'max(12px, var(--sa-bottom))',
+                opacity: controlOpacity,
+                transform: `scale(${controlScale})`,
+                transformOrigin: swapControls ? 'bottom right' : 'bottom left',
+              }
+        }
         className="absolute z-20 w-22 h-22 @3xl:w-26 @3xl:h-26 rounded-full bg-[#121418]/55 border-2 border-[#3C4352] flex items-center justify-center touch-none select-none"
       >
         <div
@@ -580,25 +592,44 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       <div
         ref={actionClusterRef}
         data-no-ui-sound="true"
-        style={{
-          ...(swapControls
-            ? { left: 'max(14px, var(--sa-left))' }
-            : { right: 'max(14px, var(--sa-right))' }),
-          bottom: 'max(12px, var(--sa-bottom))',
-          opacity: controlOpacity,
-          transform: `scale(${controlScale})`,
-          transformOrigin: swapControls ? 'bottom left' : 'bottom right',
-        }}
+        style={
+          customControlLayout
+            ? {
+                inset: 0,
+                opacity: controlOpacity,
+                pointerEvents: 'none',
+              }
+            : {
+                ...(swapControls
+                  ? { left: 'max(14px, var(--sa-left))' }
+                  : { right: 'max(14px, var(--sa-right))' }),
+                bottom: 'max(12px, var(--sa-bottom))',
+                opacity: controlOpacity,
+                transform: `scale(${controlScale})`,
+                transformOrigin: swapControls ? 'bottom left' : 'bottom right',
+              }
+        }
         className={`absolute z-20 flex flex-col gap-1.5 touch-none select-none ${
           swapControls ? 'items-start' : 'items-end'
         }`}
       >
-        <div className="flex items-center gap-1.5">
+        <div className={customControlLayout ? 'contents' : 'flex items-center gap-1.5'}>
           {showSprintButton && !autoSprint && (
             <button
               ref={sprintBtnRef}
               type="button"
               tabIndex={-1}
+              style={
+                customControlLayout?.sprint
+                  ? {
+                      position: 'absolute',
+                      left: `${customControlLayout.sprint.x}%`,
+                      top: `${customControlLayout.sprint.y}%`,
+                      transform: `translate(-50%, -50%) scale(${controlScale})`,
+                      pointerEvents: 'auto',
+                    }
+                  : undefined
+              }
               onMouseDown={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -625,6 +656,17 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             ref={crouchBtnRef}
             type="button"
             tabIndex={-1}
+            style={
+              customControlLayout?.crouch
+                ? {
+                    position: 'absolute',
+                    left: `${customControlLayout.crouch.x}%`,
+                    top: `${customControlLayout.crouch.y}%`,
+                    transform: `translate(-50%, -50%) scale(${controlScale})`,
+                    pointerEvents: 'auto',
+                  }
+                : undefined
+            }
             onMouseDown={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -658,6 +700,17 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             ref={placeBtnRef}
             type="button"
             tabIndex={-1}
+            style={
+              customControlLayout?.place
+                ? {
+                    position: 'absolute',
+                    left: `${customControlLayout.place.x}%`,
+                    top: `${customControlLayout.place.y}%`,
+                    transform: `translate(-50%, -50%) scale(${controlScale})`,
+                    pointerEvents: 'auto',
+                  }
+                : undefined
+            }
             onMouseDown={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -675,11 +728,22 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className={customControlLayout ? 'contents' : 'flex items-center gap-1.5'}>
           <button
             ref={mineBtnRef}
             type="button"
             tabIndex={-1}
+            style={
+              customControlLayout?.mine
+                ? {
+                    position: 'absolute',
+                    left: `${customControlLayout.mine.x}%`,
+                    top: `${customControlLayout.mine.y}%`,
+                    transform: `translate(-50%, -50%) scale(${controlScale})`,
+                    pointerEvents: 'auto',
+                  }
+                : undefined
+            }
             onMouseDown={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -701,6 +765,17 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             ref={jumpBtnRef}
             type="button"
             tabIndex={-1}
+            style={
+              customControlLayout?.jump
+                ? {
+                    position: 'absolute',
+                    left: `${customControlLayout.jump.x}%`,
+                    top: `${customControlLayout.jump.y}%`,
+                    transform: `translate(-50%, -50%) scale(${controlScale})`,
+                    pointerEvents: 'auto',
+                  }
+                : undefined
+            }
             onMouseDown={(e) => {
               e.preventDefault();
               e.stopPropagation();

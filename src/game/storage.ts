@@ -2,12 +2,16 @@ import { ChallengeGoals, NullableSlot } from './types';
 
 export type ResolutionScale = 'fast' | 'balanced' | 'high';
 
+export type ControlButtonId = 'joy' | 'jump' | 'mine' | 'place' | 'crouch' | 'sprint';
+export type CustomControlLayout = Partial<Record<ControlButtonId, { x: number; y: number }>>;
+
 export interface PerformanceSettings {
   renderDistance: number; // 2..8 chunks
   shadows: boolean;
   resolutionScale: ResolutionScale;
   lookSensitivity: number; // 0.4..2.2
   fov: number; // 50..120 degrees
+  gamma: number; // 0.4..1.35 brightness/exposure multiplier (darker default)
   autoJump: boolean;
   showPovButton: boolean;
   shaderPreset: string;
@@ -19,6 +23,7 @@ export interface PerformanceSettings {
   swapControls: boolean;
   autoSprint: boolean;
   showSprintButton: boolean;
+  customControlLayout?: CustomControlLayout;
 }
 
 export interface SavedWorldRecord {
@@ -31,6 +36,7 @@ export interface SavedWorldRecord {
   pitch: number;
   dayElapsed: number;
   endlessMode: boolean;
+  isCreative?: boolean;
   health?: number;
   hunger?: number;
   goals: ChallengeGoals;
@@ -68,6 +74,7 @@ export function getDefaultSettings(): PerformanceSettings {
     resolutionScale: 'high',
     lookSensitivity: 1.0,
     fov: 70,
+    gamma: 0.76,
     autoJump: false,
     showPovButton: false,
     shaderPreset: 'default',
@@ -78,6 +85,7 @@ export function getDefaultSettings(): PerformanceSettings {
     swapControls: false,
     autoSprint: false,
     showSprintButton: true,
+    customControlLayout: undefined,
   };
 }
 
@@ -137,6 +145,10 @@ export function loadPerformanceSettings(): PerformanceSettings {
         50,
         Math.min(120, Math.round(Number(parsed.fov ?? defaults.fov)))
       ),
+      gamma: Math.max(
+        0.4,
+        Math.min(1.35, Number(parsed.gamma ?? defaults.gamma))
+      ),
       autoJump:
         typeof parsed.autoJump === 'boolean' ? parsed.autoJump : defaults.autoJump,
       showPovButton:
@@ -171,6 +183,10 @@ export function loadPerformanceSettings(): PerformanceSettings {
         typeof parsed.showSprintButton === 'boolean'
           ? parsed.showSprintButton
           : defaults.showSprintButton,
+      customControlLayout:
+        parsed.customControlLayout && typeof parsed.customControlLayout === 'object'
+          ? parsed.customControlLayout
+          : undefined,
     };
   } catch {
     return defaults;

@@ -123,6 +123,11 @@ export const GameHud: React.FC<GameHudProps> = ({
               <span>{hud.timePhaseLabel}</span>
             </div>
             <div className="flex items-center gap-1.5">
+              {hud.isCreative && (
+                <span className="text-[10px] @3xl:text-[11px] font-mono font-bold text-[#FFE536]">
+                  CREATIVE
+                </span>
+              )}
               {hud.isFlying && (
                 <span className="inline-flex items-center gap-0.5 text-[10px] @3xl:text-[11px] font-mono font-bold text-[#74D4FF]">
                   <Feather className="w-3 h-3" />
@@ -139,13 +144,18 @@ export const GameHud: React.FC<GameHudProps> = ({
                   WATER
                 </span>
               )}
+              {hud.inNether && (
+                <span className="text-[10px] font-mono font-bold text-[#FF7B47]">
+                  NETHER
+                </span>
+              )}
               {hud.armorDefense > 0 && (
                 <span className="inline-flex items-center gap-0.5 text-[10px] @3xl:text-[11px] font-mono font-bold text-[#4CE0D2] tabular-nums">
                   <Shield className="w-3 h-3" />
                   {hud.armorDefense}
                 </span>
               )}
-              {!hud.endlessMode && (
+              {!hud.endlessMode && !hud.isCreative && (
                 <span className="text-[#9BA5B4]">
                   {goalsExpanded ? (
                     <ChevronUp className="w-3.5 h-3.5" />
@@ -164,13 +174,13 @@ export const GameHud: React.FC<GameHudProps> = ({
             </span>
           </div>
 
-          {!hud.endlessMode && !goalsExpanded && (
+          {!hud.endlessMode && !hud.isCreative && !goalsExpanded && (
             <div className="text-[10px] font-mono text-[#7CD168] mt-0.5 tabular-nums">
               Goals: {completedCount}/4
             </div>
           )}
 
-          {!hud.endlessMode && goalsExpanded && (
+          {!hud.endlessMode && !hud.isCreative && goalsExpanded && (
             <div className="grid grid-cols-2 @3xl:grid-cols-1 gap-x-3 gap-y-1 mt-1.5 pt-1.5 border-t border-[#282D37]">
               {goalItems.map((item) => {
                 const done = item.cur >= item.target;
@@ -374,62 +384,94 @@ export const GameHud: React.FC<GameHudProps> = ({
           )}
         </div>
 
-        {/* Classic Minecraft Health & Hunger Bars */}
-        <div className="flex items-center justify-between gap-4 px-1">
-          {/* Health Hearts (0..20) */}
-          <div className="flex items-center gap-0.5" aria-label={`Health ${hud.health}/${hud.maxHealth}`}>
-            {Array.from({ length: 10 }, (_, i) => {
-              const val = hud.health - i * 2;
-              const state = val >= 2 ? 'full' : val === 1 ? 'half' : 'empty';
-              return (
-                <svg key={i} viewBox="0 0 9 9" className="w-3.5 h-3.5 @3xl:w-4 @3xl:h-4 drop-shadow-[0_1px_0_rgba(0,0,0,0.9)]">
-                  <path
-                    d="M1 2h2V1h1v1h1V1h1v1h2v3H7v1H6v1H5v1H4V7H3V6H2V5H1V2z"
-                    fill="#1E1E1E"
-                  />
-                  {state === 'full' && (
-                    <path
-                      d="M2 2h1v1h2V2h1v1h1v2H6v1H5v1H4V6H3V5H2V2z"
-                      fill="#E52626"
-                    />
-                  )}
-                  {state === 'half' && (
-                    <path d="M2 2h1v1h1.5v4H4V6H3V5H2V2z" fill="#E52626" />
-                  )}
-                  {state !== 'empty' && (
-                    <rect x="2" y="2" width="1" height="1" fill="#FFB0B0" />
-                  )}
-                </svg>
-              );
-            })}
+        {/* Classic Minecraft Oxygen Bubbles (visible underwater or refilling in Survival) */}
+        {!hud.isCreative && (hud.isUnderwater || hud.air < hud.maxAir) && (
+          <div className="flex w-full max-w-[330px] justify-end px-1 -mb-0.5">
+            <div className="flex items-center gap-0.5 flex-row-reverse" aria-label={`Air ${hud.air}/${hud.maxAir}`}>
+              {Array.from({ length: hud.maxAir }, (_, i) => {
+                const full = i < hud.air;
+                return (
+                  <svg
+                    key={i}
+                    viewBox="0 0 9 9"
+                    className={`w-3.5 h-3.5 @3xl:w-4 @3xl:h-4 drop-shadow-[0_1px_0_rgba(0,0,0,0.9)] ${
+                      full ? '' : 'opacity-30'
+                    }`}
+                  >
+                    {full ? (
+                      <>
+                        <circle cx="4.5" cy="4.5" r="3.4" fill="#1E5EA8" stroke="#0C2240" strokeWidth="1" />
+                        <circle cx="4.5" cy="4.5" r="2.2" fill="#4DB8FF" />
+                        <rect x="3" y="2.6" width="1.4" height="1.4" fill="#FFFFFF" />
+                      </>
+                    ) : (
+                      <circle cx="4.5" cy="4.5" r="2.8" fill="none" stroke="#9BD6FF" strokeWidth="0.9" strokeDasharray="1.5 1.5" />
+                    )}
+                  </svg>
+                );
+              })}
+            </div>
           </div>
+        )}
 
-          {/* Hunger Drumsticks (0..20) */}
-          <div className="flex items-center gap-0.5 flex-row-reverse" aria-label={`Hunger ${hud.hunger}/${hud.maxHunger}`}>
-            {Array.from({ length: 10 }, (_, i) => {
-              const val = hud.hunger - i * 2;
-              const state = val >= 2 ? 'full' : val === 1 ? 'half' : 'empty';
-              return (
-                <svg key={i} viewBox="0 0 9 9" className="w-3.5 h-3.5 @3xl:w-4 @3xl:h-4 drop-shadow-[0_1px_0_rgba(0,0,0,0.9)]">
-                  <path
-                    d="M4 1h3v1h1v3H7v1H5v1H3v1H2V7H1V6h1V5h1V3h1V1z"
-                    fill="#1E1E1E"
-                  />
-                  <rect x="2" y="6" width="1" height="1" fill="#E8DCC8" />
-                  {state === 'full' && (
-                    <path d="M4 2h3v3H5v1H4V5H3V3h1V2z" fill="#B86B27" />
-                  )}
-                  {state === 'half' && (
-                    <path d="M4 2h1.5v4H4V5H3V3h1V2z" fill="#B86B27" />
-                  )}
-                  {state !== 'empty' && (
-                    <rect x="4" y="2" width="1" height="1" fill="#E6A15C" />
-                  )}
-                </svg>
-              );
-            })}
+        {/* Classic Minecraft Health & Hunger Bars (hidden in Creative Mode) */}
+        {!hud.isCreative && (
+          <div className="flex items-center justify-between gap-4 px-1">
+            {/* Health Hearts (0..20) */}
+            <div className="flex items-center gap-0.5" aria-label={`Health ${hud.health}/${hud.maxHealth}`}>
+              {Array.from({ length: 10 }, (_, i) => {
+                const val = hud.health - i * 2;
+                const state = val >= 2 ? 'full' : val === 1 ? 'half' : 'empty';
+                return (
+                  <svg key={i} viewBox="0 0 9 9" className="w-3.5 h-3.5 @3xl:w-4 @3xl:h-4 drop-shadow-[0_1px_0_rgba(0,0,0,0.9)]">
+                    <path
+                      d="M1 2h2V1h1v1h1V1h1v1h2v3H7v1H6v1H5v1H4V7H3V6H2V5H1V2z"
+                      fill="#1E1E1E"
+                    />
+                    {state === 'full' && (
+                      <path
+                        d="M2 2h1v1h2V2h1v1h1v2H6v1H5v1H4V6H3V5H2V2z"
+                        fill="#E52626"
+                      />
+                    )}
+                    {state === 'half' && (
+                      <path d="M2 2h1v1h1.5v4H4V6H3V5H2V2z" fill="#E52626" />
+                    )}
+                    {state !== 'empty' && (
+                      <rect x="2" y="2" width="1" height="1" fill="#FFB0B0" />
+                    )}
+                  </svg>
+                );
+              })}
+            </div>
+
+            {/* Hunger Drumsticks (0..20) */}
+            <div className="flex items-center gap-0.5 flex-row-reverse" aria-label={`Hunger ${hud.hunger}/${hud.maxHunger}`}>
+              {Array.from({ length: 10 }, (_, i) => {
+                const val = hud.hunger - i * 2;
+                const state = val >= 2 ? 'full' : val === 1 ? 'half' : 'empty';
+                return (
+                  <svg key={i} viewBox="0 0 9 9" className="w-3.5 h-3.5 @3xl:w-4 @3xl:h-4 drop-shadow-[0_1px_0_rgba(0,0,0,0.9)]">
+                    <path
+                      d="M4 1h3v1h1v3H7v1H5v1H3v1H2V7H1V6h1V5h1V3h1V1z"
+                      fill="#1E1E1E"
+                    />
+                    <rect x="2" y="6" width="1" height="1" fill="#E8DCC8" />
+                    {state === 'full' && (
+                      <path d="M4 2h3v3H5v1H4V5H3V3h1V2z" fill="#B86B27" />
+                    )}
+                    {state === 'half' && (
+                      <path d="M4 2h1.5v4H4V5H3V3h1V2z" fill="#B86B27" />
+                    )}
+                    {state !== 'empty' && (
+                      <rect x="4" y="2" width="1" height="1" fill="#E6A15C" />
+                    )}
+                  </svg>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
 
         <div className="pointer-events-auto flex items-center gap-1.5">
           <div className="flex items-center gap-1 @3xl:gap-1.5 p-1 @3xl:p-2 rounded-xl bg-[#121418]/90 border border-[#363C48] shadow-2xl">

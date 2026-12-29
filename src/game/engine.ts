@@ -62,6 +62,9 @@ import {
   BED_DIR_VECTORS,
   CHUNK_SIZE,
   chunkKey,
+  isInNetherCoords,
+  NETHER_CENTER_X,
+  NETHER_CENTER_Z,
   parseChunkKey,
   SettlementType,
   VoxelHit,
@@ -240,6 +243,10 @@ export class VoxelGameEngine {
   private lastWTapMs = 0;
   private wSprintLatched = false;
   private drownTimer = 0;
+  private lastAirBubbles = 10;
+  private fireDamageTimer = 0;
+  private portalCooldown = 0;
+  private lastOverworldPos: [number, number, number] = [8, 18, 8];
   private starveTimer = 0;
   private regenTimer = 0;
   private sprintExhaustTimer = 0;
@@ -294,6 +301,8 @@ export class VoxelGameEngine {
   private onGround = false;
   private canFly = false;
   private isFlying = false;
+  private isCreative = false;
+  private creativeBreakCooldown = 0;
   private lastSpaceTapMs = 0;
   private lastTouchJumpTapMs = 0;
   private wasInWater = false;
@@ -470,7 +479,7 @@ export class VoxelGameEngine {
     this.isSoftwareGl = this.detectSoftwareContext(this.renderer.getContext());
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = this.settings.gamma ?? 0.76;
     this.renderer.setPixelRatio(this.resolvePixelRatio());
     this.renderer.setSize(
       this.container.clientWidth || window.innerWidth,
@@ -531,10 +540,10 @@ export class VoxelGameEngine {
     // Warm/cool outdoor lighting rig with rich directional relief so PBR normals pop
     this.scene.add(new THREE.AmbientLight(0xdcebff, 0.2));
 
-    this.hemiLight = new THREE.HemisphereLight(0xa8deff, 0x4f4738, 0.92);
+    this.hemiLight = new THREE.HemisphereLight(0xa8deff, 0x3f392c, 0.56);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff1cf, 2.15);
+    this.sunLight = new THREE.DirectionalLight(0xfff1cf, 1.48);
     this.sunLight.castShadow = !this.isSoftwareGl && this.settings.shadows;
     const shadowRes = 1024;
     this.sunLight.shadow.mapSize.width = shadowRes;
@@ -763,10 +772,10 @@ export class VoxelGameEngine {
       normalMap: this.pbrAtlases.normal,
       normalScale: new THREE.Vector2(0.5, 0.5),
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.92,
       roughness: 0.14,
       metalness: 0.08,
-      envMapIntensity: 0.85,
+      envMapIntensity: 0.75,
       vertexColors: true,
       side: THREE.DoubleSide,
       depthWrite: false,
@@ -927,11 +936,14 @@ export class VoxelGameEngine {
       this.showToast(`Texture Pack: ${pack.name}`, 1.8);
     }
 
-    if (shaderChanged) {
+    const gammaChanged = prev.gamma !== next.gamma;
+    if (shaderChanged || gammaChanged) {
       const sh = getShaderPreset(next.shaderPreset);
       this.renderer.domElement.style.filter = sh.cssFilter;
-      this.renderer.toneMappingExposure = sh.exposure;
-      this.showToast(`Shader: ${sh.name}`, 1.8);
+      this.renderer.toneMappingExposure = sh.exposure * (next.gamma ?? 0.76);
+      if (shaderChanged) {
+        this.showToast(`Shader: ${sh.name}`, 1.8);
+      }
     } else if (this.renderer.domElement.style.filter === '') {
       const sh = getShaderPreset(next.shaderPreset);
       this.renderer.domElement.style.filter = sh.cssFilter;
@@ -1035,6 +1047,8 @@ export class VoxelGameEngine {
     this.playerVel.set(0, 0, 0);
     this.canFly = false;
     this.isFlying = false;
+    this.isCreative = false;
+    this.creativeBreakCooldown = 0;
     this.lastSpaceTapMs = 0;
     this.lastTouchJumpTapMs = 0;
     this.health = this.maxHealth;
@@ -1108,8 +1122,10 @@ export class VoxelGameEngine {
     this.prevPlayerPos.set(safeX, safeY, safeZ);
     this.physicsAccum = 0;
     this.playerVel.set(0, 0, 0);
-    this.canFly = false;
+    this.isCreative = Boolean(record.isCreative);
+    this.canFly = this.isCreative;
     this.isFlying = false;
+    this.creativeBreakCooldown = 0;
     this.lastSpaceTapMs = 0;
     this.lastTouchJumpTapMs = 0;
     const rYaw = Number.isFinite(record.yaw) ? record.yaw : -0.35;
@@ -1194,6 +1210,7 @@ export class VoxelGameEngine {
         pitch: this.pitch,
         dayElapsed: this.dayElapsed,
         endlessMode: this.endlessMode,
+        isCreative: this.isCreative,
         goals: { ...this.goals },
         selectedHotbarIndex: inv.selectedHotbarIndex,
         hotbar: inv.hotbar,
@@ -1417,6 +1434,7 @@ export class VoxelGameEngine {
   }
 
   private tryEatHeldFood(): boolean {
+    if (this.isCreative) return false;
     if (this.eatCooldown > 0) return false;
     const held = this.inventory.getHeldItem();
     if (!held) return false;
@@ -1446,7 +1464,7 @@ export class VoxelGameEngine {
   }
 
   private applyPlayerDamage(amount: number, reason: string): void {
-    if (this.isFlying || amount <= 0) return;
+    if (this.isCreative || this.isFlying || amount <= 0) return;
     const rounded = Math.max(1, Math.round(amount));
     this.health = Math.max(0, this.health - rounded);
     soundEngine.playLand(BlockId.STONE, Math.min(18, 8 + rounded * 1.6));
@@ -1629,7 +1647,7 @@ export class VoxelGameEngine {
 
   public toggleFly(forceState?: boolean): void {
     const next = forceState !== undefined ? forceState : !this.isFlying;
-    this.canFly = next;
+    this.canFly = this.isCreative ? true : next;
     this.isFlying = next;
     this.playerVel.y = 0;
     this.lastSpaceTapMs = 0;
@@ -1647,6 +1665,37 @@ export class VoxelGameEngine {
         : 'Fly disabled',
       2.8
     );
+    this.emitHud();
+  }
+
+  public setCreativeMode(enabled?: boolean): void {
+    const next = enabled !== undefined ? enabled : !this.isCreative;
+    this.isCreative = next;
+    this.creativeBreakCooldown = 0;
+    if (next) {
+      this.canFly = true;
+      this.health = this.maxHealth;
+      this.hunger = this.maxHunger;
+      this.drownTimer = 0;
+      this.lastAirBubbles = 10;
+      this.fireDamageTimer = 0;
+      this.starveTimer = 0;
+      this.regenTimer = 0;
+      this.sprintExhaustTimer = 0;
+      this.trackingFall = false;
+      soundEngine.playUiClick(1.3, 0.1);
+      this.showToast(
+        'Creative Mode ON · Instant break · Infinite items · Double-tap Jump to fly',
+        3.2
+      );
+    } else {
+      this.canFly = false;
+      this.isFlying = false;
+      this.playerVel.y = Math.min(0, this.playerVel.y);
+      this.touchCrouchActive = false;
+      soundEngine.playUiClick(0.86, 0.1);
+      this.showToast('Survival Mode ON', 2.2);
+    }
     this.emitHud();
   }
 
@@ -2956,12 +3005,12 @@ export class VoxelGameEngine {
       _cCloudTarget.copy(_cCloudSunset).lerp(_cCloudDay, t);
       sunGlowStrength = 0.8 + t * 0.2;
       this.sunLight.color.copy(_cSunSunset).lerp(_cSunWarm, t);
-      this.sunLight.intensity = 1.55 + t * 0.6;
+      this.sunLight.intensity = 1.05 + t * 0.43;
       this.hemiLight.color.copy(_cSunSunset).lerp(_cHemiSkyDay, t);
       this.hemiLight.groundColor.copy(_cHemiGndDusk).lerp(_cHemiGndDay, t);
-      this.hemiLight.intensity = 0.72 + t * 0.2;
+      this.hemiLight.intensity = 0.44 + t * 0.14;
     } else if (progress < 0.50) {
-      // Bright Day
+      // Day (balanced slightly darker lighting)
       const t = (progress - 0.16) / 0.34;
       _cFogTarget.copy(_cSkyMorning).lerp(_cSkyNoon, t);
       _cZenithTarget.copy(_cSkyMorningZenith).lerp(_cSkyNoonZenith, t);
@@ -2969,10 +3018,10 @@ export class VoxelGameEngine {
       _cCloudTarget.copy(_cCloudDay);
       sunGlowStrength = 1.0;
       this.sunLight.color.copy(_cSunWarm);
-      this.sunLight.intensity = 2.15;
+      this.sunLight.intensity = 1.48;
       this.hemiLight.color.copy(_cHemiSkyDay);
       this.hemiLight.groundColor.copy(_cHemiGndDay);
-      this.hemiLight.intensity = 0.92;
+      this.hemiLight.intensity = 0.56;
     } else if (progress < 0.62) {
       // Sunset into twilight
       const t = (progress - 0.50) / 0.12;
@@ -2988,10 +3037,10 @@ export class VoxelGameEngine {
       }
       sunGlowStrength = Math.max(0, 1.0 - t * 0.85);
       this.sunLight.color.copy(_cSunWarm).lerp(_cSunSunset, t);
-      this.sunLight.intensity = 1.8 - t * 1.0;
+      this.sunLight.intensity = 1.25 - t * 0.72;
       this.hemiLight.color.copy(_cHemiSkyDay).lerp(_cHemiSkyDusk, t * 0.75);
       this.hemiLight.groundColor.copy(_cHemiGndDay).lerp(_cHemiGndDusk, t);
-      this.hemiLight.intensity = 0.74 - t * 0.34;
+      this.hemiLight.intensity = 0.48 - t * 0.22;
       nightStarOpacity = Math.max(0, (t - 0.55) / 0.45) * 0.55;
     } else if (progress < 0.90) {
       // Full Night (moonlit so terrain & mobs remain readable)
@@ -3007,10 +3056,10 @@ export class VoxelGameEngine {
       _cCloudTarget.copy(_cCloudNight);
       sunGlowStrength = 0;
       this.sunLight.color.copy(_cSunNight);
-      this.sunLight.intensity = 0.46;
+      this.sunLight.intensity = 0.32;
       this.hemiLight.color.copy(_cHemiSkyDusk).lerp(_cHemiSkyNight, nightMid);
       this.hemiLight.groundColor.copy(_cHemiGndNight);
-      this.hemiLight.intensity = 0.38;
+      this.hemiLight.intensity = 0.26;
       nightStarOpacity = 0.55 + nightMid * 0.4;
     } else {
       // Dawn
@@ -3021,10 +3070,10 @@ export class VoxelGameEngine {
       _cCloudTarget.copy(_cCloudNight).lerp(_cCloudSunset, t);
       sunGlowStrength = t * 0.75;
       this.sunLight.color.copy(_cSunDusk).lerp(_cSunSunset, t);
-      this.sunLight.intensity = 0.48 + t * 0.72;
+      this.sunLight.intensity = 0.34 + t * 0.54;
       this.hemiLight.color.copy(_cHemiSkyDusk).lerp(_cSunSunset, t * 0.5);
       this.hemiLight.groundColor.copy(_cHemiGndNight).lerp(_cHemiGndDusk, t);
-      this.hemiLight.intensity = 0.38 + t * 0.22;
+      this.hemiLight.intensity = 0.26 + t * 0.18;
       nightStarOpacity = Math.max(0, (1 - t) * 0.55);
     }
 
@@ -3052,7 +3101,7 @@ export class VoxelGameEngine {
     const wetFactor = this.mode !== 'title' ? this.weatherIntensity : 0;
     const rainReflect = Math.min(1, wetFactor * (1 + shader.wetBoost));
 
-    this.renderer.toneMappingExposure = shader.exposure;
+    this.renderer.toneMappingExposure = shader.exposure * (this.settings.gamma ?? 0.76);
     if (this.renderer.domElement.style.filter !== shader.cssFilter) {
       this.renderer.domElement.style.filter = shader.cssFilter;
     }
@@ -3108,12 +3157,38 @@ export class VoxelGameEngine {
     this.starField.visible = nightStarOpacity > 0.02;
 
     if (this.isUnderwater) {
-      _cFogTarget.set('#14588c');
+      _cFogTarget.set('#0a2f56');
       (this.scene.background as THREE.Color).copy(_cFogTarget);
       if (this.scene.fog instanceof THREE.Fog) {
         this.scene.fog.color.copy(_cFogTarget);
-        this.scene.fog.near = 2.5;
-        this.scene.fog.far = 26;
+        this.scene.fog.near = 1.5;
+        this.scene.fog.far = 18;
+      }
+      return;
+    }
+
+    // Crimson dark atmosphere when inside the Nether dimension
+    if (isInNetherCoords(this.playerPos.x, this.playerPos.z)) {
+      _cFogTarget.set('#3A0D0E');
+      _cZenithTarget.set('#1E0607');
+      this.sunLight.color.set('#FF6B42');
+      this.sunLight.intensity = 0.72;
+      this.hemiLight.color.set('#B83D2A');
+      this.hemiLight.groundColor.set('#260908');
+      this.hemiLight.intensity = 0.58;
+      this.sunDisc.visible = false;
+      this.starField.visible = false;
+      if (this.cloudMat) this.cloudMat.opacity = 0;
+      if (this.skyUniforms) {
+        this.skyUniforms.uTopColor.value.copy(_cZenithTarget);
+        this.skyUniforms.uHorizonColor.value.copy(_cFogTarget);
+        this.skyUniforms.uSunStrength.value = 0;
+      }
+      (this.scene.background as THREE.Color).copy(_cFogTarget);
+      if (this.scene.fog instanceof THREE.Fog) {
+        this.scene.fog.color.copy(_cFogTarget);
+        this.scene.fog.near = 6;
+        this.scene.fog.far = Math.max(26, this.settings.renderDistance * CHUNK_SIZE * 0.75);
       }
       return;
     }
@@ -3242,7 +3317,7 @@ export class VoxelGameEngine {
     const wantsSprint =
       !crouching &&
       movingForward &&
-      (this.hunger > 3 || this.isFlying) &&
+      (this.hunger > 3 || this.isFlying || this.isCreative) &&
       (this.keys.has('ShiftLeft') ||
         this.keys.has('ShiftRight') ||
         this.touchSprint ||
@@ -3534,23 +3609,85 @@ export class VoxelGameEngine {
     } else if (this.trackingFall) {
       const fallDist = this.fallPeakY - this.playerPos.y;
       this.trackingFall = false;
-      if (!inWater && !this.isFlying && fallDist > 3.6) {
+      if (!inWater && !this.isFlying && !this.isCreative && fallDist > 3.6) {
         const armorMult = 1 - Math.min(0.75, this.inventory.getArmorDefense() * 0.035);
         const dmg = Math.floor((fallDist - 3.0) * armorMult);
         if (dmg > 0) this.applyPlayerDamage(dmg, 'Fall');
       }
     }
 
-    // Health & Hunger survival simulation
-    if (this.mode === 'playing' && !this.isFlying) {
+    // Portal cooldown & Nether Portal warp check
+    if (this.portalCooldown > 0) this.portalCooldown = Math.max(0, this.portalCooldown - dt);
+    if (this.mode === 'playing') {
+      const feetBlock = this.world.getBlock(
+        Math.floor(this.playerPos.x),
+        Math.floor(this.playerPos.y + 0.4),
+        Math.floor(this.playerPos.z)
+      );
+      const bodyBlock = this.world.getBlock(
+        Math.floor(this.playerPos.x),
+        Math.floor(this.playerPos.y + 1.1),
+        Math.floor(this.playerPos.z)
+      );
+      if ((feetBlock === BlockId.NETHER_PORTAL || bodyBlock === BlockId.NETHER_PORTAL) && this.portalCooldown <= 0) {
+        this.portalCooldown = 2.4;
+        if (isInNetherCoords(this.playerPos.x, this.playerPos.z)) {
+          // Return to Overworld
+          this.playerPos.set(
+            this.lastOverworldPos[0],
+            this.lastOverworldPos[1],
+            this.lastOverworldPos[2]
+          );
+          this.playerVel.set(0, 0, 0);
+          this.lastStreamChunkX = Number.NaN;
+          this.lastStreamChunkZ = Number.NaN;
+          this.showToast('Returned to the Overworld', 2.2);
+          soundEngine.playBell(true);
+          this.emitHud();
+        } else {
+          // Save Overworld position and enter the Nether with a lit return portal!
+          this.lastOverworldPos = [this.playerPos.x, this.playerPos.y + 0.5, this.playerPos.z];
+          this.playerPos.set(NETHER_CENTER_X + 0.5, 13.1, NETHER_CENTER_Z + 3.5);
+          this.playerVel.set(0, 0, 0);
+          this.lastStreamChunkX = Number.NaN;
+          this.lastStreamChunkZ = Number.NaN;
+          this.ensureNetherReturnPortal(NETHER_CENTER_X, 13, NETHER_CENTER_Z);
+          this.showToast('Entered the Nether!', 2.4);
+          soundEngine.playBell(false);
+          this.emitHud();
+        }
+      }
+
+      // Light contact damage from Fire
+      if (!this.isCreative && !this.isFlying && (feetBlock === BlockId.FIRE || bodyBlock === BlockId.FIRE)) {
+        this.fireDamageTimer += dt;
+        if (this.fireDamageTimer >= 0.85) {
+          this.fireDamageTimer = 0;
+          this.applyPlayerDamage(1, 'Fire');
+        }
+      } else {
+        this.fireDamageTimer = 0;
+      }
+    }
+
+    // Health, Air Bubbles & Hunger survival simulation
+    if (this.mode === 'playing' && !this.isCreative && !this.isFlying) {
       if (this.isUnderwater) {
         this.drownTimer += dt;
         if (this.drownTimer >= 12) {
           this.drownTimer = 10.8;
           this.applyPlayerDamage(2, 'Drowning');
         }
-      } else {
-        this.drownTimer = 0;
+      } else if (this.drownTimer > 0) {
+        this.drownTimer = Math.max(0, this.drownTimer - dt * 6);
+      }
+      const curAir =
+        this.isUnderwater || this.drownTimer > 0.01
+          ? Math.max(0, Math.ceil(10 - (this.drownTimer / 12) * 10))
+          : 10;
+      if (curAir !== this.lastAirBubbles) {
+        this.lastAirBubbles = curAir;
+        this.emitHud();
       }
 
       if (this.isSprinting && horizSpeed > 1.2) {
@@ -3902,41 +4039,57 @@ export class VoxelGameEngine {
       this.miningProgress = 0;
     }
 
+    if (this.creativeBreakCooldown > 0) {
+      this.creativeBreakCooldown = Math.max(0, this.creativeBreakCooldown - dt);
+    }
+
     if (this.mouseLeftDown || this.touchMineDown) {
       const def = BLOCK_DEFS[hit.blockId];
       if (!def) return;
-      const held = this.inventory.getHeldItem();
-      let speedMult = 1;
-      if (held) {
-        const itemDef = ITEM_DEFS[held.itemId];
-        const toolKind: ToolKind = itemDef?.toolKind ?? 'none';
-        if (toolKind !== 'none' && toolKind === def.preferredTool) {
-          speedMult = itemDef?.speedMultiplier ?? 1;
+
+      if (this.isCreative) {
+        this.crackBox.visible = false;
+        this.miningProgress = 0;
+        if (this.creativeBreakCooldown <= 0) {
+          this.swingTimer = 0.85;
+          this.breakBlockAt(hit);
+          this.creativeBreakCooldown = 0.2;
+        }
+      } else {
+        const held = this.inventory.getHeldItem();
+        let speedMult = 1;
+        if (held) {
+          const itemDef = ITEM_DEFS[held.itemId];
+          const toolKind: ToolKind = itemDef?.toolKind ?? 'none';
+          if (toolKind !== 'none' && toolKind === def.preferredTool) {
+            speedMult = itemDef?.speedMultiplier ?? 1;
+          }
+        }
+
+        if (this.swingTimer <= 0.05) this.swingTimer = 0.85;
+
+        if (this.hitSoundCooldown <= 0) {
+          soundEngine.playHit(hit.blockId);
+          this.spawnBlockParticles(hit.bx, hit.by, hit.bz, hit.blockId, 3);
+          this.hitSoundCooldown = 0.22;
+        }
+
+        const breakDuration = Math.max(0.12, def.hardness / speedMult);
+        this.miningProgress += dt / breakDuration;
+
+        const stage = Math.min(5, Math.floor(this.miningProgress * 6));
+        this.crackMaterial.map = this.crackTextures[stage];
+        this.crackBox.position.set(hit.bx + 0.5, hit.by + 0.5, hit.bz + 0.5);
+        this.crackBox.visible = true;
+
+        if (this.miningProgress >= 1) {
+          this.breakBlockAt(hit);
+          this.miningProgress = 0;
+          this.crackBox.visible = false;
         }
       }
-
-      if (this.swingTimer <= 0.05) this.swingTimer = 0.85;
-
-      if (this.hitSoundCooldown <= 0) {
-        soundEngine.playHit(hit.blockId);
-        this.spawnBlockParticles(hit.bx, hit.by, hit.bz, hit.blockId, 3);
-        this.hitSoundCooldown = 0.22;
-      }
-
-      const breakDuration = Math.max(0.12, def.hardness / speedMult);
-      this.miningProgress += dt / breakDuration;
-
-      const stage = Math.min(5, Math.floor(this.miningProgress * 6));
-      this.crackMaterial.map = this.crackTextures[stage];
-      this.crackBox.position.set(hit.bx + 0.5, hit.by + 0.5, hit.bz + 0.5);
-      this.crackBox.visible = true;
-
-      if (this.miningProgress >= 1) {
-        this.breakBlockAt(hit);
-        this.miningProgress = 0;
-        this.crackBox.visible = false;
-      }
     } else {
+      this.creativeBreakCooldown = 0;
       this.crackBox.visible = false;
       this.miningProgress = Math.max(0, this.miningProgress - dt * 2.5);
     }
@@ -3949,9 +4102,99 @@ export class VoxelGameEngine {
         this.openChestAt(hit.bx, hit.by, hit.bz);
       } else if (hit.blockId === BlockId.BED || hit.blockId === BlockId.BED_HEAD) {
         this.sleepInBed();
+      } else if (this.inventory.getHeldItem()?.itemId === 'flint_and_steel') {
+        this.tryUseFlintAndSteel(hit);
       } else if (!this.tryEatHeldFood()) {
         this.tryPlaceBlockAt(hit);
       }
+    }
+  }
+
+  private ensureNetherReturnPortal(cx: number, floorY: number, cz: number): void {
+    // 4x5 Obsidian frame with 2x3 lit Nether Portal interior facing +Z
+    for (let dx = -1; dx <= 2; dx++) {
+      this.world.setBlock(cx + dx, floorY - 1, cz, BlockId.OBSIDIAN, true);
+      this.world.setBlock(cx + dx, floorY + 3, cz, BlockId.OBSIDIAN, true);
+    }
+    for (let dy = 0; dy <= 2; dy++) {
+      this.world.setBlock(cx - 1, floorY + dy, cz, BlockId.OBSIDIAN, true);
+      this.world.setBlock(cx + 2, floorY + dy, cz, BlockId.OBSIDIAN, true);
+      this.world.setBlock(cx, floorY + dy, cz, BlockId.NETHER_PORTAL, true);
+      this.world.setBlock(cx + 1, floorY + dy, cz, BlockId.NETHER_PORTAL, true);
+    }
+  }
+
+  private tryIgniteNetherPortalAt(sx: number, sy: number, sz: number): boolean {
+    // Check both X-aligned (axis=0) and Z-aligned (axis=1) Obsidian rectangular frames
+    for (const axis of [0, 1] as const) {
+      const dx = axis === 0 ? 1 : 0;
+      const dz = axis === 1 ? 1 : 0;
+      const getAt = (u: number, v: number) => this.world.getBlock(sx + u * dx, sy + v, sz + u * dz);
+      const isEmpty = (b: BlockId) => b === BlockId.AIR || b === BlockId.FIRE;
+      if (!isEmpty(getAt(0, 0))) continue;
+
+      // Measure horizontal span inside frame
+      let minU = 0;
+      while (minU > -12 && isEmpty(getAt(minU - 1, 0))) minU--;
+      let maxU = 0;
+      while (maxU < 12 && isEmpty(getAt(maxU + 1, 0))) maxU++;
+      const width = maxU - minU + 1;
+      if (width < 2 || width > 12) continue;
+
+      // Measure vertical span inside frame
+      let minV = 0;
+      while (minV > -12 && isEmpty(getAt(0, minV - 1))) minV--;
+      let maxV = 0;
+      while (maxV < 12 && isEmpty(getAt(0, maxV + 1))) maxV++;
+      const height = maxV - minV + 1;
+      if (height < 3 || height > 12) continue;
+
+      // Validate Obsidian border and empty interior
+      let valid = true;
+      for (let u = minU; u <= maxU && valid; u++) {
+        if (getAt(u, minV - 1) !== BlockId.OBSIDIAN || getAt(u, maxV + 1) !== BlockId.OBSIDIAN) {
+          valid = false;
+        }
+      }
+      for (let v = minV; v <= maxV && valid; v++) {
+        if (getAt(minU - 1, v) !== BlockId.OBSIDIAN || getAt(maxU + 1, v) !== BlockId.OBSIDIAN) {
+          valid = false;
+        }
+      }
+      for (let u = minU; u <= maxU && valid; u++) {
+        for (let v = minV; v <= maxV && valid; v++) {
+          if (!isEmpty(getAt(u, v))) valid = false;
+        }
+      }
+      if (!valid) continue;
+
+      // Ignite the entire portal interior!
+      for (let u = minU; u <= maxU; u++) {
+        for (let v = minV; v <= maxV; v++) {
+          this.world.setBlock(sx + u * dx, sy + v, sz + u * dz, BlockId.NETHER_PORTAL, true);
+        }
+      }
+      this.swingTimer = 0.9;
+      soundEngine.playBell(true);
+      this.showToast('Nether Portal ignited! Step inside!', 2.5);
+      this.emitHud();
+      return true;
+    }
+    return false;
+  }
+
+  private tryUseFlintAndSteel(hit: VoxelHit): void {
+    const px = hit.bx + hit.nx;
+    const py = hit.by + hit.ny;
+    const pz = hit.bz + hit.nz;
+    if (py < 0 || py >= WORLD_Y) return;
+    if (this.tryIgniteNetherPortalAt(px, py, pz)) return;
+    const existing = this.world.getBlock(px, py, pz);
+    if (existing === BlockId.AIR) {
+      this.world.setBlock(px, py, pz, BlockId.FIRE, true);
+      this.swingTimer = 0.9;
+      soundEngine.playPlace(BlockId.TORCH);
+      this.emitHud();
     }
   }
 
@@ -3977,7 +4220,7 @@ export class VoxelGameEngine {
     this.spawnBlockParticles(hit.bx, hit.by, hit.bz, brokenId, 11);
 
     const def = BLOCK_DEFS[brokenId];
-    if (def?.dropItem) {
+    if (!this.isCreative && def?.dropItem) {
       this.inventory.addItem(def.dropItem, def.dropCount);
       soundEngine.playItemPop(0.065);
       this.refreshHeldModel();
@@ -4058,7 +4301,9 @@ export class VoxelGameEngine {
       this.bbs?.recordBlockEvent('place', px, py, pz, targetExisting, placeId);
     }
 
-    this.inventory.consumeHeldItem(1);
+    if (!this.isCreative) {
+      this.inventory.consumeHeldItem(1);
+    }
     this.swingTimer = 0.9;
     soundEngine.playPlace(placeId);
     this.refreshHeldModel();
@@ -5163,12 +5408,19 @@ export class VoxelGameEngine {
       lastSavedAt: this.lastSavedAt,
       usingCraftingTable: this.usingCraftingTable,
       isFlying: this.isFlying,
+      isCreative: this.isCreative,
       isSprinting: this.isSprinting,
       isUnderwater: this.isUnderwater,
       health: this.health,
       maxHealth: this.maxHealth,
       hunger: this.hunger,
       maxHunger: this.maxHunger,
+      air:
+        this.isUnderwater || this.drownTimer > 0.01
+          ? Math.max(0, Math.ceil(10 - (this.drownTimer / 12) * 10))
+          : 10,
+      maxAir: 10,
+      inNether: isInNetherCoords(this.playerPos.x, this.playerPos.z),
       statusToast: this.statusToast,
       textureRevision: this.textureRevision,
     };

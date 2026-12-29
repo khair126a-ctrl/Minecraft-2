@@ -17,6 +17,7 @@ import {
 import { BbsStudioActions, BbsStudioOverlay } from './components/BbsStudioOverlay';
 import { ChestModal } from './components/ChestModal';
 import { CommandBar } from './components/CommandBar';
+import { ControlLayoutEditor } from './components/ControlLayoutEditor';
 import { GameHud } from './components/GameHud';
 import { GameModals } from './components/GameModals';
 import { InventoryModal } from './components/InventoryModal';
@@ -135,6 +136,7 @@ function GameShell() {
     loadPerformanceSettings()
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [controlEditorOpen, setControlEditorOpen] = useState(false);
   const [modCreatorOpen, setModCreatorOpen] = useState(false);
   const [skinEditorOpen, setSkinEditorOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -243,10 +245,11 @@ function GameShell() {
       const mode = hudModeRef.current;
       if (!engine || !mode) return;
 
-      if (settingsOpen || modCreatorOpen || skinEditorOpen) {
+      if (settingsOpen || controlEditorOpen || modCreatorOpen || skinEditorOpen) {
         if (e.code === 'Escape') {
           e.preventDefault();
-          if (settingsOpen) setSettingsOpen(false);
+          if (controlEditorOpen) setControlEditorOpen(false);
+          else if (settingsOpen) setSettingsOpen(false);
           else if (modCreatorOpen) setModCreatorOpen(false);
           else if (skinEditorOpen) setSkinEditorOpen(false);
         }
@@ -317,7 +320,7 @@ function GameShell() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [settingsOpen, modCreatorOpen, skinEditorOpen, commandOpen]);
+  }, [settingsOpen, controlEditorOpen, modCreatorOpen, skinEditorOpen, commandOpen]);
 
   const canQuickCraft = useCallback((recipe: CraftingRecipe): boolean => {
     return engineRef.current
@@ -546,6 +549,7 @@ function GameShell() {
           hud.mode === 'playing' &&
           touchControlsEnabled &&
           !settingsOpen &&
+          !controlEditorOpen &&
           !commandOpen &&
           (!bbs?.open || bbs.freeCam || bbs.recordingReplay) && (
             <MobileControls
@@ -557,6 +561,7 @@ function GameShell() {
               swapControls={settings.swapControls}
               showSprintButton={settings.showSprintButton}
               autoSprint={settings.autoSprint}
+              customControlLayout={settings.customControlLayout}
               disableLookLayer={Boolean(
                 bbs?.open &&
                   (bbs.activeTab === 'animation' || bbs.activeTab === 'props') &&
@@ -617,12 +622,14 @@ function GameShell() {
         {hud && hud.mode === 'playing' && commandOpen && (
           <CommandBar
             isFlying={hud.isFlying}
+            isCreative={hud.isCreative}
             onTeleportBiome={(biome) => engineRef.current?.teleportToBiome(biome)}
             onTeleportSettlement={(type) => engineRef.current?.teleportToSettlement(type)}
             onGiveItem={(itemId, count) => engineRef.current?.giveItem(itemId, count)}
             onSetTime={(preset) => engineRef.current?.setTimePreset(preset)}
             onSetWeather={(weather) => engineRef.current?.setWeather(weather)}
             onToggleFly={(forceState) => engineRef.current?.toggleFly(forceState)}
+            onSetCreative={(enabled) => engineRef.current?.setCreativeMode(enabled)}
             onClose={() => setCommandOpen(false)}
           />
         )}
@@ -691,7 +698,20 @@ function GameShell() {
             settings={settings}
             onChange={handleApplySettings}
             onEnterLandscape={() => void tryLockLandscape(engineRef.current)}
+            onOpenControlEditor={() => {
+              setSettingsOpen(false);
+              setControlEditorOpen(true);
+            }}
             onClose={() => setSettingsOpen(false)}
+          />
+        )}
+
+        {controlEditorOpen && (
+          <ControlLayoutEditor
+            settings={settings}
+            rotatedLandscape={isRotatedLandscape}
+            onSave={handleApplySettings}
+            onClose={() => setControlEditorOpen(false)}
           />
         )}
 

@@ -911,6 +911,10 @@ export class SteveCharacterRig {
     }
   }
 
+  public getCustomPartMesh(id: string): THREE.Mesh | null {
+    return this.customPartMeshes.find((m) => m.userData.m2sPartId === id) ?? null;
+  }
+
   public setLabel(text: string): void {
     if (text === this.currentLabel) return;
     this.currentLabel = text;

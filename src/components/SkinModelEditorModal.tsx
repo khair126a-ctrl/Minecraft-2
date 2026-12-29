@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { BbsBoneId, BbsSkinPreset } from '../game/bbsTypes';
 import { saveM2sSkinFile } from '../game/saveMedia';
 import {
@@ -30,6 +31,222 @@ const BONES: Array<{ id: BbsBoneId; label: string }> = [
 
 const PRESETS: BbsSkinPreset[] = ['steve', 'herobrine', 'builder', 'shadow', 'crimson'];
 
+const MC_SWATCHES = [
+  '#F9FFFE', '#9D9D97', '#474F52', '#1D1D21',
+  '#835432', '#B02E26', '#F9801D', '#FED83D',
+  '#80C71F', '#5E7C16', '#169C9C', '#3AB3DA',
+  '#3C44AA', '#8932B8', '#C74EBD', '#F38BAA',
+];
+
+const PX = 1 / 16;
+
+type GizmoMode = 'translate' | 'rotate' | 'scale';
+
+function hslToHex(h: number, s: number, l: number): string {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (h < 60) [r, g, b] = [c, x, 0];
+  else if (h < 120) [r, g, b] = [x, c, 0];
+  else if (h < 180) [r, g, b] = [0, c, x];
+  else if (h < 240) [r, g, b] = [0, x, c];
+  else if (h < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  const toHex = (v: number) =>
+    Math.round(Math.max(0, Math.min(255, (v + m) * 255)))
+      .toString(16)
+      .padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`.toUpperCase();
+}
+
+function hexToHsl(hex: string): { h: number; s: number; l: number } {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return { h: 0, s: 1, l: 0.5 };
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return { h: 0, s: 0, l };
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+  else if (max === g) h = ((b - r) / d + 2) * 60;
+  else h = ((r - g) / d + 4) * 60;
+  return { h, s, l };
+}
+
+interface ColorWheelProps {
+  value: string;
+  onChange: (hex: string) => void;
+}
+
+const ColorWheelPicker: React.FC<ColorWheelProps> = ({ value, onChange }) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const draggingRef = useRef(false);
+  const hsl = useMemo(() => hexToHsl(value), [value]);
+  const [lightness, setLightness] = useState(hsl.l);
+
+  useEffect(() => {
+    setLightness(hsl.l);
+  }, [value, hsl.l]);
+
+  // Draw crisp HSL color wheel canvas
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const size = canvas.width;
+    const cx = size / 2;
+    const r = size / 2 - 2;
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const dx = x - cx;
+        const dy = y - cx;
+        const dist = Math.hypot(dx, dy);
+        if (dist > r) continue;
+        const sat = Math.min(1, dist / r);
+        let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+        if (deg < 0) deg += 360;
+        const hex = hslToHex(deg, sat, lightness);
+        const idx = (y * size + x) * 4;
+        data[idx] = parseInt(hex.slice(1, 3), 16);
+        data[idx + 1] = parseInt(hex.slice(3, 5), 16);
+        data[idx + 2] = parseInt(hex.slice(5, 7), 16);
+        data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }, [lightness]);
+
+  const pickAt = useCallback(
+    (clientX: number, clientY: number) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const r = rect.width / 2 - 2;
+      const dx = clientX - cx;
+      const dy = clientY - cy;
+      const dist = Math.min(r, Math.hypot(dx, dy));
+      const sat = dist / r;
+      let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+      if (deg < 0) deg += 360;
+      onChange(hslToHex(deg, sat, lightness));
+    },
+    [lightness, onChange]
+  );
+
+  // Indicator dot coordinates inside wheel
+  const dotRad = (hsl.h * Math.PI) / 180;
+  const dotX = 50 + Math.cos(dotRad) * hsl.s * 46;
+  const dotY = 50 + Math.sin(dotRad) * hsl.s * 46;
+
+  return (
+    <div className="space-y-2 rounded-sm border border-[#333A45] bg-[#1A1E24] p-2">
+      <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#9AA5B4]">
+        <span>Color Wheel</span>
+        <span className="font-mono text-[#E5E9F0]">{value.toUpperCase()}</span>
+      </div>
+
+      <div className="flex items-center justify-center">
+        <div className="relative h-28 w-28 touch-none select-none">
+          <canvas
+            ref={canvasRef}
+            width={112}
+            height={112}
+            onPointerDown={(e) => {
+              draggingRef.current = true;
+              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+              pickAt(e.clientX, e.clientY);
+            }}
+            onPointerMove={(e) => {
+              if (!draggingRef.current) return;
+              pickAt(e.clientX, e.clientY);
+            }}
+            onPointerUp={() => {
+              draggingRef.current = false;
+            }}
+            onPointerCancel={() => {
+              draggingRef.current = false;
+            }}
+            className="h-full w-full cursor-crosshair rounded-full border border-[#4C566A]"
+          />
+          <div
+            className="pointer-events-none absolute h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_2px_rgba(0,0,0,0.9)]"
+            style={{ left: `${dotX}%`, top: `${dotY}%`, backgroundColor: value }}
+          />
+        </div>
+      </div>
+
+      {/* Lightness slider */}
+      <div className="flex items-center gap-2 text-[9px] font-bold text-[#9AA5B4]">
+        <span>Shade</span>
+        <input
+          type="range"
+          min={0.08}
+          max={0.95}
+          step={0.02}
+          value={lightness}
+          onChange={(e) => {
+            const nextL = Number(e.target.value);
+            setLightness(nextL);
+            onChange(hslToHex(hsl.h, hsl.s, nextL));
+          }}
+          className="flex-1 accent-[#3C85FF] cursor-pointer"
+        />
+      </div>
+
+      {/* Hex + native picker */}
+      <div className="flex items-center gap-1.5">
+        <input
+          type="color"
+          value={value}
+          onChange={(e) => onChange(e.target.value.toUpperCase())}
+          className="h-6 w-8 cursor-pointer border border-[#3B4252] bg-transparent p-0"
+        />
+        <input
+          type="text"
+          value={value}
+          maxLength={7}
+          onChange={(e) => {
+            const v = e.target.value.toUpperCase();
+            if (/^#[0-9A-F]{6}$/.test(v)) onChange(v);
+          }}
+          className="min-w-0 flex-1 rounded-sm border border-[#3B4252] bg-[#12151A] px-1.5 py-0.5 font-mono text-[10px] text-white"
+        />
+      </div>
+
+      {/* Classic Palette Swatches */}
+      <div className="grid grid-cols-8 gap-1 pt-0.5">
+        {MC_SWATCHES.map((swatch) => (
+          <button
+            key={swatch}
+            type="button"
+            onClick={() => onChange(swatch)}
+            title={swatch}
+            className={`h-4 w-full rounded-[2px] border cursor-pointer ${
+              value.toUpperCase() === swatch.toUpperCase()
+                ? 'border-white ring-1 ring-[#3C85FF]'
+                : 'border-[#111317]'
+            }`}
+            style={{ backgroundColor: swatch }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+};
+
 export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
   onClose,
   onApplied,
@@ -38,10 +255,17 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
     () => loadActiveSkinModel() ?? createDefaultM2sModel('Custom Skin')
   );
   const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
+  const [gizmoMode, setGizmoMode] = useState<GizmoMode>('translate');
+  const [clipboardPart, setClipboardPart] = useState<M2sModelPart | null>(null);
   const [status, setStatus] = useState('');
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const rigRef = useRef<SteveCharacterRig | null>(null);
+  const gizmoRef = useRef<TransformControls | null>(null);
+  const gizmoDraggingRef = useRef(false);
+  const selectedPartIdRef = useRef<string | null>(null);
+  selectedPartIdRef.current = selectedPartId;
+
   const camYawRef = useRef(0.45);
   const camPitchRef = useRef(0.24);
   const camDistRef = useRef(5.8);
@@ -59,12 +283,12 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
     [model.parts, selectedPartId]
   );
 
-  const flash = (msg: string) => {
+  const flash = useCallback((msg: string) => {
     setStatus(msg);
-    window.setTimeout(() => setStatus((cur) => (cur === msg ? '' : cur)), 2800);
-  };
+    window.setTimeout(() => setStatus((cur) => (cur === msg ? '' : cur)), 2600);
+  }, []);
 
-  // Setup Blockbench-style dark 3D viewport with grid + SteveCharacterRig
+  // Setup Blockbench-style dark 3D viewport with grid + SteveCharacterRig + TransformControls gizmo
   useEffect(() => {
     const host = viewportRef.current;
     if (!host) return;
@@ -104,6 +328,60 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
     rig.root.visible = true;
     scene.add(rig.root);
     rigRef.current = rig;
+
+    // Interactive 3D TransformControls gizmo for Position / Rotation / Scale tools
+    const gizmo = new TransformControls(camera, renderer.domElement);
+    gizmo.setSpace('local');
+    gizmo.setSize(0.95);
+    gizmo.enabled = false;
+    gizmo.getHelper().visible = false;
+    scene.add(gizmo.getHelper());
+    gizmoRef.current = gizmo;
+
+    const roundHalf = (v: number) => Math.round(v * 2) / 2;
+    const roundDeg = (r: number) => Math.round(THREE.MathUtils.radToDeg(r));
+
+    gizmo.addEventListener('dragging-changed', (event) => {
+      const dragging = Boolean((event as { value?: unknown }).value);
+      gizmoDraggingRef.current = dragging;
+      if (dragging) {
+        dragRef.current.active = false;
+      } else {
+        // Commit gizmo transform cleanly into React state when user releases handle
+        const obj = gizmo.object as THREE.Mesh | undefined;
+        const pid = selectedPartIdRef.current;
+        if (obj && pid) {
+          const sxMul = obj.scale.x;
+          const syMul = obj.scale.y;
+          const szMul = obj.scale.z;
+          const px = roundHalf(obj.position.x / PX);
+          const py = roundHalf(obj.position.y / PX);
+          const pz = roundHalf(obj.position.z / PX);
+          const rx = roundDeg(obj.rotation.x);
+          const ry = roundDeg(obj.rotation.y);
+          const rz = roundDeg(obj.rotation.z);
+          setModel((prev) => ({
+            ...prev,
+            parts: prev.parts.map((p) => {
+              if (p.id !== pid) return p;
+              return {
+                ...p,
+                px,
+                py,
+                pz,
+                rx,
+                ry,
+                rz,
+                sx: Math.max(0.5, roundHalf(p.sx * sxMul)),
+                sy: Math.max(0.5, roundHalf(p.sy * syMul)),
+                sz: Math.max(0.5, roundHalf(p.sz * szMul)),
+              };
+            }),
+          }));
+          obj.scale.set(1, 1, 1);
+        }
+      }
+    });
 
     const resizeObserver = new ResizeObserver(() => {
       const nw = Math.max(100, host.clientWidth || 400);
@@ -156,6 +434,9 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
     return () => {
       cancelAnimationFrame(raf);
       resizeObserver.disconnect();
+      gizmo.detach();
+      gizmo.dispose();
+      gizmoRef.current = null;
       rig.dispose();
       rigRef.current = null;
       renderer.dispose();
@@ -165,10 +446,12 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
     };
   }, []);
 
-  // Sync model changes live onto the 3D rig
+  // Sync model changes live onto the 3D rig and re-attach gizmo to the selected mesh
   useEffect(() => {
     const rig = rigRef.current;
+    const gizmo = gizmoRef.current;
     if (!rig) return;
+    if (gizmo) gizmo.detach();
     if (model.skinPngDataUrl) {
       rig.setSkin('custom', model.skinPngDataUrl, true);
     } else {
@@ -176,7 +459,23 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
     }
     rig.setSecondLayerVisible(model.secondLayerVisible);
     rig.setCustomModelParts(model.parts);
-  }, [model]);
+
+    if (gizmo && selectedPartId) {
+      const target = rig.getCustomPartMesh(selectedPartId);
+      if (target) {
+        gizmo.attach(target);
+        gizmo.setMode(gizmoMode);
+        gizmo.enabled = true;
+        gizmo.getHelper().visible = true;
+      } else {
+        gizmo.enabled = false;
+        gizmo.getHelper().visible = false;
+      }
+    } else if (gizmo) {
+      gizmo.enabled = false;
+      gizmo.getHelper().visible = false;
+    }
+  }, [model, selectedPartId, gizmoMode]);
 
   const addPart = (shape: M2sPartShape) => {
     const count = model.parts.length + 1;
@@ -210,6 +509,28 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
     }));
   };
 
+  const copySelected = () => {
+    if (!selectedPart) return;
+    setClipboardPart({ ...selectedPart });
+    flash(`Copied "${selectedPart.name}"`);
+  };
+
+  const pastePart = () => {
+    if (!clipboardPart) {
+      flash('Nothing copied yet');
+      return;
+    }
+    const copy: M2sModelPart = {
+      ...clipboardPart,
+      id: `part_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+      name: `${clipboardPart.name}_paste`,
+      px: clipboardPart.px + 2,
+    };
+    setModel((prev) => ({ ...prev, parts: [...prev.parts, copy] }));
+    setSelectedPartId(copy.id);
+    flash(`Pasted "${copy.name}"`);
+  };
+
   const duplicateSelected = () => {
     if (!selectedPart) return;
     const copy: M2sModelPart = {
@@ -220,6 +541,7 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
     };
     setModel((prev) => ({ ...prev, parts: [...prev.parts, copy] }));
     setSelectedPartId(copy.id);
+    flash(`Duplicated "${selectedPart.name}"`);
   };
 
   const deleteSelected = () => {
@@ -282,11 +604,11 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
+    if (gizmoDraggingRef.current) return;
     dragRef.current = { active: true, x: e.clientX, y: e.clientY };
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
   const onPointerMove = (e: React.PointerEvent) => {
-    if (!dragRef.current.active) return;
+    if (!dragRef.current.active || gizmoDraggingRef.current) return;
     const dx = e.clientX - dragRef.current.x;
     const dy = e.clientY - dragRef.current.y;
     dragRef.current.x = e.clientX;
@@ -302,7 +624,7 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
   };
 
   const bbBtn =
-    'rounded-sm border border-[#3B4252] bg-[#2B303A] px-2.5 py-1 text-[11px] font-semibold text-[#E5E9F0] hover:bg-[#3A414E] active:bg-[#232730] transition-colors cursor-pointer';
+    'rounded-sm border border-[#3B4252] bg-[#2B303A] px-2 py-1 text-[11px] font-semibold text-[#E5E9F0] hover:bg-[#3A414E] active:bg-[#232730] transition-colors cursor-pointer';
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-[#1E2228] text-[#DCE1E8]">
@@ -338,7 +660,7 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
             type="text"
             value={model.name}
             onChange={(e) => setModel((prev) => ({ ...prev, name: e.target.value.slice(0, 40) }))}
-            className="w-36 rounded-sm border border-[#3B4252] bg-[#181B20] px-2 py-0.5 text-xs text-white focus:border-[#3C85FF] focus:outline-none"
+            className="w-32 rounded-sm border border-[#3B4252] bg-[#181B20] px-2 py-0.5 text-xs text-white focus:border-[#3C85FF] focus:outline-none"
             placeholder="Model name"
           />
           <button
@@ -352,7 +674,7 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
             New
           </button>
           <button type="button" onClick={() => pngInputRef.current?.click()} className={bbBtn}>
-            Import PNG Skin
+            Import PNG
           </button>
           <button type="button" onClick={() => m2sInputRef.current?.click()} className={bbBtn}>
             Import .m2s
@@ -370,6 +692,47 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
           <button type="button" onClick={() => addPart('pyramid')} className={bbBtn}>
             + Pyramid
           </button>
+
+          {/* Transform Gizmo Tool Modes */}
+          <div className="flex items-center overflow-hidden rounded-sm border border-[#3B4252]">
+            {([
+              { id: 'translate', label: 'Move' },
+              { id: 'rotate', label: 'Rotate' },
+              { id: 'scale', label: 'Scale' },
+            ] as const).map((tool) => (
+              <button
+                key={tool.id}
+                type="button"
+                onClick={() => setGizmoMode(tool.id)}
+                className={`px-2 py-1 text-[11px] font-bold cursor-pointer ${
+                  gizmoMode === tool.id
+                    ? 'bg-[#3C85FF] text-white'
+                    : 'bg-[#2B303A] text-[#CBD5E1] hover:bg-[#3A414E]'
+                }`}
+              >
+                {tool.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Copy / Paste Tools */}
+          <button
+            type="button"
+            disabled={!selectedPart}
+            onClick={copySelected}
+            className={`${bbBtn} disabled:opacity-40`}
+          >
+            Copy
+          </button>
+          <button
+            type="button"
+            disabled={!clipboardPart}
+            onClick={pastePart}
+            className={`${bbBtn} disabled:opacity-40`}
+          >
+            Paste
+          </button>
+
           <button
             type="button"
             onClick={() =>
@@ -389,7 +752,7 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
             onClick={handleApplyToPlayer}
             className={`${bbBtn} !border-[#4ADE80] !bg-[#2F6F28] !text-white hover:!bg-[#3B8B32]`}
           >
-            Apply to Player
+            Apply
           </button>
           <button type="button" onClick={onClose} className={bbBtn}>
             Close
@@ -406,7 +769,7 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
       {/* 3-Pane Blockbench Workspace */}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         {/* Left Outliner */}
-        <aside className="flex max-h-40 w-full flex-col border-b border-[#111317] bg-[#21252B] md:max-h-none md:w-52 md:border-b-0 md:border-r">
+        <aside className="flex max-h-36 w-full flex-col border-b border-[#111317] bg-[#21252B] md:max-h-none md:w-52 md:border-b-0 md:border-r">
           <div className="border-b border-[#111317] px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-[#9AA5B4]">
             Base Skin Presets
           </div>
@@ -454,7 +817,7 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
           <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
             {model.parts.length === 0 ? (
               <p className="px-2 py-3 text-center text-[11px] text-[#6B7280]">
-                Click + Cube or + Pyramid to add custom model geometry.
+                Click + Cube or + Pyramid to add geometry.
               </p>
             ) : (
               model.parts.map((part) => (
@@ -489,8 +852,8 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
           onWheel={onWheel}
           className="relative min-h-[220px] flex-1 cursor-grab select-none touch-none active:cursor-grabbing"
         >
-          <div className="pointer-events-none absolute left-2 top-2 rounded-sm bg-black/55 px-2 py-0.5 font-mono text-[10px] text-[#CBD5E1]">
-            Drag to Orbit • Scroll to Zoom • Scale 1.3x
+          <div className="pointer-events-none absolute left-2 top-2 rounded-sm bg-black/60 px-2 py-0.5 font-mono text-[10px] text-[#CBD5E1]">
+            Drag to Orbit · Scroll Zoom · Gizmo: {gizmoMode.toUpperCase()}
           </div>
           {model.skinPngDataUrl && (
             <div className="pointer-events-none absolute bottom-2 left-2 flex items-center gap-2 rounded-sm bg-black/65 p-1.5 border border-[#3B4252]">
@@ -504,15 +867,17 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
           )}
         </div>
 
-        {/* Right Transform Inspector */}
-        <aside className="max-h-56 w-full overflow-y-auto border-t border-[#111317] bg-[#21252B] p-2.5 md:max-h-none md:w-64 md:border-l md:border-t-0">
+        {/* Right Transform & Color Wheel Inspector */}
+        <aside className="max-h-60 w-full overflow-y-auto border-t border-[#111317] bg-[#21252B] p-2.5 md:max-h-none md:w-68 md:border-l md:border-t-0">
           <div className="mb-2 border-b border-[#333A45] pb-1 text-[10px] font-bold uppercase tracking-wider text-[#9AA5B4]">
-            Transform Inspector
+            Transform &amp; Color Inspector
           </div>
 
           {!selectedPart ? (
             <div className="space-y-2 py-4 text-center text-[11px] text-[#7D8590]">
-              <p>Select a cube or pyramid in the Outliner to edit its position, rotation, size &amp; color.</p>
+              <p>
+                Select or add a cube/pyramid to use the 3D Move/Rotate/Scale gizmo, Copy/Paste, and Color Wheel.
+              </p>
               <p className="text-[10px] text-[#60A5FA]">
                 Supports standard 64×64 and legacy 64×32 Minecraft PNG skins with 2nd Layer overlay!
               </p>
@@ -528,9 +893,17 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
                 />
                 <button
                   type="button"
+                  onClick={copySelected}
+                  className={bbBtn}
+                  title="Copy part"
+                >
+                  Copy
+                </button>
+                <button
+                  type="button"
                   onClick={duplicateSelected}
                   className={bbBtn}
-                  title="Duplicate"
+                  title="Duplicate part"
                 >
                   Dup
                 </button>
@@ -538,7 +911,7 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
                   type="button"
                   onClick={deleteSelected}
                   className={`${bbBtn} !bg-[#7F1D1D] !text-white`}
-                  title="Delete"
+                  title="Delete part"
                 >
                   Del
                 </button>
@@ -582,7 +955,7 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
                     ? 'Position (px)'
                     : group === 'rot'
                       ? 'Rotation (deg)'
-                      : 'Size (px)';
+                      : 'Scale / Size (px)';
                 const keys =
                   group === 'pos'
                     ? (['px', 'py', 'pz'] as const)
@@ -627,28 +1000,24 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
                 );
               })}
 
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <label className="flex items-center gap-2 text-[10px] font-bold text-[#9AA5B4]">
-                  Color
-                  <input
-                    type="color"
-                    value={selectedPart.color}
-                    onChange={(e) => updateSelectedPart({ color: e.target.value })}
-                    className="h-6 w-12 cursor-pointer border border-[#3B4252]"
-                  />
-                </label>
-                <label className="flex flex-1 flex-col text-[10px] text-[#9AA5B4]">
-                  Opacity {Math.round((selectedPart.opacity ?? 1) * 100)}%
-                  <input
-                    type="range"
-                    min={0.2}
-                    max={1}
-                    step={0.05}
-                    value={selectedPart.opacity ?? 1}
-                    onChange={(e) => updateSelectedPart({ opacity: Number(e.target.value) })}
-                  />
-                </label>
-              </div>
+              {/* Interactive HSL Color Wheel + Palette Swatches */}
+              <ColorWheelPicker
+                value={selectedPart.color}
+                onChange={(hex) => updateSelectedPart({ color: hex })}
+              />
+
+              <label className="flex flex-col text-[10px] text-[#9AA5B4]">
+                Opacity {Math.round((selectedPart.opacity ?? 1) * 100)}%
+                <input
+                  type="range"
+                  min={0.2}
+                  max={1}
+                  step={0.05}
+                  value={selectedPart.opacity ?? 1}
+                  onChange={(e) => updateSelectedPart({ opacity: Number(e.target.value) })}
+                  className="accent-[#3C85FF]"
+                />
+              </label>
             </div>
           )}
         </aside>

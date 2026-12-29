@@ -7,6 +7,7 @@ interface SettingsModalProps {
   settings: PerformanceSettings;
   onChange: (next: PerformanceSettings) => void;
   onEnterLandscape: () => void;
+  onOpenControlEditor?: () => void;
   onClose: () => void;
 }
 
@@ -19,6 +20,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   onChange,
   onEnterLandscape,
+  onOpenControlEditor,
   onClose,
 }) => {
   const [tab, setTab] = useState<SettingsTab>('display');
@@ -270,6 +272,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               </div>
 
+              {/* Brightness / Gamma */}
+              <div className="p-3 rounded-lg bg-[#101318] border border-[#2B313D] flex flex-col justify-center">
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="font-semibold text-[#E4E8EE]">Brightness (Gamma)</span>
+                  <span className="font-mono text-[#F2B138] tabular-nums">
+                    {Math.round((settings.gamma ?? 0.76) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.4}
+                  max={1.35}
+                  step={0.02}
+                  value={settings.gamma ?? 0.76}
+                  onChange={(e) =>
+                    onChange({ ...settings, gamma: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-[#F2B138] cursor-pointer"
+                />
+                <div className="flex justify-between text-[9px] font-mono text-[#6E788A] mt-0.5">
+                  <span>Moody 40%</span>
+                  <span>Default 76%</span>
+                  <span>Bright 135%</span>
+                </div>
+              </div>
+
               {/* Field of View (up to 120) */}
               <div className="p-3 rounded-lg bg-[#101318] border border-[#2B313D] flex flex-col justify-center">
                 <div className="flex items-center justify-between text-xs mb-1.5">
@@ -346,6 +374,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {tab === 'controls' && (
             <div className="grid grid-cols-1 @xl:grid-cols-2 gap-3">
+              {/* Interactive Drag-and-Drop Control Layout Editor */}
+              {onOpenControlEditor && (
+                <button
+                  type="button"
+                  onClick={onOpenControlEditor}
+                  className="flex items-center justify-between p-3 rounded-lg bg-[#2B1F3A] hover:bg-[#38294C] border border-[#A855F7] text-left cursor-pointer transition-colors @xl:col-span-2"
+                >
+                  <div>
+                    <div className="text-xs font-bold text-[#F3E8FF]">
+                      Customize Control Layout
+                    </div>
+                    <div className="text-[11px] text-[#D8B4FE]">
+                      Drag Joystick, Jump, Mine, Place, Crouch &amp; Sprint anywhere on screen
+                    </div>
+                  </div>
+                  <span className="px-2.5 py-1 rounded bg-[#7E22CE] font-mono text-[10px] font-bold text-white shrink-0">
+                    Open Editor →
+                  </span>
+                </button>
+              )}
+
               {/* Control Scale */}
               <div className="p-3 rounded-lg bg-[#101318] border border-[#2B313D]">
                 <div className="flex items-center justify-between text-xs mb-1.5">
