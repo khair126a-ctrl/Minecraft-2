@@ -235,7 +235,7 @@ export class VoxelGameEngine {
   private isUnderwater = false;
   private isSprinting = false;
   private isCrouching = false;
-  private eyeHeight = 1.68 * CHARACTER_SCALE;
+  private eyeHeight = 1.62 * CHARACTER_SCALE;
   private health = 20;
   private readonly maxHealth = 20;
   private hunger = 20;
@@ -823,7 +823,7 @@ export class VoxelGameEngine {
     this.crackBox.visible = false;
     this.scene.add(this.crackBox);
 
-    // Classic Steve 3D character rig for third-person POV (scaled 1.3x)
+    // Classic Steve 3D character rig for third-person POV (1.8 blocks tall)
     const shadowsOnInit = !this.isSoftwareGl && this.settings.shadows;
     this.steveRig = new SteveCharacterRig(shadowsOnInit);
     this.applyCustomSkinModel(loadActiveSkinModel());
@@ -1908,11 +1908,21 @@ export class VoxelGameEngine {
     this.freeCamPos.set(dest.x, safeY + 3.0, dest.z + 5.0);
     soundEngine.playTeleport();
     const label =
-      type === 'castle'
-        ? 'Medieval Castle'
-        : type === 'windmill'
-          ? 'Medieval Windmill'
-          : 'Village';
+      type === 'modern_village'
+        ? 'Modern Village'
+        : type === 'castle'
+          ? 'Medieval Castle'
+          : type === 'windmill'
+            ? 'Medieval Windmill'
+            : type === 'pyramid'
+              ? 'Desert Pyramid'
+              : type === 'tower'
+                ? 'Watchtower Outpost'
+                : type === 'tavern'
+                  ? 'Medieval Tavern'
+                  : type === 'shrine'
+                    ? 'Ancient Shrine'
+                    : 'Village';
     this.showToast(`Teleported to ${label}!`, 2.4);
     this.emitHud();
     return { x: Math.floor(dest.x), y: Math.floor(safeY), z: Math.floor(dest.z) };
@@ -1994,6 +2004,9 @@ export class VoxelGameEngine {
         this.lastDragX = e.clientX;
         this.lastDragY = e.clientY;
         this.mouseLeftDown = !bbsOpenNoRec;
+        if (!bbsOpenNoRec) {
+          this.swingTimer = 0.85;
+        }
       } else if (e.button === 2 && !bbsOpenNoRec) {
         this.mouseRightJustPressed = true;
       }
@@ -2002,6 +2015,7 @@ export class VoxelGameEngine {
 
     if (e.button === 0) {
       this.mouseLeftDown = true;
+      this.swingTimer = 0.85;
     } else if (e.button === 2) {
       this.mouseRightJustPressed = true;
     }
@@ -2154,6 +2168,9 @@ export class VoxelGameEngine {
 
   public setTouchMine(active: boolean): void {
     this.notifyTouchActivity();
+    if (active && !this.touchMineDown && this.mode === 'playing') {
+      this.swingTimer = 0.85;
+    }
     this.touchMineDown = active;
     if (!active && !this.mouseLeftDown) {
       this.miningProgress = 0;
@@ -3240,7 +3257,7 @@ export class VoxelGameEngine {
 
   private collidesAt(px: number, py: number, pz: number): boolean {
     const hw = 0.29;
-    const h = 2.35; // Scaled for 1.3x character height
+    const h = 1.8; // Original player height (fits through 2-block doors)
     const minX = Math.floor(px - hw);
     const maxX = Math.floor(px + hw);
     const minY = Math.floor(py + 0.001);
@@ -3787,7 +3804,7 @@ export class VoxelGameEngine {
     _vRenderPos.lerpVectors(this.prevPlayerPos, this.playerPos, alpha);
 
     const targetEyeHeight =
-      (this.isCrouching && !this.isInWater && !this.isFlying ? 1.34 : 1.68) * CHARACTER_SCALE;
+      (this.isCrouching && !this.isInWater && !this.isFlying ? 1.27 : 1.62) * CHARACTER_SCALE;
     this.eyeHeight = THREE.MathUtils.damp(this.eyeHeight, targetEyeHeight, 20, dt);
 
     _vEyeOrigin.set(
@@ -4023,6 +4040,10 @@ export class VoxelGameEngine {
       this.crackBox.visible = false;
       this.miningProgress = 0;
       this.miningKey = '';
+      // Java-style air swing when left-clicking or holding Mine in the air
+      if ((this.mouseLeftDown || this.touchMineDown) && this.swingTimer <= 0.05) {
+        this.swingTimer = 0.85;
+      }
       if (this.mouseRightJustPressed) {
         this.mouseRightJustPressed = false;
         this.tryEatHeldFood();
@@ -4254,7 +4275,7 @@ export class VoxelGameEngine {
     const px = hit.bx + hit.nx;
     const py = hit.by + hit.ny;
     const pz = hit.bz + hit.nz;
-    if (py < 0 || py >= 48) return;
+    if (py < 0 || py >= WORLD_Y) return;
 
     const targetExisting = this.world.getBlock(px, py, pz);
     if (targetExisting !== BlockId.AIR && targetExisting !== BlockId.WATER) return;
@@ -4268,7 +4289,7 @@ export class VoxelGameEngine {
         this.playerPos.x - hw < bx + 1 &&
         this.playerPos.z + hw > bz &&
         this.playerPos.z - hw < bz + 1 &&
-        this.playerPos.y + 2.35 > by &&
+        this.playerPos.y + 1.8 > by &&
         this.playerPos.y < by + 1
       );
     };
@@ -4809,7 +4830,7 @@ export class VoxelGameEngine {
     pose: BbsBonePose,
     mode: BbsGizmoMode = 'rotate'
   ): [number, number, number] {
-    const PX = 1.95 / 32;
+    const PX = 1.8 / 32;
     const torsoPitch = pose.torsoPitch ?? 0;
     const crouchHipShift = Math.max(0, -torsoPitch) * 3.8 * PX;
     switch (bone) {

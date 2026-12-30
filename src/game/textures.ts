@@ -3085,141 +3085,246 @@ export function getItemPixelSprite(itemId: ItemId): ItemPixelSprite | null {
         ],
         palette: { B: '#70523D', M: '#CA9B7A', H: '#EED4BE', S: '#9E7154' },
       };
+    case 'wood_sword':
+    case 'stone_sword':
+    case 'iron_sword':
+    case 'gold_sword':
+    case 'diamond_sword': {
+      const mat = itemId.split('_')[0] as 'wood' | 'stone' | 'iron' | 'gold' | 'diamond';
+      const pal = {
+        wood: { O: '#3D2711', D: '#5C3D1E', M: '#9A6F3A', H: '#C79B5E', G: '#6E4C27' },
+        stone: { O: '#2E3238', D: '#596069', M: '#8D959E', H: '#C6CDD4', G: '#4F555C' },
+        iron: { O: '#363C45', D: '#87919E', M: '#CFD6DF', H: '#FFFFFF', G: '#646C77' },
+        gold: { O: '#5E3D07', D: '#B87C0E', M: '#F7C939', H: '#FFF4A3', G: '#946109' },
+        diamond: { O: '#0E4E48', D: '#1A9C90', M: '#45E6D6', H: '#C8FFF9', G: '#136E66' },
+      }[mat];
+      return {
+        rows: [
+          '..............OO',
+          '.............OHO',
+          '............OHMO',
+          '...........OHMDO',
+          '..........OHMDO.',
+          '.........OHMDO..',
+          '........OHMDO...',
+          '...OO..OHMDO....',
+          '..OGO.OHMDO.....',
+          '..OGGOHMDO......',
+          '...OGGMDDO......',
+          '....WGGGO.......',
+          '...WBG.OGO......',
+          '..WBO...OO......',
+          '.OBO............',
+          '.OO.............',
+        ],
+        palette: { ...pal, W: '#B07B40', B: '#694420' },
+      };
+    }
     case 'wood_pickaxe':
     case 'stone_pickaxe':
+    case 'iron_pickaxe':
+    case 'gold_pickaxe':
     case 'diamond_pickaxe': {
-      const isDiamond = itemId === 'diamond_pickaxe';
-      const isStone = itemId === 'stone_pickaxe';
+      const mat = itemId.split('_')[0] as 'wood' | 'stone' | 'iron' | 'gold' | 'diamond';
+      const pal = {
+        wood: { O: '#3D2711', H: '#D6AA70', M: '#A37640', S: '#6E4C27' },
+        stone: { O: '#2A2E33', H: '#CFD5DC', M: '#8C949E', S: '#5B616A' },
+        iron: { O: '#363C45', H: '#FFFFFF', M: '#D2D8E0', S: '#8B94A0' },
+        gold: { O: '#5E3D07', H: '#FFF6AB', M: '#F6C83A', S: '#B87C0E' },
+        diamond: { O: '#0E4E48', H: '#C9FFFA', M: '#44E5D6', S: '#1D9E92' },
+      }[mat];
       return {
         rows: [
           '................',
-          '.....OOOOOOO....',
-          '....OHHMMMMMO...',
-          '...OHMS...MMMO..',
-          '...OO.....SWMO..',
-          '.........SWB.MO.',
-          '........SWB..OO.',
-          '.......SWB......',
-          '......SWB.......',
-          '.....SWB........',
-          '....SWB.........',
-          '...SWB..........',
-          '..SWB...........',
-          '..OB............',
-          '................',
+          '....OOOOOOO.....',
+          '...OHHMMMMOO....',
+          '..OHMMHSSMMMO...',
+          '..OOS...OOSMMO..',
+          '.........OWBMO..',
+          '........OWBS.MO.',
+          '.......OWB...MO.',
+          '......OWB....OO.',
+          '.....OWB........',
+          '....OWB.........',
+          '...OWB..........',
+          '..OWB...........',
+          '.OBO............',
+          '.OO.............',
           '................',
         ],
-        palette: {
-          O: isDiamond ? '#1A7B72' : isStone ? '#3F444B' : '#583A1C',
-          H: isDiamond ? '#BFFDF7' : isStone ? '#B4BCC4' : '#D4A56A',
-          M: isDiamond ? '#4EE5D6' : isStone ? '#848C96' : '#B5844A',
-          S: isDiamond ? '#259F94' : isStone ? '#5E656E' : '#855C30',
-          W: '#B8844C',
-          B: '#6E4924',
-        },
+        palette: { ...pal, W: '#B8844C', B: '#6E4924' },
       };
     }
     case 'wood_axe':
     case 'stone_axe':
+    case 'iron_axe':
+    case 'gold_axe':
     case 'diamond_axe': {
-      const isDiamond = itemId === 'diamond_axe';
-      const isStone = itemId === 'stone_axe';
+      const mat = itemId.split('_')[0] as 'wood' | 'stone' | 'iron' | 'gold' | 'diamond';
+      const pal = {
+        wood: { O: '#3D2711', H: '#D6AA70', M: '#A37640', S: '#6E4C27' },
+        stone: { O: '#2A2E33', H: '#CFD5DC', M: '#8C949E', S: '#5B616A' },
+        iron: { O: '#363C45', H: '#FFFFFF', M: '#D2D8E0', S: '#8B94A0' },
+        gold: { O: '#5E3D07', H: '#FFF6AB', M: '#F6C83A', S: '#B87C0E' },
+        diamond: { O: '#0E4E48', H: '#C9FFFA', M: '#44E5D6', S: '#1D9E92' },
+      }[mat];
       return {
         rows: [
           '................',
-          '......OOOOOO....',
-          '.....OHHMMMSO...',
-          '....OHHMMMMSO...',
-          '....OHMMS.SWO...',
-          '....OOOS.SWB....',
-          '........SWB.....',
-          '.......SWB......',
-          '......SWB.......',
-          '.....SWB........',
-          '....SWB.........',
-          '...SWB..........',
-          '..SWB...........',
-          '..OB............',
-          '................',
+          '.....OOOOOO.....',
+          '....OHHMMMOO....',
+          '...OHHMMSSMMO...',
+          '...OHMMSSWBMO...',
+          '...OHMMSOWBSO...',
+          '....OOSOWB.OO...',
+          '......OWB.......',
+          '.....OWB........',
+          '....OWB.........',
+          '...OWB..........',
+          '..OWB...........',
+          '.OWB............',
+          '.OBO............',
+          '.OO.............',
           '................',
         ],
-        palette: {
-          O: isDiamond ? '#1A7B72' : isStone ? '#3F444B' : '#583A1C',
-          H: isDiamond ? '#BFFDF7' : isStone ? '#B4BCC4' : '#D4A56A',
-          M: isDiamond ? '#4EE5D6' : isStone ? '#848C96' : '#B5844A',
-          S: isDiamond ? '#259F94' : isStone ? '#5E656E' : '#855C30',
-          W: '#B8844C',
-          B: '#6E4924',
-        },
+        palette: { ...pal, W: '#B8844C', B: '#6E4924' },
       };
     }
-    case 'diamond_helmet':
+    case 'wood_shovel':
+    case 'stone_shovel':
+    case 'iron_shovel':
+    case 'diamond_shovel': {
+      const mat = itemId.split('_')[0] as 'wood' | 'stone' | 'iron' | 'diamond';
+      const pal = {
+        wood: { O: '#3D2711', H: '#D6AA70', M: '#A37640', S: '#6E4C27' },
+        stone: { O: '#2A2E33', H: '#CFD5DC', M: '#8C949E', S: '#5B616A' },
+        iron: { O: '#363C45', H: '#FFFFFF', M: '#D2D8E0', S: '#8B94A0' },
+        diamond: { O: '#0E4E48', H: '#C9FFFA', M: '#44E5D6', S: '#1D9E92' },
+      }[mat];
+      return {
+        rows: [
+          '................',
+          '..........OOOO..',
+          '.........OHHMO..',
+          '........OHHMMO..',
+          '........OMMSSO..',
+          '........OSSSO...',
+          '.......OWBOO....',
+          '......OWB.......',
+          '.....OWB........',
+          '....OWB.........',
+          '...OWB..........',
+          '..OWB...........',
+          '.OWB............',
+          '.OBO............',
+          '.OO.............',
+          '................',
+        ],
+        palette: { ...pal, W: '#B8844C', B: '#6E4924' },
+      };
+    }
+    case 'iron_helmet':
+    case 'gold_helmet':
+    case 'diamond_helmet': {
+      const mat = itemId.split('_')[0] as 'iron' | 'gold' | 'diamond';
+      const pal = {
+        iron: { O: '#2C323B', H: '#FFFFFF', M: '#CDD4DD', S: '#86909E', D: '#565E69' },
+        gold: { O: '#573906', H: '#FFF6AD', M: '#F7C939', S: '#C28412', D: '#8A5B09' },
+        diamond: { O: '#0D4A45', H: '#C9FFFA', M: '#44E5D6', S: '#1EA69A', D: '#117068' },
+      }[mat];
       return {
         rows: [
           '................',
           '................',
           '....OOOOOOOO....',
-          '...OHMMMMMMMO...',
-          '..OHMMHMMMMMMO..',
+          '...OHHHMMMMMO...',
+          '..OHMMHHHHMMMO..',
+          '..OMMMMSMMMMDO..',
+          '..OMMDOOOODMDO..',
+          '..OMSO....OSDO..',
+          '..OSDO....OSDO..',
+          '..OSDO....OSDO..',
+          '..OOO......OOO..',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+        ],
+        palette: pal,
+      };
+    }
+    case 'iron_chestplate':
+    case 'gold_chestplate':
+    case 'diamond_chestplate': {
+      const mat = itemId.split('_')[0] as 'iron' | 'gold' | 'diamond';
+      const pal = {
+        iron: { O: '#2C323B', H: '#FFFFFF', M: '#CDD4DD', S: '#86909E', D: '#565E69' },
+        gold: { O: '#573906', H: '#FFF6AD', M: '#F7C939', S: '#C28412', D: '#8A5B09' },
+        diamond: { O: '#0D4A45', H: '#C9FFFA', M: '#44E5D6', S: '#1EA69A', D: '#117068' },
+      }[mat];
+      return {
+        rows: [
+          '................',
+          '.OOOO......OOOO.',
+          'OHHHMO....OMHHHO',
+          'OHMMMOOOOOOMMMHO',
+          'OMMMHMMMMMMHMMMO',
+          'OSSMMHHMMHHMMSSO',
+          '.OOMMMSSSSMMMOO.',
+          '..OMMMDDDDMMMO..',
+          '..OMMMSSSSMMMO..',
+          '..OMMMMMMMMMMO..',
+          '..OSSMMMMMMSSO..',
+          '..ODSSSOOSSSSO..',
+          '...ODDDDDDDDO...',
+          '....OOOOOOOO....',
+          '................',
+          '................',
+        ],
+        palette: pal,
+      };
+    }
+    case 'iron_leggings':
+    case 'gold_leggings':
+    case 'diamond_leggings': {
+      const mat = itemId.split('_')[0] as 'iron' | 'gold' | 'diamond';
+      const pal = {
+        iron: { O: '#2C323B', H: '#FFFFFF', M: '#CDD4DD', S: '#86909E', D: '#565E69' },
+        gold: { O: '#573906', H: '#FFF6AD', M: '#F7C939', S: '#C28412', D: '#8A5B09' },
+        diamond: { O: '#0D4A45', H: '#C9FFFA', M: '#44E5D6', S: '#1EA69A', D: '#117068' },
+      }[mat];
+      return {
+        rows: [
+          '................',
+          '..OOOOOOOOOOOO..',
+          '..OHHHHMMMMHMO..',
+          '..OMMMSSSSMMMO..',
+          '..OMMDOOODMMMO..',
           '..OMMO....OMMO..',
-          '..OMSO....OSMO..',
+          '..OHMO....OMSO..',
+          '..OMMO....OMSO..',
+          '..OMSO....OSDO..',
+          '..OMSO....OSDO..',
           '..OSSO....OSSO..',
-          '..OOO......OOO..',
-          '................',
-          '................',
-          '................',
-          '................',
-          '................',
-          '................',
-          '................',
-        ],
-        palette: { O: '#1A7B72', H: '#BFFDF7', M: '#4EE5D6', S: '#259F94' },
-      };
-    case 'diamond_chestplate':
-      return {
-        rows: [
-          '................',
-          '..OOO......OOO..',
-          '.OHMMO....OMMHO.',
-          '.OHMMOOOOOOMMHO.',
-          '.OHMMMMMMMMMMHO.',
-          '.OSMMMMMMMMMMSO.',
-          '..OOMMMMMMMMOO..',
-          '...OMMMSSMMMO...',
-          '...OMMMSSMMMO...',
-          '...OMMMMMMMMO...',
-          '...OSSSSSSSSO...',
-          '....OOOOOOOO....',
-          '................',
+          '..ODDO....ODDO..',
+          '...OO......OO...',
           '................',
           '................',
           '................',
         ],
-        palette: { O: '#1A7B72', H: '#BFFDF7', M: '#4EE5D6', S: '#259F94' },
+        palette: pal,
       };
-    case 'diamond_leggings':
-      return {
-        rows: [
-          '................',
-          '...OOOOOOOOOO...',
-          '...OMMMMMMMMO...',
-          '...OMMSSMMMSO...',
-          '...OMMO..OMMO...',
-          '...OMMO..OMMO...',
-          '...OMMO..OMMO...',
-          '...OMMO..OMMO...',
-          '...OMSO..OSMO...',
-          '...OSSO..OSSO...',
-          '...OSSO..OSSO...',
-          '....OO....OO....',
-          '................',
-          '................',
-          '................',
-          '................',
-        ],
-        palette: { O: '#1A7B72', M: '#4EE5D6', S: '#259F94' },
-      };
-    case 'diamond_boots':
+    }
+    case 'iron_boots':
+    case 'gold_boots':
+    case 'diamond_boots': {
+      const mat = itemId.split('_')[0] as 'iron' | 'gold' | 'diamond';
+      const pal = {
+        iron: { O: '#2C323B', H: '#FFFFFF', M: '#CDD4DD', S: '#86909E', D: '#565E69' },
+        gold: { O: '#573906', H: '#FFF6AD', M: '#F7C939', S: '#C28412', D: '#8A5B09' },
+        diamond: { O: '#0D4A45', H: '#C9FFFA', M: '#44E5D6', S: '#1EA69A', D: '#117068' },
+      }[mat];
       return {
         rows: [
           '................',
@@ -3227,19 +3332,250 @@ export function getItemPixelSprite(itemId: ItemId): ItemPixelSprite | null {
           '................',
           '................',
           '..OOOO....OOOO..',
-          '..OMMO....OMMO..',
+          '..OHMO....OMHO..',
           '..OMMO....OMMO..',
           '..OMSO....OSMO..',
-          '.OOSSO....OSSOO.',
-          '.OSSSO....OSSSO.',
-          '.OOOOO....OOOOO.',
+          '.OOMSO....OSDOO.',
+          'OHMSSO....OSSDDO',
+          'OSSSSO....ODSSDO',
+          'ODDDDO....ODDDDO',
+          '.OOOO......OOOO.',
+          '................',
+          '................',
+          '................',
+        ],
+        palette: pal,
+      };
+    }
+    case 'apple':
+      return {
+        rows: [
+          '........OO......',
+          '.......OLLO.....',
+          '........OTO.....',
+          '.....OOOOO......',
+          '...OORRRMMOO....',
+          '..ORHHHMRRRRO...',
+          '..ORHHMRRRRRDO..',
+          '..ORMRRRRRRRDO..',
+          '..ORRRRRRRRRDO..',
+          '...ORRRRRRRDO...',
+          '...ODRRRRRDDO...',
+          '....ODDDODDO....',
+          '.....OO..OO.....',
+          '................',
+          '................',
+          '................',
+        ],
+        palette: { O: '#3D0F0F', R: '#E32B2B', M: '#F75454', H: '#FFC2C2', D: '#A61717', T: '#633B1F', L: '#57B83C' },
+      };
+    case 'golden_apple':
+      return {
+        rows: [
+          '........OO......',
+          '.......OLLO.....',
+          '........OTO.....',
+          '.....OOOOO......',
+          '...OOGGGMMOO....',
+          '..OGHHHAGGGGO...',
+          '..OGHHAGGGGGDO..',
+          '..OGAGGGGGGGDO..',
+          '..OGGGGGGGGGDO..',
+          '...OGGGGGGGDO...',
+          '...ODGGGGGDDO...',
+          '....ODDDODDO....',
+          '.....OO..OO.....',
+          '................',
+          '................',
+          '................',
+        ],
+        palette: { O: '#5E3D07', G: '#F6C83A', A: '#FFE46B', M: '#FFD54F', H: '#FFFFCC', D: '#B87C0E', T: '#6B421D', L: '#8CE043' },
+        emissiveChars: ['H'],
+      };
+    case 'bread':
+      return {
+        rows: [
+          '................',
+          '................',
+          '................',
+          '......OOOOOO....',
+          '....OOHHLLLLOO..',
+          '...OHHLMMLLMMMO.',
+          '..OHLMMLMMMMLMDO',
+          '.OHLMMMLMMMMLDDO',
+          '.OMMMMMMMMMMDDDO',
+          '.ODMMDDDDDDMDDO.',
+          '..ODDDDDDDDDDO..',
+          '...OOOOOOOOOO...',
+          '................',
+          '................',
+          '................',
+          '................',
+        ],
+        palette: { O: '#4A2B0E', H: '#F2CA7B', L: '#DE9F47', M: '#B87729', D: '#824C14' },
+      };
+    case 'carrot':
+      return {
+        rows: [
+          '..........OGGO..',
+          '.........OGLLGO.',
+          '........OOOGGGO.',
+          '.......OOMMOGOO.',
+          '......OHHMMDO...',
+          '.....OHMMMMO....',
+          '....OHMMDMDO....',
+          '...OMMMMDO......',
+          '...ODMMDO.......',
+          '..OMMMDO........',
+          '..ODDDO.........',
+          '.ODDO...........',
+          '.OO.............',
+          '................',
+          '................',
+          '................',
+        ],
+        palette: { O: '#4D2306', H: '#FFBE6B', M: '#F2811D', D: '#BD550E', G: '#2E7D28', L: '#63C447' },
+      };
+    case 'cooked_beef':
+      return {
+        rows: [
+          '................',
+          '................',
+          '....OOOOOO......',
+          '...OMMMMMMOO....',
+          '..OMBBBBBMMMOO..',
+          '.OMBBBBHHBMMMDO.',
+          '.OBMMBBBBMMMMDDO',
+          '.OBMMMMMMMMMDDDO',
+          '..ODMMMMMMMDDDO.',
+          '...ODDDDDDDDDO..',
+          '....OOOOOOOOO...',
           '................',
           '................',
           '................',
           '................',
           '................',
         ],
-        palette: { O: '#1A7B72', M: '#4EE5D6', S: '#259F94' },
+        palette: { O: '#2E110B', B: '#A8573B', H: '#D6997E', M: '#7D3B26', D: '#4F2114' },
+      };
+    case 'iron_ingot':
+    case 'gold_ingot':
+    case 'copper_ingot': {
+      const mat = itemId.split('_')[0] as 'iron' | 'gold' | 'copper';
+      const pal = {
+        iron: { O: '#3B424D', H: '#FFFFFF', M: '#D2D8E0', S: '#909AA8', D: '#5F6875' },
+        gold: { O: '#5E3D07', H: '#FFF6AB', M: '#F6C83A', S: '#C98A14', D: '#8C5C08' },
+        copper: { O: '#4A2414', H: '#FFBCA0', M: '#D97B52', S: '#A34F2E', D: '#6E321B' },
+      }[mat];
+      return {
+        rows: [
+          '................',
+          '................',
+          '................',
+          '......OOOOOO....',
+          '....OOHHHHMMO...',
+          '...OHHMMMMMMMO..',
+          '..OOHMMMMMMMSSO.',
+          '.OMMMMMSSSSSSDO.',
+          '.OMMSSSSSSSSSDO.',
+          '.ODDDDDDDDDDDO..',
+          '..OOOOOOOOOOO...',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+        ],
+        palette: pal,
+      };
+    }
+    case 'emerald':
+      return {
+        rows: [
+          '................',
+          '......OOOO......',
+          '.....OHMMMO.....',
+          '....OHHMMMDO....',
+          '...OHMMMMMDDO...',
+          '...OMMMMMMDDO...',
+          '...OMMSSSSDDO...',
+          '...OSSSSSSDDO...',
+          '....OSSSDDDO....',
+          '.....ODDDDO.....',
+          '......OOOO......',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+        ],
+        palette: { O: '#0A4722', H: '#A8FFD0', M: '#26DB6F', S: '#169C4C', D: '#0D6B33' },
+      };
+    case 'lapis_lazuli':
+      return {
+        rows: [
+          '................',
+          '.....OOOOOO.....',
+          '....OHHMMMMO....',
+          '...OHMMMMMMDO...',
+          '...OMMMMHMMDO...',
+          '..OMMMMMMMMDDO..',
+          '..OMSSSMMSSDDO..',
+          '...OSSSSSSDDDO..',
+          '....ODDDDDDO....',
+          '.....OOOOOO.....',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+        ],
+        palette: { O: '#102152', H: '#82B1FF', M: '#2A5BE0', S: '#1D3FA6', D: '#152B73' },
+      };
+    case 'amethyst_shard':
+      return {
+        rows: [
+          '................',
+          '.......OO.......',
+          '......OHMO......',
+          '.....OHHMDO.....',
+          '....OHHMMDDO....',
+          '...OHMMMMMDDO...',
+          '...OMMMMMSSDDO..',
+          '....OMSSSSSDO...',
+          '.....OSSSSDO....',
+          '......ODDDDO....',
+          '.......OOOO.....',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+        ],
+        palette: { O: '#3D1763', H: '#F2C9FF', M: '#B366F5', S: '#7E35C4', D: '#561E8A' },
+      };
+    case 'bucket':
+      return {
+        rows: [
+          '................',
+          '................',
+          '....OOOOOOOO....',
+          '...OMHHHHHHMO...',
+          '..OMDDSSSSDDMO..',
+          '..OOMMSSSSMMOO..',
+          '...OHMMMMMMDO...',
+          '...OHMMMMMMDO...',
+          '...OMMMMMMSDO...',
+          '....OMSSSSDO....',
+          '....ODDDDDDO....',
+          '.....OOOOOO.....',
+          '................',
+          '................',
+          '................',
+          '................',
+        ],
+        palette: { O: '#313740', H: '#FFFFFF', M: '#CFD6DF', S: '#8A93A0', D: '#58606B' },
       };
     default:
       return null;

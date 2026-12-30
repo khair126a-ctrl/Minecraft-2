@@ -6,8 +6,8 @@ import { getCachedWebTextures, onWebTexturesReady } from './webTextures';
 
 import { M2sModelPart } from './skinModelTypes';
 
-export const CHARACTER_SCALE = 1.3;
-const PX = 1.95 / 32; // 32px tall => 1.95 blocks base, scaled by CHARACTER_SCALE (1.3)
+export const CHARACTER_SCALE = 1.0;
+const PX = 1.8 / 32; // 32px tall => 1.8 blocks tall (classic Minecraft player height)
 
 export interface FaceRect {
   x: number;

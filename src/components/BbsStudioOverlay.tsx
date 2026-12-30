@@ -1390,32 +1390,62 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                       </button>
                     </div>
 
-                    <div className="flex items-center gap-3">
-                      <label className="flex-1 flex items-center gap-2 text-[10px] text-[#B8C0CC]">
-                        <span className="shrink-0">Len {project.duration}s</span>
-                        <input
-                          type="range"
-                          min={2}
-                          max={60}
-                          step={1}
-                          value={project.duration}
-                          onChange={(e) =>
-                            actions.onUpdateProjectSettings({ duration: Number(e.target.value) })
-                          }
-                          className="w-full accent-[#F2B138]"
-                        />
-                      </label>
-                      <label className="inline-flex items-center gap-1.5 text-[10px] text-[#B8C0CC] cursor-pointer shrink-0">
-                        <input
-                          type="checkbox"
-                          checked={project.loop}
-                          onChange={(e) =>
-                            actions.onUpdateProjectSettings({ loop: e.target.checked })
-                          }
-                          className="accent-[#F2B138]"
-                        />
-                        <span>Loop</span>
-                      </label>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <label className="flex items-center gap-1.5 text-[10px] text-[#B8C0CC]">
+                          <span className="shrink-0">Length (s)</span>
+                          <input
+                            type="number"
+                            min={1}
+                            step={1}
+                            value={project.duration}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              if (Number.isFinite(val) && val >= 1) {
+                                actions.onUpdateProjectSettings({ duration: val });
+                              }
+                            }}
+                            className="w-20 px-1.5 py-0.5 rounded bg-[#0E1117] border border-[#343B48] text-[11px] font-mono text-[#F4F1EA] focus:outline-none focus:border-[#F2B138]"
+                            title="Enter any timeline length in seconds (unlimited)"
+                          />
+                        </label>
+                        {[12, 60, 300, 1800].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => actions.onUpdateProjectSettings({ duration: preset })}
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-mono border cursor-pointer ${
+                              project.duration === preset
+                                ? 'bg-[#362E1D] border-[#F2B138] text-[#F2B138]'
+                                : 'bg-[#171B24] border-[#303746] text-[#A8B2C2] hover:bg-[#222836]'
+                            }`}
+                          >
+                            {preset >= 60 ? `${preset / 60}m` : `${preset}s`}
+                          </button>
+                        ))}
+                        <label className="ml-auto inline-flex items-center gap-1.5 text-[10px] text-[#B8C0CC] cursor-pointer shrink-0">
+                          <input
+                            type="checkbox"
+                            checked={project.loop}
+                            onChange={(e) =>
+                              actions.onUpdateProjectSettings({ loop: e.target.checked })
+                            }
+                            className="accent-[#F2B138]"
+                          />
+                          <span>Loop</span>
+                        </label>
+                      </div>
+                      <input
+                        type="range"
+                        min={1}
+                        max={Math.max(120, Math.ceil(project.duration * 1.25))}
+                        step={1}
+                        value={project.duration}
+                        onChange={(e) =>
+                          actions.onUpdateProjectSettings({ duration: Number(e.target.value) })
+                        }
+                        className="w-full accent-[#F2B138]"
+                      />
                     </div>
                   </div>
                 </div>

@@ -636,7 +636,8 @@ export class BbsStudioManager {
   ): void {
     Object.assign(this.activeProject, partial);
     if (partial.duration !== undefined) {
-      this.activeProject.duration = THREE.MathUtils.clamp(partial.duration, 2, 120);
+      const cleanDur = Number.isFinite(partial.duration) ? Math.max(1, Math.round(partial.duration * 10) / 10) : 12;
+      this.activeProject.duration = cleanDur;
       this.playhead = Math.min(this.playhead, this.activeProject.duration);
     }
     this.rebuildPathPreview();

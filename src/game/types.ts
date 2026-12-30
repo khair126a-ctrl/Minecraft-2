@@ -130,7 +130,59 @@ export type BiomeType =
   | 'Bamboo Jungle'
   | 'Crimson Badlands'
   | 'Volcanic Basalt'
-  | 'Deep Ocean';
+  | 'Deep Ocean'
+  | 'Alpine Peaks'
+  | 'Jagged Peaks'
+  | 'Snowy Peaks'
+  | 'Frozen Peaks'
+  | 'Stony Peaks'
+  | 'Ice Spikes'
+  | 'Snowy Taiga'
+  | 'Taiga Forest'
+  | 'Old Growth Taiga'
+  | 'Birch Forest'
+  | 'Dark Forest'
+  | 'Flower Forest'
+  | 'Sunflower Plains'
+  | 'Meadow Hills'
+  | 'Autumn Woods'
+  | 'Whispering Grove'
+  | 'Savanna'
+  | 'Savanna Plateau'
+  | 'Redwood Ridge'
+  | 'Sparse Jungle'
+  | 'Emerald Rainforest'
+  | 'Mossy Highlands'
+  | 'Mangrove Swamp'
+  | 'Mystic Bog'
+  | 'Red Desert'
+  | 'Oasis Dunes'
+  | 'Shattered Desert'
+  | 'Sandstone Cliffs'
+  | 'Eroded Badlands'
+  | 'Wooded Badlands'
+  | 'Painted Canyon'
+  | 'Amber Mesa'
+  | 'Terracotta Basin'
+  | 'Obsidian Wastes'
+  | 'Ash Barrens'
+  | 'Magma Caldera'
+  | 'Basalt Columns'
+  | 'Cinder Hills'
+  | 'Lush Cavern Surface'
+  | 'Crystal Meadow'
+  | 'Amethyst Ridge'
+  | 'Sakura Valley'
+  | 'Blossom Highlands'
+  | 'Coral Atoll'
+  | 'Tropical Lagoon'
+  | 'Frozen Ocean'
+  | 'Warm Ocean'
+  | 'Lukewarm Ocean'
+  | 'Prismarine Reef'
+  | 'Shattered Cliffs'
+  | 'Granite Highlands'
+  | 'Skyline Ridge';
 
 export const ALL_BIOMES: BiomeType[] = [
   'Azure Plains',
@@ -149,6 +201,58 @@ export const ALL_BIOMES: BiomeType[] = [
   'Crimson Badlands',
   'Volcanic Basalt',
   'Deep Ocean',
+  'Alpine Peaks',
+  'Jagged Peaks',
+  'Snowy Peaks',
+  'Frozen Peaks',
+  'Stony Peaks',
+  'Ice Spikes',
+  'Snowy Taiga',
+  'Taiga Forest',
+  'Old Growth Taiga',
+  'Birch Forest',
+  'Dark Forest',
+  'Flower Forest',
+  'Sunflower Plains',
+  'Meadow Hills',
+  'Autumn Woods',
+  'Whispering Grove',
+  'Savanna',
+  'Savanna Plateau',
+  'Redwood Ridge',
+  'Sparse Jungle',
+  'Emerald Rainforest',
+  'Mossy Highlands',
+  'Mangrove Swamp',
+  'Mystic Bog',
+  'Red Desert',
+  'Oasis Dunes',
+  'Shattered Desert',
+  'Sandstone Cliffs',
+  'Eroded Badlands',
+  'Wooded Badlands',
+  'Painted Canyon',
+  'Amber Mesa',
+  'Terracotta Basin',
+  'Obsidian Wastes',
+  'Ash Barrens',
+  'Magma Caldera',
+  'Basalt Columns',
+  'Cinder Hills',
+  'Lush Cavern Surface',
+  'Crystal Meadow',
+  'Amethyst Ridge',
+  'Sakura Valley',
+  'Blossom Highlands',
+  'Coral Atoll',
+  'Tropical Lagoon',
+  'Frozen Ocean',
+  'Warm Ocean',
+  'Lukewarm Ocean',
+  'Prismarine Reef',
+  'Shattered Cliffs',
+  'Granite Highlands',
+  'Skyline Ridge',
 ];
 
 export type ArmorSlotKind = 'helmet' | 'chestplate' | 'leggings' | 'boots';
