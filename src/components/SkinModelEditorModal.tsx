@@ -258,6 +258,7 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
   const [gizmoMode, setGizmoMode] = useState<GizmoMode>('translate');
   const [clipboardPart, setClipboardPart] = useState<M2sModelPart | null>(null);
   const [status, setStatus] = useState('');
+  const [freeCam, setFreeCam] = useState(false);
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const rigRef = useRef<SteveCharacterRig | null>(null);
@@ -265,12 +266,17 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
   const gizmoDraggingRef = useRef(false);
   const selectedPartIdRef = useRef<string | null>(null);
   selectedPartIdRef.current = selectedPartId;
+  const freeCamRef = useRef(false);
+  freeCamRef.current = freeCam;
 
   const camYawRef = useRef(0.45);
   const camPitchRef = useRef(0.24);
   const camDistRef = useRef(5.8);
-  const dragRef = useRef<{ active: boolean; x: number; y: number }>({
+  const camTargetRef = useRef(new THREE.Vector3(0, 1.28, 0));
+  const keysRef = useRef<Set<string>>(new Set());
+  const dragRef = useRef<{ active: boolean; button: number; x: number; y: number }>({
     active: false,
+    button: 0,
     x: 0,
     y: 0,
   });
@@ -392,25 +398,49 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
     });
     resizeObserver.observe(host);
 
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
+      keysRef.current.add(e.code);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      keysRef.current.delete(e.code);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+
     let raf = 0;
     let last = performance.now();
     let elapsed = 0;
+    const fwd = new THREE.Vector3();
+    const right = new THREE.Vector3();
     const render = (now: number) => {
       raf = requestAnimationFrame(render);
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       elapsed += dt;
 
+      if (freeCamRef.current && keysRef.current.size > 0) {
+        const speed = (keysRef.current.has('ShiftLeft') ? 7.5 : 3.6) * dt;
+        camera.getWorldDirection(fwd).normalize();
+        right.crossVectors(fwd, THREE.Object3D.DEFAULT_UP).normalize();
+        if (keysRef.current.has('KeyW')) camTargetRef.current.addScaledVector(fwd, speed);
+        if (keysRef.current.has('KeyS')) camTargetRef.current.addScaledVector(fwd, -speed);
+        if (keysRef.current.has('KeyD')) camTargetRef.current.addScaledVector(right, speed);
+        if (keysRef.current.has('KeyA')) camTargetRef.current.addScaledVector(right, -speed);
+        if (keysRef.current.has('KeyE') || keysRef.current.has('Space')) camTargetRef.current.y += speed;
+        if (keysRef.current.has('KeyQ')) camTargetRef.current.y -= speed;
+      }
+
       const d = camDistRef.current;
       const cy = camYawRef.current;
       const cp = camPitchRef.current;
-      const targetY = 1.28;
+      const tgt = camTargetRef.current;
       camera.position.set(
-        Math.sin(cy) * Math.cos(cp) * d,
-        targetY + Math.sin(cp) * d,
-        Math.cos(cy) * Math.cos(cp) * d
+        tgt.x + Math.sin(cy) * Math.cos(cp) * d,
+        tgt.y + Math.sin(cp) * d,
+        tgt.z + Math.cos(cy) * Math.cos(cp) * d
       );
-      camera.lookAt(0, targetY, 0);
+      camera.lookAt(tgt);
 
       rig.update(dt, {
         x: 0,
@@ -433,6 +463,8 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
 
     return () => {
       cancelAnimationFrame(raf);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
       resizeObserver.disconnect();
       gizmo.detach();
       gizmo.dispose();
@@ -605,7 +637,7 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (gizmoDraggingRef.current) return;
-    dragRef.current = { active: true, x: e.clientX, y: e.clientY };
+    dragRef.current = { active: true, button: e.button, x: e.clientX, y: e.clientY };
   };
   const onPointerMove = (e: React.PointerEvent) => {
     if (!dragRef.current.active || gizmoDraggingRef.current) return;
@@ -613,14 +645,28 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
     const dy = e.clientY - dragRef.current.y;
     dragRef.current.x = e.clientX;
     dragRef.current.y = e.clientY;
+    if (freeCam && (dragRef.current.button === 2 || dragRef.current.button === 1 || e.shiftKey)) {
+      const panScale = camDistRef.current * 0.0024;
+      const yaw = camYawRef.current;
+      camTargetRef.current.x -= Math.cos(yaw) * dx * panScale;
+      camTargetRef.current.z += Math.sin(yaw) * dx * panScale;
+      camTargetRef.current.y += dy * panScale;
+      return;
+    }
     camYawRef.current -= dx * 0.012;
-    camPitchRef.current = Math.max(-0.6, Math.min(1.1, camPitchRef.current + dy * 0.01));
+    camPitchRef.current = Math.max(freeCam ? -1.25 : -0.6, Math.min(freeCam ? 1.25 : 1.1, camPitchRef.current + dy * 0.01));
   };
   const onPointerUp = () => {
     dragRef.current.active = false;
   };
   const onWheel = (e: React.WheelEvent) => {
-    camDistRef.current = Math.max(2.6, Math.min(12, camDistRef.current + e.deltaY * 0.005));
+    camDistRef.current = Math.max(freeCam ? 0.6 : 2.6, Math.min(freeCam ? 28 : 12, camDistRef.current + e.deltaY * 0.005));
+  };
+  const resetCam = () => {
+    camYawRef.current = 0.45;
+    camPitchRef.current = 0.24;
+    camDistRef.current = 5.8;
+    camTargetRef.current.set(0, 1.28, 0);
   };
 
   const bbBtn =
@@ -744,6 +790,19 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
           >
             2nd Layer: {model.secondLayerVisible ? 'ON' : 'OFF'}
           </button>
+
+          <button
+            type="button"
+            onClick={() => setFreeCam((v) => !v)}
+            className={`${bbBtn} ${
+              freeCam ? '!border-[#34D399] !bg-[#0D7A58] !text-white' : ''
+            }`}
+          >
+            {freeCam ? 'Free Cam: ON' : 'Free Cam'}
+          </button>
+          <button type="button" onClick={resetCam} className={bbBtn}>
+            Reset Cam
+          </button>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -850,10 +909,13 @@ export const SkinModelEditorModal: React.FC<SkinModelEditorModalProps> = ({
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
           onWheel={onWheel}
+          onContextMenu={(e) => e.preventDefault()}
           className="relative min-h-[220px] flex-1 cursor-grab select-none touch-none active:cursor-grabbing"
         >
           <div className="pointer-events-none absolute left-2 top-2 rounded-sm bg-black/60 px-2 py-0.5 font-mono text-[10px] text-[#CBD5E1]">
-            Drag to Orbit · Scroll Zoom · Gizmo: {gizmoMode.toUpperCase()}
+            {freeCam
+              ? 'Free Cam · Drag Orbit · Right-Drag Pan · WASD/QE Fly · Scroll Zoom'
+              : `Drag to Orbit · Scroll Zoom · Gizmo: ${gizmoMode.toUpperCase()}`}
           </div>
           {model.skinPngDataUrl && (
             <div className="pointer-events-none absolute bottom-2 left-2 flex items-center gap-2 rounded-sm bg-black/65 p-1.5 border border-[#3B4252]">

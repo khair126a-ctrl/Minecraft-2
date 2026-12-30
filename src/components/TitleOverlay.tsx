@@ -25,6 +25,7 @@ interface TitleOverlayProps {
   onOpenSettings: () => void;
   onOpenModCreator: () => void;
   onOpenSkinEditor: () => void;
+  onOpenEmoteCreator: () => void;
   onEnterLandscape: () => void;
 }
 
@@ -45,10 +46,12 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onOpenSettings,
   onOpenModCreator,
   onOpenSkinEditor,
+  onOpenEmoteCreator,
   onEnterLandscape,
 }) => {
   const [worldsOpen, setWorldsOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [creatorHubOpen, setCreatorHubOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [newWorldName, setNewWorldName] = useState('');
@@ -205,18 +208,10 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
             <button
               type="button"
-              onClick={onOpenModCreator}
-              className={`${MC_BUTTON_CLASS} ${compactHeight ? '!py-1.5 !text-xs' : ''}`}
+              onClick={() => setCreatorHubOpen(true)}
+              className={`${MC_BUTTON_CLASS} ${compactHeight ? '!py-1.5 !text-xs' : ''} !bg-[#E5D399] hover:!bg-[#F2E2AD]`}
             >
-              Mod Creator
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenSkinEditor}
-              className={`${MC_BUTTON_CLASS} ${compactHeight ? '!py-1.5 !text-xs' : ''}`}
-            >
-              Skin Editor
+              Creator
             </button>
 
             <button
@@ -258,6 +253,59 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               </div>
             )}
           </div>
+
+          {creatorHubOpen && (
+            <div
+              className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+              onClick={() => setCreatorHubOpen(false)}
+            >
+              <div
+                className="w-full max-w-xs bg-[#C6C6C6] p-4 border-t-[4px] border-l-[4px] border-t-white border-l-white border-b-[4px] border-r-[4px] border-b-[#555] border-r-[#555] shadow-[0_0_0_3px_#141414] flex flex-col gap-2.5"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-mono font-black text-base uppercase text-[#1E1E1E]">Creator Hub</span>
+                  <button
+                    type="button"
+                    onClick={() => setCreatorHubOpen(false)}
+                    className="p-1 bg-[#AEAEAE] hover:bg-[#D8D8D8] border border-[#1E1E1E] cursor-pointer"
+                  >
+                    <X className="w-4 h-4 text-[#1E1E1E]" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatorHubOpen(false);
+                    onOpenModCreator();
+                  }}
+                  className={MC_BUTTON_CLASS}
+                >
+                  Mod Creator
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatorHubOpen(false);
+                    onOpenSkinEditor();
+                  }}
+                  className={MC_BUTTON_CLASS}
+                >
+                  Skin Creator
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatorHubOpen(false);
+                    onOpenEmoteCreator();
+                  }}
+                  className={`${MC_BUTTON_CLASS} !bg-[#B9E2AD] hover:!bg-[#CCF0C2]`}
+                >
+                  Emote Creator
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Dedicated Right Column: Live 3D Player Character Preview */}
           <div className="pointer-events-auto hidden @lg:flex flex-col items-center shrink-0">

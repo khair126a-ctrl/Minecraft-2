@@ -18,6 +18,8 @@ import { BbsStudioActions, BbsStudioOverlay } from './components/BbsStudioOverla
 import { ChestModal } from './components/ChestModal';
 import { CommandBar } from './components/CommandBar';
 import { ControlLayoutEditor } from './components/ControlLayoutEditor';
+import { EmoteCreatorModal } from './components/EmoteCreatorModal';
+import { EmoteWheelModal } from './components/EmoteWheelModal';
 import { GameHud } from './components/GameHud';
 import { GameModals } from './components/GameModals';
 import { InventoryModal } from './components/InventoryModal';
@@ -28,6 +30,7 @@ import { SkinModelEditorModal } from './components/SkinModelEditorModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { soundEngine } from './game/audio';
 import { BbsStudioSnapshot, RenderedVideoResult } from './game/bbsTypes';
+import { loadEmoteWheelSlots, M2eEmote } from './game/emoteTypes';
 import { VoxelGameEngine } from './game/engine';
 import {
   deleteSavedWorld,
@@ -139,6 +142,13 @@ function GameShell() {
   const [controlEditorOpen, setControlEditorOpen] = useState(false);
   const [modCreatorOpen, setModCreatorOpen] = useState(false);
   const [skinEditorOpen, setSkinEditorOpen] = useState(false);
+  const [emoteCreatorOpen, setEmoteCreatorOpen] = useState(false);
+  const [emoteWheelOpen, setEmoteWheelOpen] = useState(false);
+  const [emoteWheelMode, setEmoteWheelMode] = useState<'play' | 'assign'>('play');
+  const [emoteToAssign, setEmoteToAssign] = useState<M2eEmote | null>(null);
+  const [emoteWheelSlots, setEmoteWheelSlots] = useState<Array<M2eEmote | null>>(() =>
+    loadEmoteWheelSlots()
+  );
   const [commandOpen, setCommandOpen] = useState(false);
   const [animateLookMode, setAnimateLookMode] = useState(false);
   const [bbs, setBbs] = useState<BbsStudioSnapshot | null>(null);
@@ -299,9 +309,21 @@ function GameShell() {
         return;
       }
 
+      if (e.code === 'KeyB' && mode === 'playing' && !bbsOpenRef.current) {
+        e.preventDefault();
+        engine.exitPointerLock();
+        setEmoteWheelMode('play');
+        setEmoteToAssign(null);
+        setEmoteWheelOpen(true);
+        return;
+      }
+
       if (e.code === 'Escape') {
         e.preventDefault();
-        if (bbsOpenRef.current && mode === 'playing') {
+        if (emoteWheelOpen) {
+          setEmoteWheelOpen(false);
+          setEmoteToAssign(null);
+        } else if (bbsOpenRef.current && mode === 'playing') {
           engine.setBbsOpen(false);
         } else if (mode === 'inventory' || mode === 'chest') {
           engine.setMode('playing');
@@ -320,7 +342,7 @@ function GameShell() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [settingsOpen, controlEditorOpen, modCreatorOpen, skinEditorOpen, commandOpen]);
+  }, [settingsOpen, controlEditorOpen, modCreatorOpen, skinEditorOpen, emoteCreatorOpen, emoteWheelOpen, commandOpen]);
 
   const canQuickCraft = useCallback((recipe: CraftingRecipe): boolean => {
     return engineRef.current
@@ -541,6 +563,7 @@ function GameShell() {
             onOpenSettings={handleOpenSettings}
             onOpenModCreator={() => setModCreatorOpen(true)}
             onOpenSkinEditor={() => setSkinEditorOpen(true)}
+            onOpenEmoteCreator={() => setEmoteCreatorOpen(true)}
             onEnterLandscape={() => void tryLockLandscape(engineRef.current)}
           />
         )}
@@ -702,6 +725,12 @@ function GameShell() {
               setSettingsOpen(false);
               setControlEditorOpen(true);
             }}
+            onOpenEmotes={() => {
+              engineRef.current?.exitPointerLock();
+              setEmoteWheelMode('play');
+              setEmoteToAssign(null);
+              setEmoteWheelOpen(true);
+            }}
             onClose={() => setSettingsOpen(false)}
           />
         )}
@@ -725,6 +754,29 @@ function GameShell() {
             onClose={() => setSkinEditorOpen(false)}
           />
         )}
+
+        <EmoteCreatorModal
+          open={emoteCreatorOpen}
+          onClose={() => setEmoteCreatorOpen(false)}
+          onRequestAssignToWheel={(emote) => {
+            setEmoteToAssign(emote);
+            setEmoteWheelMode('assign');
+            setEmoteWheelOpen(true);
+          }}
+        />
+
+        <EmoteWheelModal
+          open={emoteWheelOpen}
+          mode={emoteWheelMode}
+          slots={emoteWheelSlots}
+          emoteToAssign={emoteToAssign}
+          onSlotsChange={setEmoteWheelSlots}
+          onPlayEmote={(emote) => engineRef.current?.playEmote(emote)}
+          onClose={() => {
+            setEmoteWheelOpen(false);
+            setEmoteToAssign(null);
+          }}
+        />
       </div>
     </div>
   );

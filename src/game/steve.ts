@@ -424,7 +424,15 @@ export class SteveCharacterRig {
   private readonly rightLegPivot = new THREE.Group();
   private readonly leftLegPivot = new THREE.Group();
   private readonly heldMount = new THREE.Group();
-  private readonly armorMeshes: THREE.Mesh[] = [];
+  private readonly armorSlotGroups: Record<'helmet' | 'chestplate' | 'leggings' | 'boots', THREE.Mesh[]> = {
+    helmet: [],
+    chestplate: [],
+    leggings: [],
+    boots: [],
+  };
+  private readonly armorMaterials: Record<string, THREE.MeshStandardMaterial> = {};
+  private readonly armorAccentMaterials: Record<string, THREE.MeshStandardMaterial> = {};
+  private readonly armorTextures: THREE.CanvasTexture[] = [];
   private readonly outerLayerMeshes: THREE.Mesh[] = [];
   private readonly customPartMeshes: THREE.Mesh[] = [];
   private readonly boneMeshes: Record<BbsBoneId, THREE.Mesh> = {} as Record<BbsBoneId, THREE.Mesh>;
@@ -623,31 +631,130 @@ export class SteveCharacterRig {
     this.boneHighlightLine.renderOrder = 999;
     this.boneHighlightLine.visible = false;
 
-    // Optional Diamond Armor shell (toggled per BBS actor)
-    const armorMat = new THREE.MeshStandardMaterial({
-      color: 0x3ce0d3,
-      roughness: 0.28,
-      metalness: 0.65,
-    });
-    const addArmorBox = (
+    // Sculpted independent Minecraft Armor Sets (Helmet, Chestplate+Pauldrons, Leggings+Kneepads, Boots)
+    const buildArmorPlateTexture = (baseHex: string, lightHex: string, darkHex: string, trimHex: string): THREE.CanvasTexture => {
+      const c = document.createElement('canvas');
+      c.width = 16;
+      c.height = 16;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = baseHex;
+      ctx.fillRect(0, 0, 16, 16);
+      // Beveled border shading
+      ctx.fillStyle = lightHex;
+      ctx.fillRect(0, 0, 16, 1);
+      ctx.fillRect(0, 0, 1, 16);
+      ctx.fillRect(2, 2, 12, 1);
+      ctx.fillStyle = darkHex;
+      ctx.fillRect(0, 15, 16, 1);
+      ctx.fillRect(15, 0, 1, 16);
+      ctx.fillRect(2, 13, 12, 1);
+      // Diagonal metallic sheen band
+      ctx.fillStyle = lightHex;
+      ctx.fillRect(3, 3, 2, 1);
+      ctx.fillRect(4, 4, 2, 1);
+      ctx.fillRect(5, 5, 2, 1);
+      ctx.fillRect(10, 9, 2, 1);
+      // Corner rivets + subtle seam lines
+      ctx.fillStyle = trimHex;
+      ctx.fillRect(1, 1, 2, 2);
+      ctx.fillRect(13, 1, 2, 2);
+      ctx.fillRect(1, 13, 2, 2);
+      ctx.fillRect(13, 13, 2, 2);
+      ctx.fillStyle = darkHex;
+      ctx.fillRect(7, 2, 2, 12);
+      ctx.fillRect(2, 7, 12, 1);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.magFilter = THREE.NearestFilter;
+      tex.minFilter = THREE.NearestFilter;
+      tex.generateMipmaps = false;
+      this.armorTextures.push(tex);
+      return tex;
+    };
+
+    const tiers: Record<string, { base: string; light: string; dark: string; trim: string; metal: number; rough: number }> = {
+      iron:      { base: '#C8CFD6', light: '#F1F5F9', dark: '#6E7884', trim: '#94A0AD', metal: 0.76, rough: 0.30 },
+      gold:      { base: '#EFC334', light: '#FFF39A', dark: '#9B6B0C', trim: '#C88D16', metal: 0.82, rough: 0.24 },
+      diamond:   { base: '#30D8CE', light: '#99FFF8', dark: '#147A7C', trim: '#1FA9AA', metal: 0.58, rough: 0.22 },
+      netherite: { base: '#494246', light: '#746A70', dark: '#241F22', trim: '#5B4D54', metal: 0.68, rough: 0.36 },
+      chainmail: { base: '#8D959E', light: '#BAC2CA', dark: '#545B63', trim: '#3D434A', metal: 0.80, rough: 0.42 },
+      leather:   { base: '#8B5734', light: '#B4794E', dark: '#53301A', trim: '#6B4022', metal: 0.08, rough: 0.78 },
+    };
+    for (const [key, t] of Object.entries(tiers)) {
+      const tex = buildArmorPlateTexture(t.base, t.light, t.dark, t.trim);
+      this.armorMaterials[key] = new THREE.MeshStandardMaterial({
+        map: tex,
+        metalness: t.metal,
+        roughness: t.rough,
+      });
+      this.armorAccentMaterials[key] = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(t.dark),
+        metalness: Math.min(0.9, t.metal + 0.08),
+        roughness: Math.max(0.18, t.rough - 0.06),
+      });
+    }
+
+    const addArmorPiece = (
+      slot: 'helmet' | 'chestplate' | 'leggings' | 'boots',
       parent: THREE.Object3D,
       w: number,
       h: number,
       d: number,
-      py: number
+      px: number,
+      py: number,
+      pz: number,
+      accent = false
     ) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), armorMat);
-      m.position.set(0, py, 0);
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(w * PX, h * PX, d * PX),
+        accent ? this.armorAccentMaterials.diamond : this.armorMaterials.diamond
+      );
+      m.position.set(px * PX, py * PX, pz * PX);
       m.visible = false;
+      m.userData.armorAccent = accent;
       parent.add(m);
-      this.armorMeshes.push(m);
+      this.armorSlotGroups[slot].push(m);
     };
-    addArmorBox(this.headPivot, 8.9 * PX, 5.2 * PX, 8.9 * PX, 6.2 * PX); // Helmet
-    addArmorBox(this.upperBodyPivot, 8.9 * PX, 10.6 * PX, 4.9 * PX, 6.5 * PX); // Chestplate
-    addArmorBox(this.rightLegPivot, 4.7 * PX, 6.2 * PX, 4.7 * PX, -3.1 * PX); // R Legging
-    addArmorBox(this.leftLegPivot, 4.7 * PX, 6.2 * PX, 4.7 * PX, -3.1 * PX); // L Legging
-    addArmorBox(this.rightLegPivot, 4.9 * PX, 3.6 * PX, 4.9 * PX, -10.3 * PX); // R Boot
-    addArmorBox(this.leftLegPivot, 4.9 * PX, 3.6 * PX, 4.9 * PX, -10.3 * PX); // L Boot
+
+    // HELMET: crown cap, brow visor, cheek guards, back neck plate, nose guard & top crest
+    addArmorPiece('helmet', this.headPivot, 9.2, 3.6, 9.2, 0, 7.0, 0);          // Crown shell
+    addArmorPiece('helmet', this.headPivot, 9.5, 1.4, 9.5, 0, 5.5, -0.1, true);  // Brow visor band
+    addArmorPiece('helmet', this.headPivot, 1.1, 4.6, 8.8, 4.2, 3.4, 0.2);       // Right cheek guard
+    addArmorPiece('helmet', this.headPivot, 1.1, 4.6, 8.8, -4.2, 3.4, 0.2);      // Left cheek guard
+    addArmorPiece('helmet', this.headPivot, 9.2, 5.4, 1.2, 0, 3.2, 4.1);         // Back neck guard
+    addArmorPiece('helmet', this.headPivot, 1.6, 2.7, 1.1, 0, 4.4, -4.5, true);  // Front nose guard
+    addArmorPiece('helmet', this.headPivot, 1.6, 1.2, 8.4, 0, 8.9, 0.1, true);   // Top knight crest
+
+    // CHESTPLATE: front/back torso plates, collar trim, belt & buckle + shoulder pauldrons & bracers
+    addArmorPiece('chestplate', this.upperBodyPivot, 9.0, 10.6, 4.9, 0, 6.7, 0);           // Core cuirass
+    addArmorPiece('chestplate', this.upperBodyPivot, 7.4, 4.2, 1.0, 0, 8.4, -2.5, true);   // Front pectoral relief
+    addArmorPiece('chestplate', this.upperBodyPivot, 2.0, 7.8, 1.1, 0, 6.8, -2.6);         // Center sternum ridge
+    addArmorPiece('chestplate', this.upperBodyPivot, 7.0, 5.0, 0.9, 0, 7.8, 2.5, true);    // Backplate relief
+    addArmorPiece('chestplate', this.upperBodyPivot, 9.2, 1.3, 5.2, 0, 11.4, 0, true);     // Collar rim
+    addArmorPiece('chestplate', this.upperBodyPivot, 9.1, 1.5, 5.1, 0, 1.5, 0, true);      // Waist belt
+    addArmorPiece('chestplate', this.upperBodyPivot, 2.2, 1.9, 0.9, 0, 1.5, -2.6);         // Center buckle
+    addArmorPiece('chestplate', this.rightArmPivot, 5.3, 4.6, 5.3, 0.2, 0.2, 0);           // Right shoulder pauldron
+    addArmorPiece('chestplate', this.rightArmPivot, 5.6, 1.2, 5.6, 0.3, 1.8, 0, true);     // Right pauldron flange
+    addArmorPiece('chestplate', this.rightArmPivot, 4.8, 3.0, 4.8, 0, -5.2, 0, true);      // Right arm bracer
+    addArmorPiece('chestplate', this.leftArmPivot, 5.3, 4.6, 5.3, -0.2, 0.2, 0);           // Left shoulder pauldron
+    addArmorPiece('chestplate', this.leftArmPivot, 5.6, 1.2, 5.6, -0.3, 1.8, 0, true);     // Left pauldron flange
+    addArmorPiece('chestplate', this.leftArmPivot, 4.8, 3.0, 4.8, 0, -5.2, 0, true);       // Left arm bracer
+
+    // LEGGINGS: hip belt/tassets + left/right thigh greaves & sculpted knee guards
+    addArmorPiece('leggings', this.upperBodyPivot, 8.7, 2.2, 4.8, 0, 0.5, 0);              // Hip waistband
+    addArmorPiece('leggings', this.upperBodyPivot, 2.2, 2.8, 0.8, 0, -0.4, -2.4, true);    // Front center tabard
+    addArmorPiece('leggings', this.rightLegPivot, 4.8, 7.6, 4.8, 0, -3.8, 0);              // Right thigh greave
+    addArmorPiece('leggings', this.rightLegPivot, 3.2, 2.2, 0.9, 0, -6.2, -2.5, true);     // Right knee pad
+    addArmorPiece('leggings', this.leftLegPivot, 4.8, 7.6, 4.8, 0, -3.8, 0);               // Left thigh greave
+    addArmorPiece('leggings', this.leftLegPivot, 3.2, 2.2, 0.9, 0, -6.2, -2.5, true);      // Left knee pad
+
+    // BOOTS: cuffed ankle armor, thicker soles & armored toe-caps
+    addArmorPiece('boots', this.rightLegPivot, 5.0, 3.2, 5.0, 0, -10.4, 0);                // Right boot shaft
+    addArmorPiece('boots', this.rightLegPivot, 5.3, 1.0, 5.3, 0, -8.7, 0, true);           // Right cuff rim
+    addArmorPiece('boots', this.rightLegPivot, 5.1, 1.1, 1.6, 0, -11.4, -2.5, true);       // Right toe-cap
+    addArmorPiece('boots', this.leftLegPivot, 5.0, 3.2, 5.0, 0, -10.4, 0);                 // Left boot shaft
+    addArmorPiece('boots', this.leftLegPivot, 5.3, 1.0, 5.3, 0, -8.7, 0, true);            // Left cuff rim
+    addArmorPiece('boots', this.leftLegPivot, 5.1, 1.1, 1.6, 0, -11.4, -2.5, true);        // Left toe-cap
 
     // Second Layer (Hat, Jacket, Sleeves, Pants Overlay — standard 64x64 Minecraft UVs)
     const addOuterLayerBox = (
@@ -847,9 +954,54 @@ export class SteveCharacterRig {
     this.boneHighlightLine.visible = true;
   }
 
+  private getArmorTierFromItemId(itemId: string): string {
+    if (itemId.startsWith('netherite_')) return 'netherite';
+    if (itemId.startsWith('gold_')) return 'gold';
+    if (itemId.startsWith('iron_')) return 'iron';
+    if (itemId.startsWith('chainmail_')) return 'chainmail';
+    if (itemId.startsWith('leather_')) return 'leather';
+    return 'diamond';
+  }
+
+  public setEquippedArmor(slots: ReadonlyArray<NullableSlot> | null | undefined): void {
+    const keys: ReadonlyArray<'helmet' | 'chestplate' | 'leggings' | 'boots'> = [
+      'helmet',
+      'chestplate',
+      'leggings',
+      'boots',
+    ];
+    for (let i = 0; i < 4; i++) {
+      const slot = slots?.[i] ?? null;
+      const key = keys[i];
+      const meshes = this.armorSlotGroups[key];
+      if (!slot) {
+        for (const m of meshes) m.visible = false;
+        continue;
+      }
+      const tier = this.getArmorTierFromItemId(slot.itemId);
+      const baseMat = this.armorMaterials[tier] ?? this.armorMaterials.diamond;
+      const accentMat = this.armorAccentMaterials[tier] ?? this.armorAccentMaterials.diamond;
+      for (const m of meshes) {
+        m.material = m.userData.armorAccent ? accentMat : baseMat;
+        m.visible = true;
+      }
+    }
+  }
+
   public setArmorVisible(visible: boolean): void {
-    for (const m of this.armorMeshes) {
-      m.visible = visible;
+    const keys: ReadonlyArray<'helmet' | 'chestplate' | 'leggings' | 'boots'> = [
+      'helmet',
+      'chestplate',
+      'leggings',
+      'boots',
+    ];
+    for (const key of keys) {
+      for (const m of this.armorSlotGroups[key]) {
+        m.material = m.userData.armorAccent
+          ? this.armorAccentMaterials.diamond
+          : this.armorMaterials.diamond;
+        m.visible = visible;
+      }
     }
   }
 
@@ -1363,6 +1515,8 @@ export class SteveCharacterRig {
       }
     });
     this.setCustomModelParts([]);
+    for (const tex of this.armorTextures) tex.dispose();
+    this.armorTextures.length = 0;
     this.skinMaterial.dispose();
     this.outerSkinMaterial.dispose();
     this.skinTexture.dispose();

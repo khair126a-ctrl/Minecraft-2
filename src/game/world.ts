@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ATLAS_TILES_PER_ROW, FaceDir, getBlockTile, TileIndex } from './textures';
 import { BiomeType, BLOCK_DEFS, BlockId, NullableSlot } from './types';
+import { getBiomeStructureCategory, pickStructureForCell, stampStructureDef } from './structures';
 
 export const CHUNK_SIZE = 16;
 export const WORLD_Y = 96;
@@ -811,11 +812,36 @@ export class VoxelWorld {
     const centerZ = scz * CHUNK_SIZE + 8;
     const { biome, surfaceY } = this.getColumnProfile(centerX, centerZ);
 
-    // Keep settlements on dry, buildable terrain
-    const baseY = Math.max(WATER_Y + 1, Math.min(WORLD_Y - 24, surfaceY));
+    // Keep settlements on dry, buildable terrain & avoid burying Modern Villages inside mountains
+    const checkRadius = 26;
+    const samples = [
+      this.getColumnProfile(centerX, centerZ),
+      this.getColumnProfile(centerX - checkRadius, centerZ),
+      this.getColumnProfile(centerX + checkRadius, centerZ),
+      this.getColumnProfile(centerX, centerZ - checkRadius),
+      this.getColumnProfile(centerX, centerZ + checkRadius),
+      this.getColumnProfile(centerX - 18, centerZ - 18),
+      this.getColumnProfile(centerX + 18, centerZ - 18),
+      this.getColumnProfile(centerX - 18, centerZ + 18),
+      this.getColumnProfile(centerX + 18, centerZ + 18),
+    ];
+    let minH = surfaceY;
+    let maxH = surfaceY;
+    let hasBadSlopeBiome = false;
+    for (const sp of samples) {
+      if (sp.surfaceY < minH) minH = sp.surfaceY;
+      if (sp.surfaceY > maxH) maxH = sp.surfaceY;
+      if (PEAK_BIOME_SET.has(sp.biome) || OCEAN_BIOME_SET.has(sp.biome) || VOLCANIC_BIOME_SET.has(sp.biome)) {
+        hasBadSlopeBiome = true;
+      }
+    }
+    const slope = maxH - minH;
+
+    // Pick a level elevation high enough that surrounding hills won't bury the village
+    const baseY = Math.max(WATER_Y + 1, Math.min(WORLD_Y - 26, maxH));
     if (
       !isOriginRegion &&
-      (surfaceY < WATER_Y || surfaceY >= WORLD_Y - 22 || VOLCANIC_BIOME_SET.has(biome) || OCEAN_BIOME_SET.has(biome))
+      (surfaceY < WATER_Y || surfaceY >= WORLD_Y - 24 || VOLCANIC_BIOME_SET.has(biome) || OCEAN_BIOME_SET.has(biome))
     ) {
       return null;
     }
@@ -824,7 +850,9 @@ export class VoxelWorld {
     if (isOriginRegion) {
       type = 'village';
     } else if (biome === 6 || biome === 7 || DESERT_BIOME_SET.has(biome)) {
-      type = h > 0.45 ? 'pyramid' : h > 0.22 ? 'modern_village' : 'tower';
+      if (h > 0.45) type = 'pyramid';
+      else if (h > 0.22 && !hasBadSlopeBiome && slope <= 10) type = 'modern_village';
+      else type = 'tower';
     } else if (PEAK_BIOME_SET.has(biome) || h > 0.86) {
       type = 'castle';
     } else if (h > 0.72) {
@@ -833,12 +861,12 @@ export class VoxelWorld {
       type = 'tavern';
     } else if (h > 0.46) {
       type = 'shrine';
-    } else if (h > 0.26) {
+    } else if (h > 0.26 && !hasBadSlopeBiome && slope <= 10) {
       type = 'modern_village';
     } else if (h > 0.16 && (biome === 11 || biome === 0 || SAKURA_BIOME_SET.has(biome))) {
       type = 'windmill';
     } else {
-      type = 'village';
+      type = slope > 14 ? 'tower' : 'village';
     }
 
     return { type, centerX, centerZ, baseY, biome };
@@ -1897,16 +1925,23 @@ export class VoxelWorld {
     };
 
     if (type === 'modern_village') {
+      // Clear full overhead sky volume across the modern village footprint so terrain never buries villas/roads
+      for (let wz = cz0 - 30; wz <= cz0 + 30; wz++) {
+        for (let wx = cx0 - 30; wx <= cx0 + 30; wx++) {
+          if (wx < startX || wx >= startX + CHUNK_SIZE || wz < startZ || wz >= startZ + CHUNK_SIZE) continue;
+          clearAbove(wx, wz, baseY + 1, Math.min(WORLD_Y - 1, baseY + 24));
+        }
+      }
       // Wide sleek modern boulevards + glowing Sea Lantern streetlamps
       for (let d = -30; d <= 30; d++) {
         for (let t = -2; t <= 2; t++) {
           const roadBlock = Math.abs(t) === 2 ? BlockId.SMOOTH_STONE : t === 0 && (d & 3) === 0 ? BlockId.QUARTZ_BLOCK : BlockId.BASALT;
           setW(cx0 + d, baseY, cz0 + t, roadBlock);
           fillGroundTo(cx0 + d, cz0 + t, baseY, BlockId.STONE_BRICKS);
-          clearAbove(cx0 + d, cz0 + t, baseY + 1, baseY + 8);
+          clearAbove(cx0 + d, cz0 + t, baseY + 1, baseY + 14);
           setW(cx0 + t, baseY, cz0 + d, roadBlock);
           fillGroundTo(cx0 + t, cz0 + d, baseY, BlockId.STONE_BRICKS);
-          clearAbove(cx0 + t, cz0 + d, baseY + 1, baseY + 8);
+          clearAbove(cx0 + t, cz0 + d, baseY + 1, baseY + 14);
         }
       }
       // Architectural streetlamps
@@ -2430,19 +2465,47 @@ export class VoxelWorld {
   ): void {
     if (cx === 0 && cz === 0) return;
 
+    // Guarantee NO structure ever overlaps a macro village / modern village / castle
+    const baseRx = Math.floor(cx / SETTLEMENT_REGION_CHUNKS);
+    const baseRz = Math.floor(cz / SETTLEMENT_REGION_CHUNKS);
+    for (let drz = -1; drz <= 1; drz++) {
+      for (let drx = -1; drx <= 1; drx++) {
+        const s = this.getSettlementForRegion(baseRx + drx, baseRz + drz);
+        if (!s) continue;
+        const sRadius =
+          s.type === 'modern_village' ? 34 :
+          s.type === 'village' ? 32 :
+          s.type === 'castle' ? 22 :
+          14;
+        const buffer = sRadius + 18;
+        if (
+          startX + CHUNK_SIZE - 1 >= s.centerX - buffer &&
+          startX <= s.centerX + buffer &&
+          startZ + CHUNK_SIZE - 1 >= s.centerZ - buffer &&
+          startZ <= s.centerZ + buffer
+        ) {
+          return;
+        }
+      }
+    }
+
     const nearStarterLandmark = cx === 1 && cz === 0;
-    // Checkerboard spacing + rare 1.8% roll stops chaotic block/structure spam
+    // Non-overlapping 3x3 chunk macro-cell grid: at most ONE structure can ever spawn per 48x48 block cell
     if (!nearStarterLandmark) {
-      if (floorMod(cx, 2) !== 0 || floorMod(cz, 2) !== 0) return;
-      const structRoll = this.nTree.hash(cx * 31 + 7, cz * 31 - 13);
-      if (structRoll > 0.018) return;
+      const cellX = Math.floor(cx / 3);
+      const cellZ = Math.floor(cz / 3);
+      const pickLocalX = Math.floor(this.nTree.hash(cellX * 97 + 11, cellZ * 53 - 7) * 3);
+      const pickLocalZ = Math.floor(this.nTree.hash(cellX * 41 - 19, cellZ * 83 + 23) * 3);
+      if (floorMod(cx, 3) !== pickLocalX || floorMod(cz, 3) !== pickLocalZ) return;
+      const cellRoll = this.nTree.hash(cellX * 193 + 31, cellZ * 157 - 17);
+      if (cellRoll > 0.24) return;
     }
 
     const centerX = startX + 8;
     const centerZ = startZ + 8;
     const { biome, surfaceY } = this.getColumnProfile(centerX, centerZ);
     const isSwamp = biome === 5;
-    if ((!isSwamp && surfaceY <= WATER_Y) || surfaceY >= WORLD_Y - 12) return;
+    if ((!isSwamp && surfaceY <= WATER_Y) || surfaceY >= WORLD_Y - 22) return;
 
     const floorY = isSwamp ? Math.max(WATER_Y + 1, surfaceY + 1) : surfaceY;
     const setLocal = (lx: number, y: number, lz: number, id: BlockId) => {
@@ -2465,6 +2528,27 @@ export class VoxelWorld {
         setLocal(lx, y, lz, blockId);
       }
     };
+
+    // Spawn from the 440+ rarity-weighted Minecraft structures registry (skip starter cabin)
+    if (!nearStarterLandmark) {
+      const rarityHash = this.nTree.hash(cx * 271 + 43, cz * 307 - 61);
+      const biomeCat = getBiomeStructureCategory(biome);
+      const def = pickStructureForCell(rarityHash, biomeCat);
+      stampStructureDef(
+        (wx, wy, wz, id) => setLocal(wx - startX, wy, wz - startZ, id),
+        (wx, wz, topY, support) => anchorSupportDown(wx - startX, topY, wz - startZ, support),
+        (wx, wz, minY, maxY) => {
+          const lx = wx - startX;
+          const lz = wz - startZ;
+          for (let y = minY; y <= maxY; y++) setLocal(lx, y, lz, BlockId.AIR);
+        },
+        def,
+        centerX,
+        centerZ,
+        floorY
+      );
+      return;
+    }
 
     // Clear padded bounding volume so trees/leaves never clip inside structures
     for (let lz = 4; lz <= 11; lz++) {

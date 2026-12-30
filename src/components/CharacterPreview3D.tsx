@@ -3,9 +3,12 @@ import * as THREE from 'three';
 import { CHARACTER_SCALE, SteveCharacterRig } from '../game/steve';
 import { loadActiveSkinModel, M2sSkinModelBundle } from '../game/skinModelTypes';
 
+import { NullableSlot } from '../game/types';
+
 interface CharacterPreview3DProps {
   className?: string;
   showArmor?: boolean;
+  equippedArmor?: ReadonlyArray<NullableSlot>;
   interactive?: boolean;
   autoRotate?: boolean;
   modelOverride?: M2sSkinModelBundle | null;
@@ -16,6 +19,7 @@ interface CharacterPreview3DProps {
 export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
   className = '',
   showArmor = false,
+  equippedArmor,
   interactive = true,
   autoRotate = true,
   modelOverride,
@@ -55,10 +59,13 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
   }, [modelOverride]);
 
   useEffect(() => {
-    if (rigRef.current) {
+    if (!rigRef.current) return;
+    if (equippedArmor) {
+      rigRef.current.setEquippedArmor(equippedArmor);
+    } else {
       rigRef.current.setArmorVisible(showArmor);
     }
-  }, [showArmor]);
+  }, [showArmor, equippedArmor]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -98,7 +105,11 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
     const rig = new SteveCharacterRig(false);
     rig.root.visible = true;
     rig.root.scale.setScalar(CHARACTER_SCALE * 0.92);
-    rig.setArmorVisible(showArmor);
+    if (equippedArmor) {
+      rig.setEquippedArmor(equippedArmor);
+    } else {
+      rig.setArmorVisible(showArmor);
+    }
     applyModel(rig, modelOverride !== undefined ? modelOverride : loadActiveSkinModel());
     scene.add(rig.root);
     rigRef.current = rig;

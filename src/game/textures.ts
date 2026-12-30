@@ -400,10 +400,10 @@ const GRASS_TOP_MATRIX = [
   'MMLMHHMMLLMMMMDD',
 ];
 const GRASS_TOP_PALETTE: Record<string, string> = {
-  D: '#508B31',
-  M: '#63A33F',
-  L: '#75B84B',
-  H: '#86C958',
+  D: '#27511C',
+  M: '#316323',
+  L: '#3C752A',
+  H: '#478532',
 };
 
 const DIRT_MATRIX = [
@@ -1998,10 +1998,10 @@ export function buildAtlasCanvas(): HTMLCanvasElement {
       'LLMMLMMLLMMLLMMH',
     ],
     {
-      S: '#39A150',
-      M: '#4CC466',
-      L: '#63D477',
-      H: '#84E390',
+      S: '#1D4D23',
+      M: '#26612D',
+      L: '#307438',
+      H: '#3D8745',
     }
   );
 
@@ -2028,10 +2028,10 @@ export function buildAtlasCanvas(): HTMLCanvasElement {
       'DDDDTTDDBBDDDDDD',
     ],
     {
-      S: '#39A150',
-      M: '#4CC466',
-      L: '#63D477',
-      H: '#84E390',
+      S: '#1D4D23',
+      M: '#26612D',
+      L: '#307438',
+      H: '#3D8745',
       D: '#7A5234',
       B: '#664329',
       T: '#916644',
@@ -2606,7 +2606,7 @@ function applyWebPackToAtlas(canvas: HTMLCanvasElement, pack: LoadedWebTexturePa
     drawPngTile(ctx, ox, oy, img, tint, compositeOnExisting);
   };
 
-  paint(TileIndex.GRASS_TOP, pack.grassTopOverlay, '#64B23D');
+  paint(TileIndex.GRASS_TOP, pack.grassTopOverlay, '#356622');
   paint(TileIndex.GRASS_SIDE, pack.grassSideBase);
   paint(TileIndex.DIRT, pack.dirt);
   paint(TileIndex.STONE, pack.stone);
@@ -2616,8 +2616,8 @@ function applyWebPackToAtlas(canvas: HTMLCanvasElement, pack: LoadedWebTexturePa
   paint(TileIndex.DIAMOND_ORE, pack.diamondOre);
   paint(TileIndex.OAK_LOG_SIDE, pack.oakLogSide);
   paint(TileIndex.OAK_LOG_TOP, pack.logTop);
-  paint(TileIndex.OAK_LEAVES, pack.oakLeaves, '#4D9634');
-  paint(TileIndex.BIRCH_LEAVES, pack.oakLeaves, '#6EAD44');
+  paint(TileIndex.OAK_LEAVES, pack.oakLeaves, '#2C5C1D');
+  paint(TileIndex.BIRCH_LEAVES, pack.oakLeaves, '#427528');
   paint(TileIndex.CHERRY_LEAVES, pack.oakLeaves, '#F7A2C0');
   paint(TileIndex.OAK_PLANKS, pack.planks);
   paint(TileIndex.SAND, pack.sand);

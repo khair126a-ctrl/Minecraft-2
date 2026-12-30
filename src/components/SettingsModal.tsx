@@ -8,6 +8,7 @@ interface SettingsModalProps {
   onChange: (next: PerformanceSettings) => void;
   onEnterLandscape: () => void;
   onOpenControlEditor?: () => void;
+  onOpenEmotes?: () => void;
   onClose: () => void;
 }
 
@@ -21,6 +22,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onChange,
   onEnterLandscape,
   onOpenControlEditor,
+  onOpenEmotes,
   onClose,
 }) => {
   const [tab, setTab] = useState<SettingsTab>('display');
@@ -136,6 +138,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <Layers className="w-3.5 h-3.5" />
             <span>Texture Packs ({TEXTURE_PACKS.length})</span>
           </button>
+          {onOpenEmotes && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenEmotes();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition-colors shrink-0 bg-[#3B2F12] border-[#F5D76E] text-[#FFE894] hover:bg-[#524117]"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Emotes</span>
+            </button>
+          )}
 
           <div className="ml-auto hidden @xl:flex items-center gap-2 text-[10px] text-[#8B95A6] shrink-0">
             <span>

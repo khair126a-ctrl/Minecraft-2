@@ -19,6 +19,7 @@ import {
   RenderedVideoResult,
 } from './bbsTypes';
 import { InventoryManager } from './inventory';
+import { M2eEmote, sampleEmotePoseAt, sampleEmotePropAt } from './emoteTypes';
 import { hasNativeGalleryBridge, saveBm2FilmFile } from './saveMedia';
 import { buildHeldItemMesh, createOverlookCampfireGroup } from './models';
 import { EntityManager } from './entities';
@@ -243,6 +244,9 @@ export class VoxelGameEngine {
   private lastWTapMs = 0;
   private wSprintLatched = false;
   private drownTimer = 0;
+  private activeEmote: M2eEmote | null = null;
+  private activeEmoteTime = 0;
+  private activeEmotePropMeshes: Map<string, THREE.Mesh> = new Map();
   private lastAirBubbles = 10;
   private fireDamageTimer = 0;
   private portalCooldown = 0;
@@ -2372,6 +2376,53 @@ export class VoxelGameEngine {
     this.emitHud();
   }
 
+  public playEmote(emote: M2eEmote): void {
+    this.stopEmote();
+    this.activeEmote = emote;
+    this.activeEmoteTime = 0;
+    if (this.steveRig && emote.props?.length) {
+      for (const p of emote.props) {
+        let geo: THREE.BufferGeometry;
+        if (p.kind === 'pyramid') {
+          const cone = new THREE.ConeGeometry(0.28, 0.45, 4);
+          cone.rotateY(Math.PI / 4);
+          geo = cone;
+        } else if (p.kind === 'item') {
+          geo = new THREE.BoxGeometry(0.32, 0.32, 0.08);
+        } else {
+          geo = new THREE.BoxGeometry(0.42, 0.42, 0.42);
+        }
+        const mat = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(p.color || '#F2B138'),
+          roughness: 0.65,
+          metalness: 0.1,
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        const parent =
+          p.parentBone === 'root'
+            ? this.steveRig.root
+            : this.steveRig.getBonePivot(p.parentBone, 'rotate');
+        parent.add(mesh);
+        this.activeEmotePropMeshes.set(p.id, mesh);
+      }
+    }
+    if (this.povMode === 'first') {
+      this.povMode = 'third_front';
+    }
+    this.showToast(`Emote: ${emote.name}`, 2.0);
+  }
+
+  public stopEmote(): void {
+    this.activeEmote = null;
+    this.activeEmoteTime = 0;
+    for (const mesh of this.activeEmotePropMeshes.values()) {
+      mesh.parent?.remove(mesh);
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+    }
+    this.activeEmotePropMeshes.clear();
+  }
+
   public selectHotbarSlot(index: number): void {
     const next = Math.max(0, Math.min(8, index));
     if (this.mode === 'playing' && next !== this.inventory.selectedHotbarIndex) {
@@ -3814,7 +3865,36 @@ export class VoxelGameEngine {
     );
 
     if (this.steveRig) {
+      this.steveRig.setEquippedArmor(this.inventory.armor);
       const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+      let emotePose: BbsBonePose | null = null;
+      if (this.activeEmote) {
+        if (horizSpeed > 3.2) {
+          this.stopEmote();
+        } else {
+          const em = this.activeEmote;
+          const dur = Math.max(0.5, em.duration);
+          this.activeEmoteTime += dt;
+          if (this.activeEmoteTime >= dur) {
+            if (em.loop) {
+              this.activeEmoteTime %= dur;
+            } else {
+              this.stopEmote();
+            }
+          }
+          if (this.activeEmote) {
+            emotePose = sampleEmotePoseAt(this.activeEmote, this.activeEmoteTime);
+            for (const p of this.activeEmote.props) {
+              const mesh = this.activeEmotePropMeshes.get(p.id);
+              if (!mesh) continue;
+              const tr = sampleEmotePropAt(p, this.activeEmoteTime);
+              mesh.position.set(tr.px, tr.py, tr.pz);
+              mesh.rotation.set(tr.rx, tr.ry, tr.rz);
+              mesh.scale.set(Math.max(0.05, tr.sx), Math.max(0.05, tr.sy), Math.max(0.05, tr.sz));
+            }
+          }
+        }
+      }
       this.steveRig.update(dt, {
         x: _vRenderPos.x,
         y: _vRenderPos.y,
@@ -3829,6 +3909,7 @@ export class VoxelGameEngine {
         flying: this.isFlying,
         swingTimer: this.swingTimer,
         elapsedSec: this.lastElapsedSec,
+        poseOverride: emotePose,
       });
     }
 
