@@ -96,7 +96,7 @@ export function cloneBonePose(p: BbsBonePose): BbsBonePose {
   };
 }
 
-export function createBlankEmote(name = 'Wave Hello'): M2eEmote {
+export function createBlankEmote(name = ''): M2eEmote {
   return {
     format: 'm2e',
     version: 1,
@@ -104,10 +104,24 @@ export function createBlankEmote(name = 'Wave Hello'): M2eEmote {
     name,
     duration: 2.5,
     loop: false,
+    boneKeyframes: [],
+    props: [],
+    updatedAt: Date.now(),
+  };
+}
+
+function createWaveStarterEmote(): M2eEmote {
+  return {
+    format: 'm2e',
+    version: 1,
+    id: 'builtin_wave',
+    name: 'Wave Hello',
+    duration: 2.5,
+    loop: false,
     boneKeyframes: [
-      { id: makeEmoteId('kf'), time: 0, pose: cloneBonePose(DEFAULT_BONE_POSE) },
+      { id: 'w0', time: 0, pose: cloneBonePose(DEFAULT_BONE_POSE) },
       {
-        id: makeEmoteId('kf'),
+        id: 'w1',
         time: 0.55,
         pose: {
           ...DEFAULT_BONE_POSE,
@@ -118,7 +132,7 @@ export function createBlankEmote(name = 'Wave Hello'): M2eEmote {
         },
       },
       {
-        id: makeEmoteId('kf'),
+        id: 'w2',
         time: 1.15,
         pose: {
           ...DEFAULT_BONE_POSE,
@@ -129,7 +143,7 @@ export function createBlankEmote(name = 'Wave Hello'): M2eEmote {
         },
       },
       {
-        id: makeEmoteId('kf'),
+        id: 'w3',
         time: 1.75,
         pose: {
           ...DEFAULT_BONE_POSE,
@@ -139,7 +153,7 @@ export function createBlankEmote(name = 'Wave Hello'): M2eEmote {
           lArmZ: -0.12,
         },
       },
-      { id: makeEmoteId('kf'), time: 2.5, pose: cloneBonePose(DEFAULT_BONE_POSE) },
+      { id: 'w4', time: 2.5, pose: cloneBonePose(DEFAULT_BONE_POSE) },
     ],
     props: [],
     updatedAt: Date.now(),
@@ -147,7 +161,7 @@ export function createBlankEmote(name = 'Wave Hello'): M2eEmote {
 }
 
 export function createStarterEmotes(): M2eEmote[] {
-  const wave = createBlankEmote('Wave Hello');
+  const wave = createWaveStarterEmote();
   const victory: M2eEmote = {
     format: 'm2e',
     version: 1,

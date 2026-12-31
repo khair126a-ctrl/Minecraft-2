@@ -14,6 +14,7 @@ import {
   Download,
   FilePlus2,
   FolderOpen,
+  GripHorizontal,
   Hand,
   KeyRound,
   Layers,
@@ -45,7 +46,7 @@ import {
   BbsGizmoMode,
   DEFAULT_BONE_POSE,
 } from '../game/bbsTypes';
-import { CatalogEntry, getCatalogIconDataUrl, getFullCatalog } from '../game/catalog';
+import { CATALOG_CATEGORIES, CatalogCategory, CatalogEntry, getCatalogIconDataUrl, getFullCatalog } from '../game/catalog';
 import {
   cloneBonePose,
   createBlankEmote,
@@ -139,7 +140,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
   customSkinDataUrl,
 }) => {
   const [library, setLibrary] = useState<M2eEmote[]>(() => loadSavedEmotes());
-  const [emote, setEmote] = useState<M2eEmote>(() => createBlankEmote('New Emote'));
+  const [emote, setEmote] = useState<M2eEmote>(() => createBlankEmote(''));
   const [undoStack, setUndoStack] = useState<M2eEmote[]>([]);
   const [redoStack, setRedoStack] = useState<M2eEmote[]>([]);
   const [nameError, setNameError] = useState<string | null>(null);
@@ -154,11 +155,20 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
   const [sideTab, setSideTab] = useState<'bones' | 'props' | 'library'>('bones');
   const [propSourceTab, setPropSourceTab] = useState<'blocks' | 'items' | 'catalog'>('blocks');
   const [propSearch, setPropSearch] = useState('');
+  const [catalogCategory, setCatalogCategory] = useState<CatalogCategory>('All');
+  const [catalogPage, setCatalogPage] = useState(0);
   const [freeCam, setFreeCam] = useState(false);
   const [camDragTool, setCamDragTool] = useState<'orbit' | 'pan'>('orbit');
   const [currentPose, setCurrentPose] = useState<BbsBonePose>(() => cloneBonePose(DEFAULT_BONE_POSE));
   const [copiedPose, setCopiedPose] = useState<BbsBonePose | null>(null);
   const [durationDraft, setDurationDraft] = useState('2.5');
+  // Draggable Free Cam pad position (px offset from top-left of viewport; null = default bottom-right)
+  const [padPos, setPadPos] = useState<{ x: number; y: number } | null>(null);
+  const padDragRef = useRef<{ active: boolean; sx: number; sy: number; ox: number; oy: number }>({
+    active: false, sx: 0, sy: 0, ox: 0, oy: 0,
+  });
+  const viewportWrapRef = useRef<HTMLDivElement | null>(null);
+  const padElRef = useRef<HTMLDivElement | null>(null);
 
   const mountRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -247,12 +257,23 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
     showToast('Redid change');
   };
 
-  const catalogSample = useMemo(() => {
+  const CATALOG_PAGE_SIZE = 48;
+  const fullCatalogFiltered = useMemo(() => {
     const q = propSearch.trim().toLowerCase();
     const all = getFullCatalog();
-    if (!q) return all.slice(0, 48);
-    return all.filter((c) => c.name.toLowerCase().includes(q) || c.category.toLowerCase().includes(q)).slice(0, 48);
-  }, [propSearch]);
+    return all.filter((c) => {
+      if (catalogCategory !== 'All' && c.category !== catalogCategory) return false;
+      if (!q) return true;
+      return c.name.toLowerCase().includes(q) || c.category.toLowerCase().includes(q);
+    });
+  }, [propSearch, catalogCategory]);
+
+  const catalogTotalPages = Math.max(1, Math.ceil(fullCatalogFiltered.length / CATALOG_PAGE_SIZE));
+  const safeCatalogPage = Math.min(catalogPage, catalogTotalPages - 1);
+  const catalogPageItems = useMemo(
+    () => fullCatalogFiltered.slice(safeCatalogPage * CATALOG_PAGE_SIZE, (safeCatalogPage + 1) * CATALOG_PAGE_SIZE),
+    [fullCatalogFiltered, safeCatalogPage]
+  );
 
   const filteredBlocks = useMemo(() => {
     const q = propSearch.trim().toLowerCase();
@@ -936,7 +957,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
         ...prev,
         props: prev.props.map((p) =>
           p.id === selectedPropId
-            ? { ...p, keyframes: p.keyframes.filter((k) => Math.abs(k.time - t) > 0.08) }
+            ? { ...p, keyframes: p.keyframes.filter((k) => Math.abs(k.time - t) > 0.12) }
             : p
         ),
       }));
@@ -945,9 +966,66 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
     }
     setEmote((prev) => ({
       ...prev,
-      boneKeyframes: prev.boneKeyframes.filter((k) => Math.abs(k.time - t) > 0.08),
+      boneKeyframes: prev.boneKeyframes.filter((k) => Math.abs(k.time - t) > 0.12),
     }));
     showToast('Deleted bone keyframe');
+  };
+
+  const deleteKeyframeById = (kfId: string, isProp: boolean) => {
+    pushUndo(emote);
+    if (isProp && selectedPropId) {
+      setEmote((prev) => ({
+        ...prev,
+        props: prev.props.map((p) =>
+          p.id === selectedPropId
+            ? { ...p, keyframes: p.keyframes.filter((k) => k.id !== kfId) }
+            : p
+        ),
+      }));
+      showToast('Prop keyframe deleted');
+      return;
+    }
+    setEmote((prev) => ({
+      ...prev,
+      boneKeyframes: prev.boneKeyframes.filter((k) => k.id !== kfId),
+    }));
+    showToast('Keyframe deleted');
+  };
+
+  const onPadGripDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const wrap = viewportWrapRef.current;
+    const el = padElRef.current;
+    if (!wrap || !el) return;
+    const wr = wrap.getBoundingClientRect();
+    const er = el.getBoundingClientRect();
+    padDragRef.current = {
+      active: true,
+      sx: e.clientX,
+      sy: e.clientY,
+      ox: er.left - wr.left,
+      oy: er.top - wr.top,
+    };
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  };
+
+  const onPadGripMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!padDragRef.current.active) return;
+    e.stopPropagation();
+    const wrap = viewportWrapRef.current;
+    const el = padElRef.current;
+    if (!wrap || !el) return;
+    const maxX = Math.max(0, wrap.clientWidth - el.offsetWidth);
+    const maxY = Math.max(0, wrap.clientHeight - el.offsetHeight);
+    const nx = Math.max(0, Math.min(maxX, padDragRef.current.ox + (e.clientX - padDragRef.current.sx)));
+    const ny = Math.max(0, Math.min(maxY, padDragRef.current.oy + (e.clientY - padDragRef.current.sy)));
+    setPadPos({ x: nx, y: ny });
+  };
+
+  const onPadGripUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    padDragRef.current.active = false;
+    try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
   };
 
   const requireValidName = (): boolean => {
@@ -1092,8 +1170,8 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
 
   if (!open) return null;
 
-  const toolRailBtn = (active: boolean, activeClass = 'bg-sky-500/90 border-sky-300 text-white shadow-[0_0_16px_rgba(56,189,248,0.45)]') =>
-    `flex flex-col items-center justify-center gap-1 w-16 h-16 rounded-2xl border text-[11px] font-bold transition-all cursor-pointer shrink-0 ${
+  const toolRailBtn = (active: boolean, activeClass = 'bg-sky-500/90 border-sky-300 text-white shadow-[0_0_12px_rgba(56,189,248,0.4)]') =>
+    `flex flex-col items-center justify-center gap-0.5 w-11 h-11 rounded-xl border text-[9px] font-bold transition-all cursor-pointer shrink-0 ${
       active
         ? activeClass
         : 'bg-[#1A202D] border-white/10 text-slate-300 hover:bg-[#242C3D] hover:text-white'
@@ -1109,17 +1187,17 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
         onChange={handleImportM2eFile}
       />
 
-      {/* Sleek Modern Top Header Bar */}
-      <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[#0F131C]/95 border-b border-white/10 backdrop-blur-md">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-gradient-to-br from-amber-500/20 to-orange-600/20 border border-amber-400/40 shrink-0">
-            <Sparkles className="w-4 h-4 text-amber-300" />
-            <span className="text-xs font-black tracking-wider uppercase text-amber-200">
+      {/* Compact Modern Top Header Bar */}
+      <header className="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 bg-[#0F131C]/95 border-b border-white/10 backdrop-blur-md">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-gradient-to-br from-amber-500/20 to-orange-600/20 border border-amber-400/40 shrink-0">
+            <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+            <span className="text-[10px] font-black tracking-wider uppercase text-amber-200 hidden sm:inline">
               Emote Studio
             </span>
           </div>
 
-          <div className="relative flex items-center gap-2">
+          <div className="relative flex items-center gap-1.5">
             <input
               type="text"
               value={emote.name}
@@ -1127,42 +1205,42 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                 setEmote((prev) => ({ ...prev, name: e.target.value }));
                 if (nameError && e.target.value.trim()) setNameError(null);
               }}
-              placeholder="Emote name (required)"
-              className={`px-3 py-2 text-sm font-semibold rounded-xl bg-[#090C12] border outline-none w-44 sm:w-56 transition-colors ${
+              placeholder="Emote name *"
+              className={`px-2 py-1 text-xs font-semibold rounded-lg bg-[#090C12] border outline-none w-32 sm:w-44 transition-colors ${
                 nameError
                   ? 'border-rose-500 text-rose-200 placeholder-rose-400/70'
                   : 'border-white/15 focus:border-amber-400 text-white'
               }`}
             />
             {nameError && (
-              <span className="text-xs font-bold text-rose-400 whitespace-nowrap">{nameError}</span>
+              <span className="text-[10px] font-bold text-rose-400 whitespace-nowrap">{nameError}</span>
             )}
           </div>
 
-          <div className="hidden sm:flex items-center gap-1 ml-1">
+          <div className="hidden sm:flex items-center gap-1">
             <button
               type="button"
               onClick={handleUndo}
               disabled={undoStack.length === 0}
-              className="p-2 rounded-xl bg-[#191F2B] border border-white/10 text-slate-300 hover:bg-[#242C3D] disabled:opacity-35 cursor-pointer"
+              className="p-1.5 rounded-lg bg-[#191F2B] border border-white/10 text-slate-300 hover:bg-[#242C3D] disabled:opacity-35 cursor-pointer"
               title="Undo"
             >
-              <Undo2 className="w-4 h-4" />
+              <Undo2 className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
               onClick={handleRedo}
               disabled={redoStack.length === 0}
-              className="p-2 rounded-xl bg-[#191F2B] border border-white/10 text-slate-300 hover:bg-[#242C3D] disabled:opacity-35 cursor-pointer"
+              className="p-1.5 rounded-lg bg-[#191F2B] border border-white/10 text-slate-300 hover:bg-[#242C3D] disabled:opacity-35 cursor-pointer"
               title="Redo"
             >
-              <Redo2 className="w-4 h-4" />
+              <Redo2 className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
 
         {/* File & Wheel Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={() => {
@@ -1172,66 +1250,66 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
               setDurationDraft(String(blank.duration));
               setSelectedPropId(null);
               handleScrub(0);
+              showToast('New blank emote created');
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-[#191F2B] border border-white/10 hover:bg-[#252E3F] cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold bg-[#191F2B] border border-white/10 hover:bg-[#252E3F] cursor-pointer"
           >
-            <FilePlus2 className="w-4 h-4" />
+            <FilePlus2 className="w-3.5 h-3.5" />
             <span>New</span>
           </button>
           <button
             type="button"
             onClick={handleSaveLibrary}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-[#1E293B] border border-slate-600/60 hover:bg-[#2A3A54] cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold bg-[#1E293B] border border-slate-600/60 hover:bg-[#2A3A54] cursor-pointer"
           >
-            <Save className="w-4 h-4 text-sky-300" />
+            <Save className="w-3.5 h-3.5 text-sky-300" />
             <span>Save</span>
           </button>
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-[#2B2040] border border-violet-500/40 text-violet-100 hover:bg-[#3A2B56] cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold bg-[#2B2040] border border-violet-500/40 text-violet-100 hover:bg-[#3A2B56] cursor-pointer"
           >
-            <Upload className="w-4 h-4" />
-            <span>Import .m2e</span>
+            <Upload className="w-3.5 h-3.5" />
+            <span>Import</span>
           </button>
           <button
             type="button"
             onClick={handleExportM2e}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-[#12384A] border border-cyan-400/40 text-cyan-100 hover:bg-[#194B63] cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold bg-[#12384A] border border-cyan-400/40 text-cyan-100 hover:bg-[#194B63] cursor-pointer"
           >
-            <Download className="w-4 h-4" />
-            <span>Export .m2e</span>
+            <Download className="w-3.5 h-3.5" />
+            <span>Export</span>
           </button>
           <button
             type="button"
             onClick={handleApplyToWheel}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-gradient-to-r from-emerald-500 to-green-500 text-slate-950 shadow-[0_0_18px_rgba(16,185,129,0.4)] hover:brightness-110 cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black bg-gradient-to-r from-emerald-500 to-green-500 text-slate-950 hover:brightness-110 cursor-pointer"
           >
-            <Check className="w-4 h-4 stroke-[3]" />
-            <span>Apply .m2e</span>
+            <Check className="w-3.5 h-3.5 stroke-[3]" />
+            <span>Apply</span>
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-rose-950/80 border border-rose-500/50 text-rose-100 hover:bg-rose-800/80 cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold bg-rose-950/80 border border-rose-500/50 text-rose-100 hover:bg-rose-800/80 cursor-pointer"
           >
-            <X className="w-4 h-4" />
-            <span className="hidden sm:inline">Close</span>
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
       </header>
 
-      {/* Main 3-Pane Studio Body */}
+      {/* Main 3-Pane Compact Studio Body */}
       <div className="flex-1 min-h-0 flex flex-col md:flex-row">
-        {/* Left Vertical Tool Rail (BIG, Touch-Friendly Tools!) */}
-        <aside className="flex md:flex-col items-center gap-2 p-2.5 bg-[#0D1119] border-b md:border-b-0 md:border-r border-white/10 overflow-x-auto md:overflow-y-auto shrink-0">
+        {/* Compact Left Vertical Tool Rail */}
+        <aside className="flex md:flex-col items-center gap-1.5 p-1.5 bg-[#0D1119] border-b md:border-b-0 md:border-r border-white/10 overflow-x-auto md:overflow-y-auto shrink-0">
           <button
             type="button"
             onClick={() => setGizmoMode('translate')}
             className={toolRailBtn(gizmoMode === 'translate')}
             title="Move Tool"
           >
-            <Move className="w-6 h-6" />
+            <Move className="w-4 h-4" />
             <span>Move</span>
           </button>
           <button
@@ -1240,7 +1318,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
             className={toolRailBtn(gizmoMode === 'rotate')}
             title="Rotate Tool"
           >
-            <RotateCw className="w-6 h-6" />
+            <RotateCw className="w-4 h-4" />
             <span>Rotate</span>
           </button>
           <button
@@ -1249,34 +1327,34 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
             className={toolRailBtn(gizmoMode === 'scale')}
             title="Scale Tool"
           >
-            <Maximize2 className="w-6 h-6" />
+            <Maximize2 className="w-4 h-4" />
             <span>Scale</span>
           </button>
 
-          <div className="hidden md:block w-10 h-px bg-white/10 my-1" />
+          <div className="hidden md:block w-8 h-px bg-white/10 my-0.5" />
 
           <button
             type="button"
             onClick={toggleFreeCam}
             className={toolRailBtn(
               freeCam,
-              'bg-emerald-500/90 border-emerald-300 text-slate-950 shadow-[0_0_16px_rgba(16,185,129,0.5)]'
+              'bg-emerald-500/90 border-emerald-300 text-slate-950 shadow-[0_0_12px_rgba(16,185,129,0.45)]'
             )}
             title="Toggle 3D Free Cam Fly Mode"
           >
-            <Camera className="w-6 h-6" />
-            <span>Free Cam</span>
+            <Camera className="w-4 h-4" />
+            <span>FreeCam</span>
           </button>
           <button
             type="button"
             onClick={() => setCamDragTool((t) => (t === 'orbit' ? 'pan' : 'orbit'))}
             className={toolRailBtn(
               camDragTool === 'pan',
-              'bg-amber-500/90 border-amber-300 text-slate-950 shadow-[0_0_16px_rgba(245,158,11,0.45)]'
+              'bg-amber-500/90 border-amber-300 text-slate-950 shadow-[0_0_12px_rgba(245,158,11,0.4)]'
             )}
             title="Toggle Drag Between Look/Orbit and Pan"
           >
-            {camDragTool === 'pan' ? <Hand className="w-6 h-6" /> : <Orbit className="w-6 h-6" />}
+            {camDragTool === 'pan' ? <Hand className="w-4 h-4" /> : <Orbit className="w-4 h-4" />}
             <span>{camDragTool === 'pan' ? 'Pan' : freeCam ? 'Look' : 'Orbit'}</span>
           </button>
           <button
@@ -1285,24 +1363,24 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
             className={toolRailBtn(false)}
             title="Reset Camera View"
           >
-            <RotateCcw className="w-6 h-6" />
+            <RotateCcw className="w-4 h-4" />
             <span>Reset</span>
           </button>
 
-          <div className="flex md:flex-col items-center gap-1 md:mt-auto md:pt-2 md:border-t md:border-white/10 md:w-full shrink-0">
-            <span className="text-[9px] uppercase tracking-wider text-slate-400 font-bold">Gizmo</span>
-            <div className="flex md:flex-col gap-1 md:w-full">
+          <div className="flex md:flex-col items-center gap-0.5 md:mt-auto md:pt-1.5 md:border-t md:border-white/10 md:w-full shrink-0">
+            <span className="text-[8px] uppercase tracking-wider text-slate-400 font-bold">Gizmo</span>
+            <div className="flex md:flex-col gap-0.5 md:w-full">
               {([
                 { label: 'M', size: 1.0 },
                 { label: 'L', size: 1.35 },
                 { label: 'XL', size: 1.7 },
-                { label: '2XL', size: 2.0 },
+                { label: '2X', size: 2.0 },
               ]).map((g) => (
                 <button
                   key={g.label}
                   type="button"
                   onClick={() => setGizmoSize(g.size)}
-                  className={`px-2 py-1 rounded-lg text-[10px] font-black border cursor-pointer ${
+                  className={`px-1.5 py-0.5 rounded-md text-[9px] font-black border cursor-pointer ${
                     Math.abs(gizmoSize - g.size) < 0.05
                       ? 'bg-amber-400/90 border-amber-200 text-slate-950'
                       : 'bg-[#1A202D] border-white/10 text-slate-300 hover:bg-[#242C3D]'
@@ -1316,7 +1394,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
         </aside>
 
         {/* Center 3D Viewport */}
-        <div className="relative flex-1 min-h-[260px] bg-[#0F131B] overflow-hidden">
+        <div ref={viewportWrapRef} className="relative flex-1 min-h-[220px] bg-[#0F131B] overflow-hidden">
           <div
             ref={mountRef}
             onPointerDown={handleViewportPointerDown}
@@ -1325,99 +1403,125 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
             className="w-full h-full touch-none"
           />
 
-          {/* Top-left crisp glass HUD pill */}
-          <div className="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-2">
-            <div className="px-3 py-1.5 rounded-xl bg-[#0B0E16]/80 border border-white/10 backdrop-blur-md text-xs font-semibold text-slate-200 shadow-lg">
+          {/* Compact top-left status pill */}
+          <div className="pointer-events-none absolute top-2 left-2 flex flex-wrap items-center gap-1.5">
+            <div className="px-2 py-1 rounded-lg bg-[#0B0E16]/80 border border-white/10 backdrop-blur-md text-[10px] font-semibold text-slate-200">
               Active:{' '}
               <span className="text-amber-300 font-black">
                 {selectedProp ? selectedProp.name : BBS_BONE_LIST.find((b) => b.id === selectedBone)?.label}
               </span>
             </div>
-            {freeCam ? (
-              <div className="px-3 py-1.5 rounded-xl bg-emerald-950/85 border border-emerald-400/45 backdrop-blur-md text-[11px] font-bold text-emerald-200 flex items-center gap-2">
-                <span>FREE CAM</span>
+            {freeCam && (
+              <div className="px-2 py-1 rounded-lg bg-emerald-950/85 border border-emerald-400/45 text-[10px] font-bold text-emerald-200 flex items-center gap-1.5">
+                <span>FREE</span>
                 <span ref={freeCamCoordsRef} className="font-mono text-emerald-300 tabular-nums">
                   1.8, 1.8, 3.2
                 </span>
               </div>
-            ) : (
-              <div className="hidden sm:block px-3 py-1.5 rounded-xl bg-[#0B0E16]/75 border border-white/10 backdrop-blur-md text-[11px] text-slate-300">
-                Click Bone or Prop · Drag Gizmo to Pose · Scroll to Zoom
-              </div>
             )}
           </div>
 
-          {/* On-Screen Free Cam Directional Pad (Works smoothly on touch & desktop!) */}
+          {/* Draggable On-Screen Free Cam Directional Pad */}
           {freeCam && (
-            <div className="absolute bottom-4 right-4 flex items-end gap-2.5 p-2.5 rounded-2xl bg-[#0B0E16]/82 border border-emerald-400/35 backdrop-blur-md shadow-2xl">
-              <div className="grid grid-cols-3 gap-1.5">
-                <div />
-                <button
-                  type="button"
-                  {...bindPad(1, 0, 0)}
-                  className="w-11 h-11 rounded-xl bg-[#1C2636] hover:bg-emerald-500/80 active:bg-emerald-400 border border-white/15 flex items-center justify-center text-white cursor-pointer touch-none"
-                  title="Move Forward (W)"
-                >
-                  <ArrowUp className="w-5 h-5" />
-                </button>
-                <div />
-                <button
-                  type="button"
-                  {...bindPad(0, -1, 0)}
-                  className="w-11 h-11 rounded-xl bg-[#1C2636] hover:bg-emerald-500/80 active:bg-emerald-400 border border-white/15 flex items-center justify-center text-white cursor-pointer touch-none"
-                  title="Move Left (A)"
-                >
-                  <ArrowLeft className="w-5 h-5" />
-                </button>
-                <button
-                  type="button"
-                  {...bindPad(-1, 0, 0)}
-                  className="w-11 h-11 rounded-xl bg-[#1C2636] hover:bg-emerald-500/80 active:bg-emerald-400 border border-white/15 flex items-center justify-center text-white cursor-pointer touch-none"
-                  title="Move Back (S)"
-                >
-                  <ArrowDown className="w-5 h-5" />
-                </button>
-                <button
-                  type="button"
-                  {...bindPad(0, 1, 0)}
-                  className="w-11 h-11 rounded-xl bg-[#1C2636] hover:bg-emerald-500/80 active:bg-emerald-400 border border-white/15 flex items-center justify-center text-white cursor-pointer touch-none"
-                  title="Move Right (D)"
-                >
-                  <ArrowRight className="w-5 h-5" />
-                </button>
+            <div
+              ref={padElRef}
+              style={padPos ? { left: padPos.x, top: padPos.y } : { right: 10, bottom: 10 }}
+              className="absolute z-30 flex flex-col gap-1.5 p-1.5 rounded-xl bg-[#0B0E16]/88 border border-emerald-400/40 backdrop-blur-md shadow-2xl"
+            >
+              <div
+                onPointerDown={onPadGripDown}
+                onPointerMove={onPadGripMove}
+                onPointerUp={onPadGripUp}
+                onPointerCancel={onPadGripUp}
+                className="flex items-center justify-between gap-2 px-1.5 py-0.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 cursor-grab active:cursor-grabbing touch-none"
+                title="Drag to move Free Cam pad"
+              >
+                <div className="flex items-center gap-1 text-[9px] font-black uppercase tracking-wider text-emerald-300">
+                  <GripHorizontal className="w-3.5 h-3.5" />
+                  <span>Move Pad</span>
+                </div>
+                {padPos && (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => setPadPos(null)}
+                    className="text-[9px] text-slate-300 hover:text-white cursor-pointer"
+                    title="Snap pad back to corner"
+                  >
+                    Reset
+                  </button>
+                )}
               </div>
-              <div className="flex flex-col gap-1.5">
-                <button
-                  type="button"
-                  {...bindPad(0, 0, 1)}
-                  className="px-2.5 h-11 rounded-xl bg-[#1E332B] hover:bg-emerald-500/80 active:bg-emerald-400 border border-emerald-400/40 text-xs font-black text-emerald-200 cursor-pointer touch-none"
-                  title="Fly Up (E / Space)"
-                >
-                  UP
-                </button>
-                <button
-                  type="button"
-                  {...bindPad(0, 0, -1)}
-                  className="px-2.5 h-11 rounded-xl bg-[#1E332B] hover:bg-emerald-500/80 active:bg-emerald-400 border border-emerald-400/40 text-xs font-black text-emerald-200 cursor-pointer touch-none"
-                  title="Fly Down (Q)"
-                >
-                  DN
-                </button>
+              <div className="flex items-end gap-1.5">
+                <div className="grid grid-cols-3 gap-1">
+                  <div />
+                  <button
+                    type="button"
+                    {...bindPad(1, 0, 0)}
+                    className="w-9 h-9 rounded-lg bg-[#1C2636] hover:bg-emerald-500/80 active:bg-emerald-400 border border-white/15 flex items-center justify-center text-white cursor-pointer touch-none"
+                    title="Move Forward (W)"
+                  >
+                    <ArrowUp className="w-4 h-4" />
+                  </button>
+                  <div />
+                  <button
+                    type="button"
+                    {...bindPad(0, -1, 0)}
+                    className="w-9 h-9 rounded-lg bg-[#1C2636] hover:bg-emerald-500/80 active:bg-emerald-400 border border-white/15 flex items-center justify-center text-white cursor-pointer touch-none"
+                    title="Move Left (A)"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    {...bindPad(-1, 0, 0)}
+                    className="w-9 h-9 rounded-lg bg-[#1C2636] hover:bg-emerald-500/80 active:bg-emerald-400 border border-white/15 flex items-center justify-center text-white cursor-pointer touch-none"
+                    title="Move Back (S)"
+                  >
+                    <ArrowDown className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    {...bindPad(0, 1, 0)}
+                    className="w-9 h-9 rounded-lg bg-[#1C2636] hover:bg-emerald-500/80 active:bg-emerald-400 border border-white/15 flex items-center justify-center text-white cursor-pointer touch-none"
+                    title="Move Right (D)"
+                  >
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <button
+                    type="button"
+                    {...bindPad(0, 0, 1)}
+                    className="px-2 h-9 rounded-lg bg-[#1E332B] hover:bg-emerald-500/80 active:bg-emerald-400 border border-emerald-400/40 text-[10px] font-black text-emerald-200 cursor-pointer touch-none"
+                    title="Fly Up (E / Space)"
+                  >
+                    UP
+                  </button>
+                  <button
+                    type="button"
+                    {...bindPad(0, 0, -1)}
+                    className="px-2 h-9 rounded-lg bg-[#1E332B] hover:bg-emerald-500/80 active:bg-emerald-400 border border-emerald-400/40 text-[10px] font-black text-emerald-200 cursor-pointer touch-none"
+                    title="Fly Down (Q)"
+                  >
+                    DN
+                  </button>
+                </div>
               </div>
             </div>
           )}
 
           {toast && (
-            <div className="pointer-events-none absolute top-3 right-3 px-3.5 py-2 rounded-xl bg-emerald-950/95 border border-emerald-400/70 text-xs font-bold text-emerald-200 shadow-xl">
+            <div className="pointer-events-none absolute top-2 right-2 px-2.5 py-1.5 rounded-lg bg-emerald-950/95 border border-emerald-400/70 text-[11px] font-bold text-emerald-200 shadow-xl">
               {toast}
             </div>
           )}
         </div>
 
-        {/* Right Modern Studio Inspector */}
-        <aside className="w-full md:w-80 bg-[#0D1119] border-t md:border-t-0 md:border-l border-white/10 flex flex-col min-h-0 max-h-[280px] md:max-h-none">
+        {/* Compact Right Modern Studio Inspector */}
+        <aside className="w-full md:w-64 bg-[#0D1119] border-t md:border-t-0 md:border-l border-white/10 flex flex-col min-h-0 max-h-[210px] md:max-h-none">
           {/* Segmented Tabs */}
-          <div className="grid grid-cols-3 gap-1.5 p-2.5 border-b border-white/10 bg-[#0A0D14]">
+          <div className="grid grid-cols-3 gap-1 p-1.5 border-b border-white/10 bg-[#0A0D14]">
             {([
               { id: 'bones', label: 'Bones', Icon: User },
               { id: 'props', label: 'Props', Icon: Box },
@@ -1427,22 +1531,22 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                 key={id}
                 type="button"
                 onClick={() => setSideTab(id)}
-                className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                className={`flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer ${
                   sideTab === id
                     ? 'bg-[#1D273A] border-amber-400/70 text-amber-200'
                     : 'bg-[#131823] border-white/5 text-slate-400 hover:text-white'
                 }`}
               >
-                <Icon className="w-4 h-4" />
+                <Icon className="w-3.5 h-3.5" />
                 <span>{label}</span>
               </button>
             ))}
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
+          <div className="flex-1 overflow-y-auto p-2 space-y-2 text-[11px]">
             {sideTab === 'bones' && (
               <>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-1.5">
                   {BBS_BONE_LIST.map((b) => (
                     <button
                       key={b.id}
@@ -1674,34 +1778,62 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                 )}
 
                 <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2 pointer-events-none" />
                   <input
                     type="text"
                     value={propSearch}
-                    onChange={(e) => setPropSearch(e.target.value)}
-                    placeholder="Search blocks / 4,200+ items..."
-                    className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-[#090C12] border border-white/15 focus:border-sky-400 outline-none"
+                    onChange={(e) => {
+                      setPropSearch(e.target.value);
+                      setCatalogPage(0);
+                    }}
+                    placeholder="Search all 4,200+ items..."
+                    className="w-full pl-8 pr-2 py-1.5 text-[11px] rounded-lg bg-[#090C12] border border-white/15 focus:border-sky-400 outline-none"
                   />
                 </div>
 
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-3 gap-1">
                   {(['blocks', 'items', 'catalog'] as const).map((st) => (
                     <button
                       key={st}
                       type="button"
-                      onClick={() => setPropSourceTab(st)}
-                      className={`py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer ${
+                      onClick={() => {
+                        setPropSourceTab(st);
+                        setCatalogPage(0);
+                      }}
+                      className={`py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
                         propSourceTab === st
                           ? 'bg-sky-500/85 border-sky-300 text-white'
                           : 'bg-[#161C28] border-white/10 text-slate-300'
                       }`}
                     >
-                      {st === 'blocks' ? 'Blocks' : st === 'items' ? 'Items' : '4,000+'}
+                      {st === 'blocks' ? 'Blocks' : st === 'items' ? 'Items' : `All (${getFullCatalog().length})`}
                     </button>
                   ))}
                 </div>
 
-                <div className="grid grid-cols-2 gap-1.5 max-h-60 overflow-y-auto pr-0.5">
+                {propSourceTab === 'catalog' && (
+                  <div className="flex gap-1 overflow-x-auto pb-0.5">
+                    {CATALOG_CATEGORIES.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => {
+                          setCatalogCategory(cat);
+                          setCatalogPage(0);
+                        }}
+                        className={`shrink-0 px-1.5 py-0.5 rounded-md text-[9px] font-bold border cursor-pointer ${
+                          catalogCategory === cat
+                            ? 'bg-amber-400/90 border-amber-200 text-slate-950'
+                            : 'bg-[#161C28] border-white/10 text-slate-300'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-1 max-h-56 overflow-y-auto pr-0.5">
                   {propSourceTab === 'blocks' &&
                     filteredBlocks.map((b) => (
                       <button
@@ -1715,17 +1847,17 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                             { blockId: b.id }
                           )
                         }
-                        className="flex items-center gap-2 px-2 py-2 rounded-xl text-left text-[11px] font-semibold bg-[#161C28] border border-white/10 hover:bg-[#232D42] truncate cursor-pointer"
+                        className="flex items-center gap-1.5 px-1.5 py-1.5 rounded-lg text-left text-[10px] font-semibold bg-[#161C28] border border-white/10 hover:bg-[#232D42] truncate cursor-pointer"
                       >
                         {BLOCK_DEFS[b.id]?.dropItem ? (
                           <img
                             src={getItemIconDataUrl(BLOCK_DEFS[b.id]!.dropItem!)}
                             alt={b.label}
-                            className="w-5 h-5 pixelated shrink-0"
+                            className="w-4 h-4 pixelated shrink-0"
                           />
                         ) : (
                           <span
-                            className="w-4 h-4 rounded-sm border border-black/40 shrink-0"
+                            className="w-3.5 h-3.5 rounded-sm border border-black/40 shrink-0"
                             style={{ backgroundColor: BLOCK_DEFS[b.id]?.particleColor ?? '#9CA3AF' }}
                           />
                         )}
@@ -1745,23 +1877,24 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                             { itemId: it.id! }
                           )
                         }
-                        className="flex items-center gap-2 px-2 py-2 rounded-xl text-left text-[11px] font-semibold bg-[#161C28] border border-white/10 hover:bg-[#232D42] truncate cursor-pointer"
+                        className="flex items-center gap-1.5 px-1.5 py-1.5 rounded-lg text-left text-[10px] font-semibold bg-[#161C28] border border-white/10 hover:bg-[#232D42] truncate cursor-pointer"
                       >
                         <img
                           src={getItemIconDataUrl(it.id!)}
                           alt={it.label}
-                          className="w-5 h-5 pixelated shrink-0"
+                          className="w-4 h-4 pixelated shrink-0"
                         />
                         <span className="truncate">{it.label}</span>
                       </button>
                     ))}
                   {propSourceTab === 'catalog' &&
-                    catalogSample.map((c) => (
+                    catalogPageItems.map((c) => (
                       <button
                         key={c.id}
                         type="button"
                         onClick={() => addCatalogProp(c)}
-                        className="flex items-center gap-2 px-2 py-2 rounded-xl text-left text-[11px] font-semibold bg-[#161C28] border border-white/10 hover:bg-[#232D42] truncate cursor-pointer"
+                        title={`${c.name} [${c.category}]`}
+                        className="flex items-center gap-1.5 px-1.5 py-1.5 rounded-lg text-left text-[10px] font-semibold bg-[#161C28] border border-white/10 hover:bg-[#232D42] truncate cursor-pointer"
                       >
                         <img
                           src={getCatalogIconDataUrl(c)}
@@ -1772,6 +1905,30 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                       </button>
                     ))}
                 </div>
+
+                {propSourceTab === 'catalog' && (
+                  <div className="flex items-center justify-between gap-1 pt-1 border-t border-white/10 text-[10px]">
+                    <button
+                      type="button"
+                      disabled={safeCatalogPage <= 0}
+                      onClick={() => setCatalogPage((p) => Math.max(0, p - 1))}
+                      className="px-2 py-0.5 rounded-md bg-[#1A202D] border border-white/10 disabled:opacity-35 cursor-pointer"
+                    >
+                      Prev
+                    </button>
+                    <span className="font-mono text-slate-300 tabular-nums">
+                      {safeCatalogPage + 1}/{catalogTotalPages} ({fullCatalogFiltered.length})
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safeCatalogPage >= catalogTotalPages - 1}
+                      onClick={() => setCatalogPage((p) => Math.min(catalogTotalPages - 1, p + 1))}
+                      className="px-2 py-0.5 rounded-md bg-[#1A202D] border border-white/10 disabled:opacity-35 cursor-pointer"
+                    >
+                      Next
+                    </button>
+                  </div>
+                )}
               </>
             )}
 
@@ -1808,11 +1965,11 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
         </aside>
       </div>
 
-      {/* Bottom Modern Multi-Track Unlimited Timeline Sequencer */}
-      <footer className="bg-[#0B0E16] border-t border-white/10 px-4 py-3 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {/* Big Transport & Keyframe Buttons */}
-          <div className="flex flex-wrap items-center gap-2">
+      {/* Compact Bottom Multi-Track Timeline with Visible Keyframe Delete Buttons */}
+      <footer className="bg-[#0B0E16] border-t border-white/10 px-2.5 py-2 space-y-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          {/* Compact Transport & Keyframe Buttons */}
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => {
@@ -1823,56 +1980,58 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                 playingRef.current = next;
                 setPlaying(next);
               }}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-black bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-[0_0_16px_rgba(16,185,129,0.4)] cursor-pointer"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-black bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer"
             >
-              {playing ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current" />}
+              {playing ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
               <span>{playing ? 'Pause' : 'Play'}</span>
             </button>
             <button
               type="button"
               onClick={() => handleScrub(0)}
-              className="p-2.5 rounded-xl bg-[#1A202D] border border-white/10 hover:bg-[#262F42] cursor-pointer"
+              className="p-1.5 rounded-lg bg-[#1A202D] border border-white/10 hover:bg-[#262F42] cursor-pointer"
               title="Stop & Reset to 0s"
             >
-              <Square className="w-4 h-4 fill-current text-slate-200" />
+              <Square className="w-3.5 h-3.5 fill-current text-slate-200" />
             </button>
             <button
               type="button"
               onClick={addKeyframeAtPlayhead}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-black bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer"
             >
-              <KeyRound className="w-4 h-4" />
+              <KeyRound className="w-3.5 h-3.5" />
               <span>+ Keyframe</span>
             </button>
             <button
               type="button"
               onClick={deleteKeyframeNearPlayhead}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-rose-950/80 border border-rose-500/40 text-rose-200 hover:bg-rose-800/80 cursor-pointer"
+              disabled={selectedProp ? selectedProp.keyframes.length === 0 : emote.boneKeyframes.length === 0}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-black bg-rose-600 hover:bg-rose-500 disabled:bg-rose-950/60 disabled:text-rose-300/40 text-white border border-rose-400/60 cursor-pointer"
+              title="Delete keyframe at playhead"
             >
-              <Trash2 className="w-4 h-4" />
-              <span>Del KF</span>
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete KF</span>
             </button>
 
             <button
               type="button"
               onClick={() => setEmote((prev) => ({ ...prev, loop: !prev.loop }))}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
                 emote.loop
                   ? 'bg-sky-500/25 border-sky-400 text-sky-200'
                   : 'bg-[#1A202D] border-white/10 text-slate-400'
               }`}
             >
-              <Repeat className="w-4 h-4" />
+              <Repeat className="w-3.5 h-3.5" />
               <span>Loop</span>
             </button>
 
-            <div className="flex items-center rounded-xl overflow-hidden border border-white/10 bg-[#141923]">
+            <div className="flex items-center rounded-lg overflow-hidden border border-white/10 bg-[#141923]">
               {([0.5, 1, 2] as const).map((sp) => (
                 <button
                   key={sp}
                   type="button"
                   onClick={() => setPlaybackSpeed(sp)}
-                  className={`px-2.5 py-1.5 text-[11px] font-bold cursor-pointer ${
+                  className={`px-2 py-1 text-[10px] font-bold cursor-pointer ${
                     playbackSpeed === sp ? 'bg-slate-600 text-white' : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -1883,8 +2042,8 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
           </div>
 
           {/* Unlimited Duration Setter */}
-          <div className="flex items-center gap-2 text-xs">
-            <span ref={timecodeRef} className="font-mono font-black text-amber-300 text-sm tabular-nums min-w-[54px] text-right">
+          <div className="flex items-center gap-1.5 text-[11px]">
+            <span ref={timecodeRef} className="font-mono font-black text-amber-300 text-xs tabular-nums min-w-[46px] text-right">
               {formatSec(playhead)}
             </span>
             <span className="text-slate-500">/</span>
@@ -1894,7 +2053,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
               step={0.5}
               value={durationDraft}
               onChange={(e) => handleApplyDuration(e.target.value)}
-              className="w-20 px-2 py-1.5 rounded-xl bg-[#090C12] border border-white/15 font-mono text-right text-xs text-white focus:border-amber-400 outline-none"
+              className="w-16 px-1.5 py-1 rounded-lg bg-[#090C12] border border-white/15 font-mono text-right text-[11px] text-white focus:border-amber-400 outline-none"
               title="Unlimited timeline duration in seconds"
             />
             <span className="text-slate-400 font-bold">s</span>
@@ -1904,7 +2063,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                   key={sec}
                   type="button"
                   onClick={() => handleApplyDuration(String(sec))}
-                  className="px-2 py-1 rounded-lg text-[10px] font-bold bg-[#1A202D] border border-white/10 hover:bg-[#273145] cursor-pointer"
+                  className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-[#1A202D] border border-white/10 hover:bg-[#273145] cursor-pointer"
                 >
                   {sec}s
                 </button>
@@ -1914,7 +2073,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
         </div>
 
         {/* Multi-Track Keyframe Lanes */}
-        <div className="relative rounded-xl bg-[#111621] border border-white/10 px-3 py-2 space-y-1.5 overflow-hidden">
+        <div className="relative rounded-lg bg-[#111621] border border-white/10 px-2.5 py-1.5 space-y-1 overflow-hidden">
           <div className="relative">
             <input
               ref={scrubberInputRef}
@@ -1924,21 +2083,19 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
               step={0.01}
               defaultValue={playhead}
               onChange={(e) => handleScrub(parseFloat(e.target.value))}
-              className="w-full h-2 accent-amber-400 cursor-pointer relative z-20"
+              className="w-full h-1.5 accent-amber-400 cursor-pointer relative z-20"
             />
-            {/* Playhead Indicator Line */}
             <div
               ref={playheadNeedleRef}
               style={{ left: `${Math.max(0, Math.min(100, (playhead / Math.max(0.5, emote.duration)) * 100))}%` }}
-              className="pointer-events-none absolute top-0 bottom-[-28px] w-0.5 bg-amber-400/90 z-10 shadow-[0_0_8px_rgba(251,191,36,0.9)]"
+              className="pointer-events-none absolute top-0 bottom-[-22px] w-0.5 bg-amber-400/90 z-10 shadow-[0_0_8px_rgba(251,191,36,0.9)]"
             />
           </div>
 
-          {/* Skeleton Pose Track */}
-          <div className="relative h-6 flex items-center rounded-lg bg-[#0B0F17] border border-white/5 px-2">
-            <span className="pointer-events-none text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1 z-10">
+          <div className="relative h-5 flex items-center rounded-md bg-[#0B0F17] border border-white/5 px-2">
+            <span className="pointer-events-none text-[9px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1 z-10">
               <Layers className="w-3 h-3 text-amber-400" />
-              Body Pose ({emote.boneKeyframes.length})
+              Body ({emote.boneKeyframes.length})
             </span>
             {emote.boneKeyframes.map((kf) => {
               const pct = Math.max(0, Math.min(100, (kf.time / Math.max(0.5, emote.duration)) * 100));
@@ -1952,17 +2109,16 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                   }}
                   style={{ left: `${pct}%` }}
                   title={`Pose @ ${kf.time.toFixed(2)}s`}
-                  className="absolute -translate-x-1/2 w-3.5 h-3.5 rotate-45 bg-amber-400 border-2 border-[#0B0F17] hover:scale-125 transition-transform cursor-pointer z-20 shadow-[0_0_6px_rgba(251,191,36,0.65)]"
+                  className="absolute -translate-x-1/2 w-3 h-3 rotate-45 bg-amber-400 border border-[#0B0F17] hover:scale-125 transition-transform cursor-pointer z-20"
                 />
               );
             })}
           </div>
 
-          {/* Selected Prop Track (shown whenever a prop is active) */}
           {selectedProp && (
-            <div className="relative h-6 flex items-center rounded-lg bg-[#0B0F17] border border-sky-500/20 px-2">
-              <span className="pointer-events-none text-[10px] font-bold text-sky-300 uppercase tracking-wider truncate z-10">
-                Prop: {selectedProp.name} ({selectedProp.keyframes.length})
+            <div className="relative h-5 flex items-center rounded-md bg-[#0B0F17] border border-sky-500/20 px-2">
+              <span className="pointer-events-none text-[9px] font-bold text-sky-300 uppercase tracking-wider truncate z-10">
+                {selectedProp.name} ({selectedProp.keyframes.length})
               </span>
               {selectedProp.keyframes.map((kf) => {
                 const pct = Math.max(0, Math.min(100, (kf.time / Math.max(0.5, emote.duration)) * 100));
@@ -1973,11 +2129,54 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                     onClick={() => handleScrub(kf.time)}
                     style={{ left: `${pct}%` }}
                     title={`${selectedProp.name} @ ${kf.time.toFixed(2)}s`}
-                    className="absolute -translate-x-1/2 w-3.5 h-3.5 rotate-45 bg-sky-400 border-2 border-[#0B0F17] hover:scale-125 transition-transform cursor-pointer z-20 shadow-[0_0_6px_rgba(56,189,248,0.65)]"
+                    className="absolute -translate-x-1/2 w-3 h-3 rotate-45 bg-sky-400 border border-[#0B0F17] hover:scale-125 transition-transform cursor-pointer z-20"
                   />
                 );
               })}
             </div>
+          )}
+        </div>
+
+        {/* Direct Per-Keyframe Chips with One-Click Delete Buttons */}
+        <div className="flex items-center gap-1 overflow-x-auto pb-0.5 min-h-[22px]">
+          <span className="text-[9px] uppercase tracking-wider font-bold text-slate-400 shrink-0 mr-1">
+            {selectedProp ? `${selectedProp.name} KFs:` : 'Keyframes:'}
+          </span>
+          {(selectedProp ? selectedProp.keyframes : emote.boneKeyframes).length === 0 ? (
+            <span className="text-[10px] text-slate-500 italic">
+              No keyframes yet — pose and click + Keyframe
+            </span>
+          ) : (
+            (selectedProp ? selectedProp.keyframes : emote.boneKeyframes).map((kf) => {
+              const active = Math.abs(kf.time - playhead) <= 0.08;
+              return (
+                <div
+                  key={kf.id}
+                  className={`inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-md border text-[10px] font-mono shrink-0 ${
+                    active
+                      ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                      : 'bg-[#141A26] border-white/10 text-slate-300'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleScrub(kf.time)}
+                    className="cursor-pointer hover:text-white"
+                    title="Jump to keyframe"
+                  >
+                    {kf.time.toFixed(2)}s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteKeyframeById(kf.id, Boolean(selectedProp))}
+                    className="p-0.5 rounded bg-rose-600/80 hover:bg-rose-500 text-white cursor-pointer"
+                    title={`Delete keyframe at ${kf.time.toFixed(2)}s`}
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              );
+            })
           )}
         </div>
       </footer>

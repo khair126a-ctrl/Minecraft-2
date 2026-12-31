@@ -704,7 +704,7 @@ function drawOutlinedGrid(
   }
 }
 
-/** Lazy cached authentic 16x16 Minecraft pixel-art icon renderer */
+/** Lazy cached high-detail authentic 16x16 Minecraft pixel-art icon & emblem renderer */
 export function getCatalogIconDataUrl(entry: CatalogEntry): string {
   const cached = _iconCache.get(entry.id);
   if (cached) return cached;
@@ -720,11 +720,12 @@ export function getCatalogIconDataUrl(entry: CatalogEntry): string {
   const rand = makeRng(seed);
   const nameL = entry.name.toLowerCase();
 
-  const ol = shadeHex(entry.color, 0.28);
-  const dk = shadeHex(entry.color, 0.58);
+  const ol = shadeHex(entry.color, 0.25);
+  const dk = shadeHex(entry.color, 0.56);
   const md = entry.color;
   const lt = shadeHex(entry.color, 1.24);
-  const hi = shadeHex(entry.color, 1.48);
+  const hi = shadeHex(entry.color, 1.52);
+  const ac = entry.accent || dk;
 
   const pal: Record<string, string> = {
     O: ol,
@@ -732,26 +733,36 @@ export function getCatalogIconDataUrl(entry: CatalogEntry): string {
     M: md,
     L: lt,
     H: hi,
+    A: ac,
     W: '#FFFFFF',
-    S: '#7B532F', // stick dark
+    S: '#6E4725', // stick dark
     T: '#A87642', // stick light
-    K: '#51341B', // stick outline
-    G: '#DCE8F5', // glass
-    C: '#9B7B54', // cork
+    K: '#462A14', // stick outline
+    G: '#CFE4F7', // glass tint
+    C: '#9B7B54', // cork / leather
+    R: '#E03B30', // redstone / ruby glow
+    Y: '#F8D44C', // gold trim / emblem
+    I: '#B8C2CC', // iron / silver accent
+    B: '#2A2F38', // dark metal frame
   };
 
   if (entry.kind === 'block') {
-    // True pixel-locked 16x16 isometric Minecraft block renderer (no jagged interior outlines!)
-    const isBrick = nameL.includes('brick') || nameL.includes('tile') || nameL.includes('masonry');
-    const isPlank = nameL.includes('plank') || nameL.includes('wood') || entry.category === 'Wood';
+    // Rich pixel-locked 16x16 isometric Minecraft block renderer with detailed textures
+    const isBrick = nameL.includes('brick') || nameL.includes('tile') || nameL.includes('masonry') || nameL.includes('cobble');
+    const isPlank = nameL.includes('plank') || nameL.includes('wood') || nameL.includes('fence') || nameL.includes('door') || entry.category === 'Wood';
     const isOre = nameL.includes('ore');
     const isGlass = nameL.includes('glass') || nameL.includes('ice') || nameL.includes('crystal');
     const isLeaves = nameL.includes('leave') || nameL.includes('moss') || nameL.includes('vine') || nameL.includes('bush') || nameL.includes('foliage');
-    const isPillar = nameL.includes('log') || nameL.includes('pillar') || nameL.includes('column');
-    const isChiseled = nameL.includes('chisel') || nameL.includes('cut') || nameL.includes('polish') || nameL.includes('smooth');
-    const isLamp = nameL.includes('lantern') || nameL.includes('glow') || nameL.includes('lamp') || nameL.includes('beacon');
+    const isGrass = nameL.includes('grass') || nameL.includes('turf') || nameL.includes('podzol') || nameL.includes('mycelium');
+    const isPillar = nameL.includes('log') || nameL.includes('pillar') || nameL.includes('column') || nameL.includes('stem');
+    const isChiseled = nameL.includes('chisel') || nameL.includes('cut') || nameL.includes('carved') || nameL.includes('trim') || entry.category === 'Trims';
+    const isLamp = nameL.includes('lantern') || nameL.includes('glow') || nameL.includes('lamp') || nameL.includes('beacon') || nameL.includes('shroom');
+    const isWool = nameL.includes('wool') || nameL.includes('carpet') || nameL.includes('banner') || nameL.includes('terracotta') || nameL.includes('glazed');
+    const isDarkStone = nameL.includes('obsidian') || nameL.includes('deepslate') || nameL.includes('basalt') || nameL.includes('blackstone');
+    const isPrismarine = nameL.includes('prismarine');
+    const isRedstoneBlock = entry.category === 'Redstone' || nameL.includes('redstone');
+    const isQuartz = nameL.includes('quartz') || nameL.includes('marble') || nameL.includes('calcite') || nameL.includes('polished');
 
-    // Exact symmetrical 16x16 Minecraft isometric cube mask (zero holes, crisp silhouette)
     const BLOCK_MASK = [
       '................',
       '......OOOO......',
@@ -781,7 +792,7 @@ export function getCatalogIconDataUrl(entry: CatalogEntry): string {
             x > 0 && x < 15 && y > 0 && y < 15 &&
             row[x - 1] !== '.' && row[x + 1] !== '.' &&
             BLOCK_MASK[y - 1][x] !== '.' && BLOCK_MASK[y + 1][x] !== '.';
-          px(ctx, x, y, isInnerSeam ? dk : ol);
+          px(ctx, x, y, isInnerSeam ? shadeHex(md, 0.45) : ol);
           continue;
         }
 
@@ -790,101 +801,235 @@ export function getCatalogIconDataUrl(entry: CatalogEntry): string {
         const inLeft = ch === 'L';
         let base = inTop ? lt : inLeft ? md : dk;
 
-        if (isBrick) {
-          const mortar = (y % 3 === 0) || (((x + (Math.floor(y / 3) % 2) * 2) % 4) === 0);
-          base = mortar ? shadeHex(base, 0.62) : shadeHex(base, 0.90 + r * 0.20);
+        if (isGrass) {
+          const hangDepth = 6 + ((x * 5 + (seed % 3)) % 3);
+          if (inTop) {
+            base = r > 0.78 ? shadeHex('#4D8A32', 1.15) : r < 0.2 ? '#2B5B1B' : '#3C7526';
+          } else if (y <= hangDepth) {
+            base = inLeft ? (r > 0.5 ? '#3C7526' : '#4A8831') : (r > 0.5 ? '#2C5C1C' : '#356B22');
+          } else {
+            const dirt = inLeft ? '#7B5434' : '#5D3D24';
+            base = r > 0.8 ? shadeHex(dirt, 1.2) : r < 0.2 ? shadeHex(dirt, 0.75) : dirt;
+          }
+        } else if (isBrick) {
+          const rowIdx = Math.floor(y / 3);
+          const mortar = y % 3 === 0 || (x + (rowIdx % 2) * 2) % 4 === 0;
+          const topBevel = y % 3 === 1;
+          base = mortar
+            ? shadeHex(base, 0.56)
+            : topBevel
+              ? shadeHex(base, 1.14)
+              : shadeHex(base, 0.88 + r * 0.22);
         } else if (isPlank) {
           const seam = y % 3 === 0;
-          const grain = (x + y * 2) % 5 === 0;
-          base = seam ? shadeHex(base, 0.66) : grain ? shadeHex(base, 0.86) : shadeHex(base, 0.94 + r * 0.14);
+          const nail = (y % 3 === 1) && (x === 3 || x === 12);
+          const grain = (x + y * 2) % 4 === 0 && r > 0.35;
+          base = nail
+            ? shadeHex(base, 0.55)
+            : seam
+              ? shadeHex(base, 0.62)
+              : grain
+                ? shadeHex(base, 0.84)
+                : shadeHex(base, 0.94 + r * 0.14);
         } else if (isPillar) {
-          const bark = x % 2 === 0 && r > 0.35;
+          const bark = x % 2 === 0 && r > 0.3;
           const ring = Math.hypot(x - 7.5, (y - 4.0) * 1.9);
           base = inTop
-            ? ring < 2.2
-              ? shadeHex(lt, 0.72)
-              : ring > 3.6
-                ? shadeHex(lt, 0.86)
+            ? ring < 1.8
+              ? shadeHex(lt, 0.65)
+              : ring > 3.1 && ring < 4.1
+                ? shadeHex(lt, 0.82)
                 : lt
             : bark
-              ? shadeHex(base, 0.72)
-              : shadeHex(base, 0.94 + r * 0.12);
+              ? shadeHex(base, 0.68)
+              : shadeHex(base, 0.92 + r * 0.14);
         } else if (isOre) {
-          const rock = shadeHex(inTop ? '#969AA2' : inLeft ? '#7B7F87' : '#5B5F67', 0.86 + r * 0.28);
-          const fleck = (!inTop && r > 0.68) || (inTop && r > 0.80);
-          base = fleck ? (r > 0.88 ? hi : entry.color) : rock;
+          const rock = shadeHex(inTop ? '#999EA8' : inLeft ? '#7B808A' : '#585C66', 0.84 + r * 0.3);
+          const vein =
+            ((x === 4 || x === 5) && (y === 8 || y === 9)) ||
+            ((x === 10 || x === 11) && (y === 7 || y === 10)) ||
+            (x === 7 && y === 4) ||
+            (r > 0.78 && !inTop);
+          base = vein ? (r > 0.65 ? hi : entry.color) : rock;
         } else if (isGlass) {
-          const sheen = (x + y) % 5 === 0;
-          base = sheen ? '#FFFFFF' : shadeHex(base, r > 0.5 ? 1.12 : 0.94);
+          const streak = (x + y === 11) || (x + y === 12 && r > 0.3) || (x + y === 16);
+          const border = (inLeft && (x === 2 || y === 11)) || (!inTop && !inLeft && (x === 13 || y === 11));
+          base = streak ? '#FFFFFF' : border ? shadeHex(hi, 0.96) : shadeHex(base, r > 0.45 ? 1.1 : 0.9);
         } else if (isLeaves) {
-          base = r > 0.72 ? hi : r < 0.26 ? ol : shadeHex(base, 0.84 + r * 0.28);
+          const hole = r < 0.15;
+          base = hole ? '#162412' : r > 0.7 ? hi : r < 0.34 ? ol : shadeHex(base, 0.84 + r * 0.3);
         } else if (isChiseled) {
-          const frame = x === 3 || x === 12 || y === 6 || y === 11;
-          base = frame ? shadeHex(base, 0.76) : shadeHex(base, 0.95 + r * 0.10);
+          const border = x === 3 || x === 12 || y === 6 || y === 11;
+          const glyph = (x === 5 && y >= 7 && y <= 10) || (x === 10 && y >= 7 && y <= 10) || ((x === 4 || x === 11) && y === 8);
+          base = glyph ? hi : border ? shadeHex(base, 0.66) : shadeHex(base, 0.92 + r * 0.14);
         } else if (isLamp) {
-          const core = Math.abs(x - 7.5) < 3.2 && y >= 6 && y <= 11;
-          base = core ? (r > 0.38 ? '#FFF9C4' : hi) : shadeHex(base, 0.88 + r * 0.16);
+          const cage = (!inTop) && (x === 2 || x === 13 || y === 11 || y === 6);
+          const core = !inTop && Math.abs(x - 7.5) < 3.4 && y >= 7 && y <= 10;
+          base = cage
+            ? '#2E323A'
+            : core
+              ? Math.abs(x - 7.5) < 1.8 && y >= 8 && y <= 9
+                ? '#FFFDE0'
+                : hi
+              : shadeHex(base, 0.9 + r * 0.16);
+        } else if (isRedstoneBlock) {
+          const circuit = (!inTop) && ((x === 4 || x === 11) && y >= 7 && y <= 11 || y === 9 && x >= 3 && x <= 12);
+          base = circuit ? (r > 0.4 ? '#FF594E' : '#B51F17') : shadeHex(inTop ? '#9B9FA8' : inLeft ? '#7B7F88' : '#565A64', 0.9 + r * 0.2);
+        } else if (isPrismarine) {
+          const crack = (x + y * 3) % 7 === 0 || (x - y) % 6 === 0;
+          base = crack ? '#3C7A72' : r > 0.7 ? '#7BD6C3' : shadeHex(base, 0.88 + r * 0.22);
+        } else if (isDarkStone) {
+          const strata = y % 2 === 0;
+          const glint = r > 0.86;
+          base = glint ? '#7D5BA6' : strata ? shadeHex(base, 0.84) : shadeHex(base, 1.06);
+        } else if (isWool) {
+          const weave = (x + y) % 2 === 0;
+          base = weave ? shadeHex(base, 1.09) : shadeHex(base, 0.88);
+        } else if (isQuartz) {
+          const vein = (x + y) % 6 === 0 && r > 0.55;
+          base = vein ? shadeHex(base, 0.82) : shadeHex(base, 0.98 + r * 0.12);
         } else {
-          // Authentic Minecraft dappled stone/dirt pixel grain
-          base = r > 0.82 ? shadeHex(base, 1.16) : r < 0.18 ? shadeHex(base, 0.80) : shadeHex(base, 0.92 + r * 0.16);
+          // Authentic dappled Minecraft stone/material grain with subtle pixel contrast
+          base = r > 0.8 ? shadeHex(base, 1.2) : r < 0.2 ? shadeHex(base, 0.78) : shadeHex(base, 0.9 + r * 0.2);
         }
 
-        // Crisp 1px top-ridge sheen for Minecraft 3D depth
-        if (inTop && y <= 3) {
-          base = shadeHex(base, 1.08);
-        }
+        // Crisp 1px top-ridge gleam for 3D readability
+        if (inTop && y <= 3) base = shadeHex(base, 1.08);
         px(ctx, x, y, base);
       }
     }
-  } else if (entry.kind === 'sword') {
-    const rows = [
-      '.............OH.',
-      '............OHL.',
-      '...........OHLM.',
-      '..........OHLM..',
-      '.........OHLM...',
-      '........OHLM....',
-      '.......OHLM.....',
-      '...O..OHLM......',
-      '..ODOOHLM.......',
-      '...ODMDM........',
-      '...KTDMD........',
-      '..KTK.DO........',
-      '.KTK............',
-      '.OK.............',
-      '................',
-      '................',
-    ];
-    drawOutlinedGrid(ctx, rows, pal);
-  } else if (entry.kind === 'tool') {
-    if (nameL.includes('axe') && !nameL.includes('pick')) {
+  } else if (entry.kind === 'sword' || nameL.includes('sword') || nameL.includes('blade') || nameL.includes('katana') || nameL.includes('dagger') || nameL.includes('spear') || nameL.includes('trident')) {
+    if (nameL.includes('trident')) {
       const rows = [
-        '........OOMMOO..',
-        '.......OMHHLMMO.',
-        '......OMHLMMDO..',
-        '......OMLMDMDO..',
-        '.......OMDTDO...',
-        '........OTKO....',
+        '.....OO..OO..OO.',
+        '.....OH..OH..OH.',
+        '.....OL..OL..OL.',
+        '.....OMOOOMOOOM.',
+        '......OHHHHHHMO.',
+        '.......OODMDDO..',
+        '........OTK.....',
         '.......OTK......',
         '......OTK.......',
         '.....OTK........',
         '....OTK.........',
-        '...OTK..........',
-        '..OTK...........',
-        '.OSK............',
+        '...OSK..........',
+        '..OSK...........',
         '.OK.............',
         '................',
         '................',
       ];
       drawOutlinedGrid(ctx, rows, pal);
-    } else if (nameL.includes('shovel') || nameL.includes('spade')) {
+    } else if (nameL.includes('spear') || nameL.includes('lance') || nameL.includes('pike')) {
       const rows = [
-        '...........OHMO.',
+        '............OOO.',
+        '...........OHWO.',
         '..........OHLMO.',
-        '..........OHLMO.',
-        '..........OMDMO.',
-        '.........OTMOO..',
-        '........OTK.....',
+        '.........OHLMOO.',
+        '........OMTDO...',
+        '.......OTK.O....',
+        '......OTK.......',
+        '.....OTK........',
+        '....OTK.........',
+        '...OTK..........',
+        '..OSK...........',
+        '.OSK............',
+        '.OK.............',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else if (nameL.includes('dagger') || nameL.includes('knife')) {
+      const rows = [
+        '................',
+        '................',
+        '..........OO....',
+        '.........OHWO...',
+        '........OHLMO...',
+        '.......OHLMO....',
+        '......OHLMO.....',
+        '..OO.OHLMO......',
+        '..OYOHLMO.......',
+        '...ODMDM........',
+        '...KTDO.........',
+        '..KTK...........',
+        '.OYK............',
+        '.OO.............',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else {
+      // Iconic detailed Minecraft sword with bright bevel edge & gold-studded guard
+      const rows = [
+        '.............OO.',
+        '............OHWO',
+        '...........OHWLO',
+        '..........OHWMO.',
+        '.........OHLMO..',
+        '........OHLMO...',
+        '.......OHLMO....',
+        '..OO..OHLMO.....',
+        '..OYYOHLMO......',
+        '...ODMDMO.......',
+        '...KTYDYO.......',
+        '..KTK.OYO.......',
+        '.OTK...O........',
+        '.OYY............',
+        '..OO............',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    }
+  } else if (nameL.includes('shield')) {
+    const rows = [
+      '................',
+      '..OOOOOOOOOOOO..',
+      '..OYYYYYYYYYYO..',
+      '..OYOMMMMMMOYO..',
+      '..OYOMLWWLMOYO..',
+      '..OYOMLWWLMOYO..',
+      '..OYOMMYYMMOYO..',
+      '..OYOMMYYMMOYO..',
+      '..OYOMMMMMDOYO..',
+      '...OYOMMDMOYO...',
+      '...OYOMMDMOYO...',
+      '....OYODDOYO....',
+      '.....OYOOYO.....',
+      '......OYYO......',
+      '.......OO.......',
+      '................',
+    ];
+    drawOutlinedGrid(ctx, rows, pal);
+  } else if (nameL.includes('bow') || nameL.includes('crossbow')) {
+    const rows = [
+      '......OOOOO.....',
+      '....OOHHHMOO....',
+      '...OMLTTDOMO....',
+      '..OMK...I..O....',
+      '..OMK...I.......',
+      '.OMTK...I.......',
+      '.OMTK..OIO......',
+      '.OMTK...I.......',
+      '.OMTK...I.......',
+      '..OMK...I.......',
+      '..OMK...I..O....',
+      '...OMLTTDOMO....',
+      '....OODDDMOO....',
+      '......OOOOO.....',
+      '................',
+      '................',
+    ];
+    drawOutlinedGrid(ctx, rows, pal);
+  } else if (entry.kind === 'tool') {
+    if (nameL.includes('hammer') || nameL.includes('mace') || nameL.includes('club')) {
+      const rows = [
+        '.......OOOOOO...',
+        '......OMHWWLMO..',
+        '.....OMHHLLMMO..',
+        '.....OMMMMMDDO..',
+        '......OODMDDO...',
+        '........OTKO....',
         '.......OTK......',
         '......OTK.......',
         '.....OTK........',
@@ -897,11 +1042,51 @@ export function getCatalogIconDataUrl(entry: CatalogEntry): string {
         '................',
       ];
       drawOutlinedGrid(ctx, rows, pal);
+    } else if (nameL.includes('axe') && !nameL.includes('pick')) {
+      const rows = [
+        '........OOMMOO..',
+        '.......OMHWWLMO.',
+        '......OMHLMMDO..',
+        '......OMLMDMDO..',
+        '.......OMYTDO...',
+        '........OTKO....',
+        '.......OTK......',
+        '......OTK.......',
+        '.....OTK........',
+        '....OTK.........',
+        '...OTK..........',
+        '..OTK...........',
+        '.OSK............',
+        '.OYK............',
+        '..OO............',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else if (nameL.includes('shovel') || nameL.includes('spade')) {
+      const rows = [
+        '...........OHWO.',
+        '..........OHWMO.',
+        '..........OHLMO.',
+        '..........OMDMO.',
+        '.........OTYOO..',
+        '........OTK.....',
+        '.......OTK......',
+        '......OTK.......',
+        '.....OTK........',
+        '....OTK.........',
+        '...OTK..........',
+        '..OSK...........',
+        '.OSK............',
+        '.OYK............',
+        '..OO............',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
     } else if (nameL.includes('hoe') || nameL.includes('scythe')) {
       const rows = [
         '......OOMMMHHO..',
-        '.....OMLLHHMMO..',
-        '......OODMMDTO..',
+        '.....OMLLHHWMO..',
+        '......OODMMYTO..',
         '.........OOTKO..',
         '........OTK.....',
         '.......OTK......',
@@ -911,28 +1096,28 @@ export function getCatalogIconDataUrl(entry: CatalogEntry): string {
         '...OTK..........',
         '..OSK...........',
         '.OSK............',
-        '.OK.............',
-        '................',
+        '.OYK............',
+        '..OO............',
         '................',
         '................',
       ];
       drawOutlinedGrid(ctx, rows, pal);
     } else {
-      // Pickaxe (classic crisp diagonal Minecraft pickaxe)
+      // Crisp detailed Minecraft pickaxe with shiny tip & grip trim
       const rows = [
         '.....OOMMMMOO...',
-        '....OMLHHHLMOO..',
+        '....OMLHHWWMOO..',
         '.....OODMTMLLMO.',
-        '........OTK.DMO.',
-        '.......OTK..DMO.',
-        '......OTK...OO..',
-        '.....OTK........',
+        '........OYK.DMO.',
+        '.......OTK..HWO.',
+        '......OTK...DMO.',
+        '.....OTK....OO..',
         '....OTK.........',
         '...OTK..........',
         '..OSK...........',
         '.OSK............',
-        '.OK.............',
-        '................',
+        '.OYK............',
+        '..OO............',
         '................',
         '................',
         '................',
@@ -941,39 +1126,61 @@ export function getCatalogIconDataUrl(entry: CatalogEntry): string {
     }
   } else if (entry.kind === 'armor') {
     if (nameL.includes('helmet') || nameL.includes('cap') || nameL.includes('crown')) {
-      const rows = [
-        '................',
-        '................',
-        '....OOOOOOOO....',
-        '...OMLLHHLLMO...',
-        '..OMHLLMMLLMDO..',
-        '..OMLMMMMMMMDO..',
-        '..OMMDO..ODMMO..',
-        '..OMDO....ODMO..',
-        '..ODO......ODO..',
-        '..OO........OO..',
-        '................',
-        '................',
-        '................',
-        '................',
-        '................',
-        '................',
-      ];
-      drawOutlinedGrid(ctx, rows, pal);
+      if (nameL.includes('crown')) {
+        const rows = [
+          '................',
+          '................',
+          '.O.....OO.....O.',
+          '.OY...OYYO...YO.',
+          '.OYO..ORRO..OYO.',
+          '.OYYO.OYYO.OYYO.',
+          '.OYYYOYYYYOYYYO.',
+          '.OYYYYYYYYYYYYO.',
+          '.OYYYYMYYMYYYYO.',
+          '.ODDDDDDDDDDDDO.',
+          '.OOOOOOOOOOOOOO.',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+        ];
+        drawOutlinedGrid(ctx, rows, pal);
+      } else {
+        const rows = [
+          '................',
+          '................',
+          '....OOOOOOOO....',
+          '...OMLHWWHLMO...',
+          '..OMHLLMMLLMDO..',
+          '..OMLMMYYMMMDO..',
+          '..OMMDO..ODMMO..',
+          '..OMDO....ODMO..',
+          '..OYO......OYO..',
+          '..OO........OO..',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+          '................',
+        ];
+        drawOutlinedGrid(ctx, rows, pal);
+      }
     } else if (nameL.includes('legging') || nameL.includes('pants') || nameL.includes('greave')) {
       const rows = [
         '................',
         '..OOOOOOOOOOOO..',
-        '..OMLLHHHLLMMO..',
-        '..OMMMDDDDMMMO..',
+        '..OMLLHWWLLMMO..',
+        '..OOMMYDDYMMOO..',
         '..OMLMO..OMDMO..',
         '..OMLMO..OMDMO..',
         '..OMLMO..OMDMO..',
-        '..OMMMO..OMDMO..',
+        '..OMHMO..OMDMO..',
         '..OMMMO..OMDMO..',
         '..OMDMO..OMDMO..',
         '..OMDMO..ODMMO..',
-        '..ODDO....ODDO..',
+        '..OYDO....ODYO..',
         '..OOOO....OOOO..',
         '................',
         '................',
@@ -988,11 +1195,11 @@ export function getCatalogIconDataUrl(entry: CatalogEntry): string {
         '................',
         '..OOOO....OOOO..',
         '..OMLO....OMLO..',
-        '..OMLO....OMLO..',
+        '..OYLO....OYLO..',
         '..OMMO....OMMO..',
-        '.OMHMO....OMHMO.',
+        '.OMHWO....OMHWO.',
         '.OMLMDO..OMLMDO.',
-        '.OMDDDO..OMDDDO.',
+        '.OBBBBO..OBBBBO.',
         '.OOOOOO..OOOOOO.',
         '................',
         '................',
@@ -1001,20 +1208,20 @@ export function getCatalogIconDataUrl(entry: CatalogEntry): string {
       ];
       drawOutlinedGrid(ctx, rows, pal);
     } else {
-      // Chestplate / Tunic
+      // Detailed Chestplate with center crest emblem & trim
       const rows = [
         '..OOOO....OOOO..',
-        '.OMHLMO..OMLLMO.',
+        '.OMHWMO..OMLLMO.',
         '.OMHLLMOOMMLDMO.',
         '.OMMMHLLLLMMDDMO',
-        '.OMM.OMHHMO.MDMO',
-        '..OO.OMLLMO.OO..',
-        '.....OMMMDO.....',
+        '.OMM.OMWWMO.MDMO',
+        '..OO.OMYYMO.OO..',
+        '.....OMYYDO.....',
         '.....OMLMDO.....',
         '.....OMMMDO.....',
-        '.....OMMMDO.....',
+        '.....OMYYDO.....',
         '.....OMDDDO.....',
-        '.....ODDDDO.....',
+        '.....OBBBBO.....',
         '.....OOOOOO.....',
         '................',
         '................',
@@ -1027,13 +1234,13 @@ export function getCatalogIconDataUrl(entry: CatalogEntry): string {
       '......OOOO......',
       '.....OCCCCO.....',
       '......OGGO......',
-      '......OGGO......',
+      '......OGWO......',
       '.....OGGGGO.....',
       '....OGGGGGGO....',
       '...OGLLHHLLGO...',
-      '...OMHLLMMGMO...',
-      '...OMLMMMMDMO...',
-      '...OMLMMMMDMO...',
+      '...OMHWLLMGMO...',
+      '...OMHWMMMDMO...',
+      '...OMLMWMMDMO...',
       '...OMMDMMDDMO...',
       '....OMDDDDMO....',
       '.....OOOOOO.....',
@@ -1050,7 +1257,7 @@ export function getCatalogIconDataUrl(entry: CatalogEntry): string {
         '................',
         '....OOOOOOOO....',
         '..OOMLLHHLLMOO..',
-        '.OMHLLMMLLMMDO..',
+        '.OMHLLDMLLDMDO..',
         '.OMMDMLMMMDMDO..',
         '.OMMMMMMMMMDDO..',
         '..ODDDDDDDDDO...',
@@ -1063,8 +1270,88 @@ export function getCatalogIconDataUrl(entry: CatalogEntry): string {
         '................',
       ];
       drawOutlinedGrid(ctx, rows, pal);
+    } else if (nameL.includes('cake') || nameL.includes('pie') || nameL.includes('tart')) {
+      const rows = [
+        '................',
+        '................',
+        '.......OR.......',
+        '......ORRO......',
+        '...OOWWWWWWOO...',
+        '..OWWWWWWWWWWO..',
+        '..OWRWWWWWWRWO..',
+        '..OWWMMWWMMWWO..',
+        '..OMMMMMMMMMMO..',
+        '..OMMDMMMMDMMO..',
+        '..ODDDDDDDDDDO..',
+        '...OOOOOOOOOO...',
+        '................',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else if (nameL.includes('stew') || nameL.includes('soup') || nameL.includes('bowl')) {
+      const rows = [
+        '................',
+        '......W..W......',
+        '.....W..W.......',
+        '................',
+        '..OOOOOOOOOOOO..',
+        '.OSOMLHHWWLLOSO.',
+        '.OSOMMMRRMMMOSO.',
+        '.OSOMDDDDDDMOSO.',
+        '..OSSTTTTTTSSO..',
+        '...OSSSSSSSSO...',
+        '....OSSSSSSO....',
+        '.....OOOOOO.....',
+        '................',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else if (nameL.includes('steak') || nameL.includes('meat') || nameL.includes('chop') || nameL.includes('ham')) {
+      const rows = [
+        '................',
+        '................',
+        '....OOOOOOOO....',
+        '...OMHLLMMMWO...',
+        '..OMHWWLLMWWWO..',
+        '..OMLLMMMMWWDO..',
+        '..OMMDDMMMMDDO..',
+        '..OMMMMDMMDDDO..',
+        '...OMDDDDDDDO...',
+        '....OOOOOOOO....',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else if (nameL.includes('fish') || nameL.includes('salmon') || nameL.includes('cod')) {
+      const rows = [
+        '................',
+        '................',
+        '................',
+        '.....OOOOO......',
+        '...OOHHHLLMO.OO.',
+        '..OMWWLLMMMOOHO.',
+        '.OMBWLLLMMMMDMO.',
+        '.OMLMMMMMMMDOMO.',
+        '..OMMDDDDDDOMOO.',
+        '...OOOOOOOO..OO.',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
     } else {
-      // Crisp Minecraft-style fruit / dish pixel sprite
+      // Crisp glossy Minecraft fruit / apple / berry sprite
       const rows = [
         '........OO......',
         '.......OKT......',
@@ -1086,15 +1373,115 @@ export function getCatalogIconDataUrl(entry: CatalogEntry): string {
       drawOutlinedGrid(ctx, rows, pal);
     }
   } else {
-    // Distinct pixel-art item silhouettes based on name!
-    if (nameL.includes('ingot') || nameL.includes('bar')) {
+    // Detailed category-specific pixel-art item logos & silhouettes!
+    if (nameL.includes('book') || nameL.includes('tome') || nameL.includes('scroll') || nameL.includes('grimoire')) {
+      const rows = [
+        '................',
+        '...OOOOOOOOO....',
+        '..OMMMYYMMMMO...',
+        '..OMMYYYYMMMO...',
+        '..OMMMYYMMMMO...',
+        '..OMMWWWWMMMO...',
+        '..OMMYYYYMMMO...',
+        '..OMMMMMMMMMO...',
+        '..OYYYYYYYYYO...',
+        '..OWWWWWWWWWOO..',
+        '..OCCCCCCCCCO...',
+        '...OOOOOOOOO....',
+        '................',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else if (nameL.includes('ring') || nameL.includes('amulet') || nameL.includes('charm') || nameL.includes('totem')) {
+      const rows = [
+        '................',
+        '......OOOO......',
+        '.....OHWWHO.....',
+        '.....OMHWMO.....',
+        '....OYYYYYYO....',
+        '...OYO....OYO...',
+        '..OYO......OYO..',
+        '..OYO......OYO..',
+        '..OYO......OYO..',
+        '...OYO....OYO...',
+        '....OYYYYYYO....',
+        '.....OOOOOO.....',
+        '................',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else if (nameL.includes('wand') || nameL.includes('staff') || nameL.includes('rod')) {
+      const rows = [
+        '...........OOO..',
+        '..........OHWWO.',
+        '.........OHWLLO.',
+        '........OYYHMO..',
+        '.......OTKOYO...',
+        '......OTK..O....',
+        '.....OTK........',
+        '....OTK.........',
+        '...OTK..........',
+        '..OSK...........',
+        '.OSK............',
+        '.OYK............',
+        '..OO............',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else if (nameL.includes('trim') || nameL.includes('template') || entry.category === 'Trims') {
+      const rows = [
+        '................',
+        '...OOOOOOOOOO...',
+        '..OBIIIIIIIIBO..',
+        '..OBIYYYYYYIBO..',
+        '..OBIYOMMOYIBO..',
+        '..OBIYOHWOYIBO..',
+        '..OBIYOMMOYIBO..',
+        '..OBIYODDOYIBO..',
+        '..OBIYYYYYYIBO..',
+        '..OBIIIIIIIIBO..',
+        '..OBBBBBBBBBBO..',
+        '...OOOOOOOOOO...',
+        '................',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else if (entry.category === 'Redstone' || nameL.includes('gear') || nameL.includes('repeater') || nameL.includes('comparator')) {
+      const rows = [
+        '................',
+        '......OOOO......',
+        '....OOIIIIOO....',
+        '...OIIBBBBIIO...',
+        '..OIBBRRRRBBIO..',
+        '..OIBBRWWRBBIO..',
+        '..OIBBRRRRBBIO..',
+        '...OIIBBBBIIO...',
+        '....OOIIIIOO....',
+        '......OOOO......',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else if (nameL.includes('ingot') || nameL.includes('bar')) {
       const rows = [
         '................',
         '................',
         '................',
         '.....OOOOOOOO...',
-        '...OOHHHHLLMMO..',
-        '..OHHHHLLMMMDO..',
+        '...OOHHWWLLMMO..',
+        '..OHHWWLLMMMDO..',
         '..OMLLMMMMMDDO..',
         '.OMMMMMMMDDDO...',
         '.OMDDDDDDDDO....',
@@ -1113,11 +1500,11 @@ export function getCatalogIconDataUrl(entry: CatalogEntry): string {
         '................',
         '.......OO.......',
         '......OMHO......',
-        '.....OMLMMO.....',
-        '....OMHWLMMO....',
+        '.....OMHWMO.....',
+        '....OMLWLMMO....',
         '...OMLLMMMDOO...',
         '..OMMMMDMMMDO...',
-        '..OMDDDDDDDDO...',
+        '..OMDDDWDDDDO...',
         '...OOOOOOOOO....',
         '................',
         '................',
@@ -1133,7 +1520,7 @@ export function getCatalogIconDataUrl(entry: CatalogEntry): string {
         '................',
         '................',
         '......OOOO......',
-        '.....OMHHMO.....',
+        '.....OMHWMO.....',
         '....OMHLMMDO....',
         '....OMMMMDDMO...',
         '.....OMDDDOO....',
@@ -1148,15 +1535,15 @@ export function getCatalogIconDataUrl(entry: CatalogEntry): string {
       ];
       drawOutlinedGrid(ctx, rows, pal);
     } else {
-      // Faceted crystal / gem / shard / charm pixel-art silhouette
+      // Multi-faceted crystal / gem / shard / rune logo sprite
       const rows = [
         '................',
         '......OOOO......',
-        '.....OMHHMO.....',
+        '.....OMHWMO.....',
         '....OMHWWLMO....',
         '...OMHWLLLMMO...',
         '..OMHLLMMMDDMO..',
-        '..OMLMMMMMDDDO..',
+        '..OMLMMYYMDDDO..',
         '...OMMMMMDDDO...',
         '....OMMMDDDO....',
         '.....OMDDDO.....',
@@ -1172,6 +1559,6 @@ export function getCatalogIconDataUrl(entry: CatalogEntry): string {
   }
 
   const url = c.toDataURL();
-  if (_iconCache.size < 1200) _iconCache.set(entry.id, url);
+  if (_iconCache.size < 5000) _iconCache.set(entry.id, url);
   return url;
 }
