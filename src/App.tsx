@@ -255,8 +255,17 @@ function GameShell() {
       const mode = hudModeRef.current;
       if (!engine || !mode) return;
 
-      if (settingsOpen || controlEditorOpen || modCreatorOpen || skinEditorOpen) {
-        if (e.code === 'Escape') {
+      const target = e.target as HTMLElement | null;
+      const isTypingTarget = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+      );
+
+      if (settingsOpen || controlEditorOpen || modCreatorOpen || skinEditorOpen || emoteCreatorOpen) {
+        if (e.code === 'Escape' && !isTypingTarget) {
           e.preventDefault();
           if (controlEditorOpen) setControlEditorOpen(false);
           else if (settingsOpen) setSettingsOpen(false);
@@ -274,11 +283,9 @@ function GameShell() {
         return;
       }
 
+      if (isTypingTarget) return;
+
       if (mode === 'title') {
-        const target = e.target as HTMLElement | null;
-        if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
-          return;
-        }
         if (e.code === 'Enter' || e.code === 'Space') {
           e.preventDefault();
           engine.startGame();

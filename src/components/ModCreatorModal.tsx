@@ -1,43 +1,88 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  Blocks,
+  Box,
+  Copy,
+  Download,
+  Hammer,
+  PackagePlus,
+  Pencil,
+  Plus,
+  Search,
+  Settings2,
+  Shield,
+  Sparkles,
+  Swords,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
   CustomModBlock,
   CustomModItem,
   CustomModItemKind,
-  downscaleTextureDataUrl,
+  CustomModRecipe,
+  downloadModPackFile,
   getProxyBlockForModBlock,
   getProxyItemForModKind,
   loadUserMods,
   makeModId,
+  parseModPackJson,
   saveUserMods,
   UserMod,
 } from '../game/modStorage';
+import { ALL_ITEM_IDS, ArmorSlotKind, ITEM_DEFS, ItemId } from '../game/types';
+import { getItemIconDataUrl } from '../game/textures';
+import { ModPixelPainter } from './ModPixelPainter';
 
 interface ModCreatorModalProps {
   onClose: () => void;
 }
+
+type StudioTab = 'items' | 'blocks' | 'recipes' | 'settings';
 
 const ITEM_KINDS: Array<{ id: CustomModItemKind; label: string }> = [
   { id: 'sword', label: 'Sword' },
   { id: 'pickaxe', label: 'Pickaxe' },
   { id: 'axe', label: 'Axe' },
   { id: 'shovel', label: 'Shovel' },
+  { id: 'armor', label: 'Armor' },
+  { id: 'bow', label: 'Ranged' },
   { id: 'food', label: 'Food' },
   { id: 'item', label: 'Item' },
 ];
 
+const ARMOR_SLOTS: Array<{ id: ArmorSlotKind; label: string }> = [
+  { id: 'helmet', label: 'Helmet' },
+  { id: 'chestplate', label: 'Chestplate' },
+  { id: 'leggings', label: 'Leggings' },
+  { id: 'boots', label: 'Boots' },
+];
+
+const stopKey = (e: React.KeyboardEvent) => e.stopPropagation();
+
+const emptyGrid = (): string[] => Array.from({ length: 9 }, () => '');
+
 export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => {
   const [mods, setMods] = useState<UserMod[]>(() => loadUserMods());
-  const [selectedModId, setSelectedModId] = useState<string | null>(null);
+  const [selectedModId, setSelectedModId] = useState<string | null>(() => {
+    const initial = loadUserMods();
+    return initial.length > 0 ? initial[0].id : null;
+  });
+  const [modSearch, setModSearch] = useState('');
   const [creatingMod, setCreatingMod] = useState<boolean>(() => loadUserMods().length === 0);
   const [newModName, setNewModName] = useState('');
   const [newModAuthor, setNewModAuthor] = useState('');
   const [newModDesc, setNewModDesc] = useState('');
   const [nameError, setNameError] = useState('');
 
-  const [activeTab, setActiveTab] = useState<'items' | 'blocks'>('items');
-  const [statusMsg, setStatusMsg] = useState('');
+  const [activeTab, setActiveTab] = useState<StudioTab>('items');
+  const [entrySearch, setEntrySearch] = useState('');
+  const [kindFilter, setKindFilter] = useState<'all' | CustomModItemKind>('all');
+  const [toast, setToast] = useState<{ msg: string; tone: 'ok' | 'err' } | null>(null);
 
-  // New Item form state
+  // Item form (create or edit)
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [itemName, setItemName] = useState('');
   const [itemKind, setItemKind] = useState<CustomModItemKind>('sword');
   const [itemColor, setItemColor] = useState('#38BDF8');
@@ -47,9 +92,13 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
   const [itemSpeed, setItemSpeed] = useState(1.6);
   const [itemHunger, setItemHunger] = useState(6);
   const [itemHealth, setItemHealth] = useState(2);
+  const [itemArmorSlot, setItemArmorSlot] = useState<ArmorSlotKind>('chestplate');
+  const [itemDefense, setItemDefense] = useState(6);
+  const [itemRangedPower, setItemRangedPower] = useState(12);
   const [itemDesc, setItemDesc] = useState('');
 
-  // New Block form state
+  // Block form (create or edit)
+  const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
   const [blockName, setBlockName] = useState('');
   const [blockColor, setBlockColor] = useState('#8B5CF6');
   const [blockTex, setBlockTex] = useState('');
@@ -57,22 +106,143 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
   const [blockGlowing, setBlockGlowing] = useState(false);
   const [blockHardness, setBlockHardness] = useState(2.5);
 
-  const itemFileRef = useRef<HTMLInputElement>(null);
-  const blockFileRef = useRef<HTMLInputElement>(null);
+  // Recipe form (create or edit)
+  const [editingRecipeId, setEditingRecipeId] = useState<string | null>(null);
+  const [recipeName, setRecipeName] = useState('');
+  const [recipeGrid, setRecipeGrid] = useState<string[]>(emptyGrid);
+  const [recipeBrush, setRecipeBrush] = useState<string>('diamond');
+  const [recipeOutputRef, setRecipeOutputRef] = useState<string>('');
+  const [recipeOutputCount, setRecipeOutputCount] = useState(1);
+
+  const importRef = useRef<HTMLInputElement>(null);
 
   const selectedMod = useMemo(
     () => mods.find((m) => m.id === selectedModId) ?? null,
     [mods, selectedModId]
   );
 
+  const filteredMods = useMemo(() => {
+    const q = modSearch.trim().toLowerCase();
+    if (!q) return mods;
+    return mods.filter(
+      (m) => m.name.toLowerCase().includes(q) || m.author.toLowerCase().includes(q)
+    );
+  }, [mods, modSearch]);
+
+  const filteredItems = useMemo(() => {
+    if (!selectedMod) return [];
+    const q = entrySearch.trim().toLowerCase();
+    return selectedMod.items.filter((it) => {
+      if (kindFilter !== 'all' && it.kind !== kindFilter) return false;
+      if (!q) return true;
+      return it.name.toLowerCase().includes(q) || it.kind.includes(q);
+    });
+  }, [selectedMod, entrySearch, kindFilter]);
+
+  const filteredBlocks = useMemo(() => {
+    if (!selectedMod) return [];
+    const q = entrySearch.trim().toLowerCase();
+    return selectedMod.blocks.filter((bl) => {
+      if (!q) return true;
+      return bl.name.toLowerCase().includes(q);
+    });
+  }, [selectedMod, entrySearch]);
+
+  // All selectable ingredients/outputs for the 3x3 recipe builder
+  const recipeCatalog = useMemo(() => {
+    const list: Array<{ ref: string; name: string; icon?: string; color: string; custom: boolean }> = [];
+    if (selectedMod) {
+      for (const it of selectedMod.items) {
+        list.push({
+          ref: `mod:${it.id}`,
+          name: it.name,
+          icon: it.textureDataUrl,
+          color: it.color,
+          custom: true,
+        });
+      }
+      for (const bl of selectedMod.blocks) {
+        list.push({
+          ref: `mod:${bl.id}`,
+          name: bl.name,
+          icon: bl.textureDataUrl,
+          color: bl.color,
+          custom: true,
+        });
+      }
+    }
+    for (const id of ALL_ITEM_IDS) {
+      list.push({
+        ref: id,
+        name: ITEM_DEFS[id].name,
+        icon: getItemIconDataUrl(id),
+        color: ITEM_DEFS[id].accentColor ?? '#94A3B8',
+        custom: false,
+      });
+    }
+    return list;
+  }, [selectedMod]);
+
+  const recipeLookup = useMemo(() => {
+    const map = new Map<string, (typeof recipeCatalog)[number]>();
+    for (const r of recipeCatalog) map.set(r.ref, r);
+    return map;
+  }, [recipeCatalog]);
+
   const persist = (next: UserMod[]) => {
     setMods(next);
     saveUserMods(next);
   };
 
-  const flash = (msg: string) => {
-    setStatusMsg(msg);
-    window.setTimeout(() => setStatusMsg((cur) => (cur === msg ? '' : cur)), 2400);
+  const flash = (msg: string, tone: 'ok' | 'err' = 'ok') => {
+    setToast({ msg, tone });
+    window.setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), 2600);
+  };
+
+  const updateSelectedMod = (updater: (m: UserMod) => UserMod) => {
+    if (!selectedMod) return;
+    persist(mods.map((m) => (m.id === selectedMod.id ? { ...updater(m), updatedAt: Date.now() } : m)));
+  };
+
+  const resetItemForm = () => {
+    setEditingItemId(null);
+    setItemName('');
+    setItemKind('sword');
+    setItemColor('#38BDF8');
+    setItemTex('');
+    setItemDamage(10);
+    setItemDurability(500);
+    setItemSpeed(1.6);
+    setItemHunger(6);
+    setItemHealth(2);
+    setItemArmorSlot('chestplate');
+    setItemDefense(6);
+    setItemRangedPower(12);
+    setItemDesc('');
+  };
+
+  const resetBlockForm = () => {
+    setEditingBlockId(null);
+    setBlockName('');
+    setBlockColor('#8B5CF6');
+    setBlockTex('');
+    setBlockSolid(true);
+    setBlockGlowing(false);
+    setBlockHardness(2.5);
+  };
+
+  const resetRecipeForm = () => {
+    setEditingRecipeId(null);
+    setRecipeName('');
+    setRecipeGrid(emptyGrid());
+    setRecipeOutputCount(1);
+    setRecipeOutputRef(
+      selectedMod?.items[0]
+        ? `mod:${selectedMod.items[0].id}`
+        : selectedMod?.blocks[0]
+          ? `mod:${selectedMod.blocks[0].id}`
+          : ''
+    );
   };
 
   const handleCreateMod = (e: React.FormEvent) => {
@@ -88,13 +258,14 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
       id: makeModId('mod'),
       name: trimmed.slice(0, 40),
       author: newModAuthor.trim().slice(0, 28) || 'Player',
-      description: newModDesc.trim().slice(0, 140),
+      description: newModDesc.trim().slice(0, 180),
       version: '1.0.0',
       enabled: true,
       createdAt: now,
       updatedAt: now,
       blocks: [],
       items: [],
+      recipes: [],
     };
     const next = [created, ...mods];
     persist(next);
@@ -103,714 +274,1312 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
     setNewModName('');
     setNewModAuthor('');
     setNewModDesc('');
+    setActiveTab('items');
     flash(`Created mod "${created.name}"`);
   };
 
+  const handleDuplicateMod = (mod: UserMod) => {
+    const now = Date.now();
+    const copy: UserMod = {
+      ...mod,
+      id: makeModId('mod'),
+      name: `${mod.name} Copy`.slice(0, 40),
+      createdAt: now,
+      updatedAt: now,
+      items: mod.items.map((it) => ({ ...it })),
+      blocks: mod.blocks.map((bl) => ({ ...bl })),
+      recipes: (mod.recipes ?? []).map((r) => ({ ...r, grid: [...r.grid] })),
+    };
+    const next = [copy, ...mods];
+    persist(next);
+    setSelectedModId(copy.id);
+    flash(`Duplicated "${mod.name}"`);
+  };
+
   const handleToggleMod = (id: string) => {
-    persist(
-      mods.map((m) => (m.id === id ? { ...m, enabled: !m.enabled, updatedAt: Date.now() } : m))
-    );
+    persist(mods.map((m) => (m.id === id ? { ...m, enabled: !m.enabled, updatedAt: Date.now() } : m)));
   };
 
   const handleDeleteMod = (id: string) => {
+    const target = mods.find((m) => m.id === id);
     const next = mods.filter((m) => m.id !== id);
     persist(next);
     if (selectedModId === id) {
-      setSelectedModId(null);
+      setSelectedModId(next[0]?.id ?? null);
       if (next.length === 0) setCreatingMod(true);
     }
-    flash('Mod deleted');
+    if (target) flash(`Deleted mod "${target.name}"`);
   };
 
-  const handleUploadTex = async (
-    file: File | undefined,
-    setter: (dataUrl: string) => void
-  ) => {
+  const handleImportPack = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    try {
-      const url = await downscaleTextureDataUrl(file, 64);
-      setter(url);
-      flash('Texture loaded from gallery!');
-    } catch {
-      flash('Could not load image.');
+    const text = await file.text();
+    const res = parseModPackJson(text);
+    if (!res.ok) {
+      flash(res.error, 'err');
+      return;
     }
+    const next = [res.mod, ...mods];
+    persist(next);
+    setSelectedModId(res.mod.id);
+    setCreatingMod(false);
+    setActiveTab('items');
+    flash(`Imported "${res.mod.name}"`);
   };
 
-  const handleAddItem = (e: React.FormEvent) => {
+  const handleSaveItem = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedMod) return;
     const trimmed = itemName.trim();
     if (!trimmed) {
-      flash('Item name is required!');
+      flash('Enter an item name first.', 'err');
       return;
     }
-    const newItem: CustomModItem = {
-      id: makeModId('item'),
-      name: trimmed.slice(0, 32),
+    const itemData: CustomModItem = {
+      id: editingItemId ?? makeModId('item'),
+      name: trimmed.slice(0, 36),
       kind: itemKind,
       textureDataUrl: itemTex || undefined,
       color: itemColor,
-      damage: Math.max(1, Math.min(999, Number(itemDamage) || 1)),
-      durability: Math.max(1, Math.min(99999, Number(itemDurability) || 100)),
-      speedMultiplier: Math.max(0.5, Math.min(10, Number(itemSpeed) || 1)),
-      hungerRestore: Math.max(0, Math.min(20, Number(itemHunger) || 0)),
-      healthRestore: Math.max(0, Math.min(20, Number(itemHealth) || 0)),
-      description: itemDesc.trim().slice(0, 100),
-      proxyItemId: getProxyItemForModKind(itemKind),
+      damage: Math.max(0, Number(itemDamage) || 0),
+      durability: Math.max(1, Number(itemDurability) || 1),
+      speedMultiplier: Math.max(0.2, Number(itemSpeed) || 1),
+      hungerRestore: Math.max(0, Number(itemHunger) || 0),
+      healthRestore: Math.max(0, Number(itemHealth) || 0),
+      armorSlot: itemKind === 'armor' ? itemArmorSlot : undefined,
+      defense: itemKind === 'armor' ? Math.max(1, Number(itemDefense) || 1) : undefined,
+      rangedPower: itemKind === 'bow' ? Math.max(1, Number(itemRangedPower) || 1) : undefined,
+      description: itemDesc.trim().slice(0, 120),
+      proxyItemId: getProxyItemForModKind(itemKind, itemKind === 'armor' ? itemArmorSlot : undefined),
     };
-    persist(
-      mods.map((m) =>
-        m.id === selectedMod.id
-          ? { ...m, updatedAt: Date.now(), items: [...m.items, newItem] }
-          : m
-      )
-    );
-    setItemName('');
-    setItemTex('');
-    setItemDesc('');
-    flash(`Added "${newItem.name}" to ${selectedMod.name}`);
+    updateSelectedMod((m) => ({
+      ...m,
+      items: editingItemId
+        ? m.items.map((it) => (it.id === editingItemId ? itemData : it))
+        : [itemData, ...m.items],
+    }));
+    flash(editingItemId ? `Updated "${itemData.name}"` : `Added item "${itemData.name}"`);
+    resetItemForm();
   };
 
-  const handleDeleteItem = (itemId: string) => {
-    if (!selectedMod) return;
-    persist(
-      mods.map((m) =>
-        m.id === selectedMod.id
-          ? { ...m, updatedAt: Date.now(), items: m.items.filter((i) => i.id !== itemId) }
-          : m
-      )
-    );
+  const startEditItem = (it: CustomModItem) => {
+    setEditingItemId(it.id);
+    setItemName(it.name);
+    setItemKind(it.kind);
+    setItemColor(it.color);
+    setItemTex(it.textureDataUrl ?? '');
+    setItemDamage(it.damage);
+    setItemDurability(it.durability);
+    setItemSpeed(it.speedMultiplier);
+    setItemHunger(it.hungerRestore);
+    setItemHealth(it.healthRestore);
+    setItemArmorSlot(it.armorSlot ?? 'chestplate');
+    setItemDefense(it.defense ?? 6);
+    setItemRangedPower(it.rangedPower ?? 12);
+    setItemDesc(it.description ?? '');
   };
 
-  const handleAddBlock = (e: React.FormEvent) => {
+  const duplicateItem = (it: CustomModItem) => {
+    const copy: CustomModItem = {
+      ...it,
+      id: makeModId('item'),
+      name: `${it.name} Copy`.slice(0, 36),
+    };
+    updateSelectedMod((m) => ({ ...m, items: [copy, ...m.items] }));
+    flash(`Duplicated "${it.name}"`);
+  };
+
+  const deleteItem = (id: string) => {
+    updateSelectedMod((m) => ({ ...m, items: m.items.filter((it) => it.id !== id) }));
+    if (editingItemId === id) resetItemForm();
+    flash('Item deleted');
+  };
+
+  const handleSaveBlock = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedMod) return;
     const trimmed = blockName.trim();
     if (!trimmed) {
-      flash('Block name is required!');
+      flash('Enter a block name first.', 'err');
       return;
     }
-    const newBlock: CustomModBlock = {
-      id: makeModId('block'),
-      name: trimmed.slice(0, 32),
+    const blockData: CustomModBlock = {
+      id: editingBlockId ?? makeModId('block'),
+      name: trimmed.slice(0, 36),
       textureDataUrl: blockTex || undefined,
       color: blockColor,
       solid: blockSolid,
       glowing: blockGlowing,
-      hardness: Math.max(0.2, Math.min(50, Number(blockHardness) || 1.5)),
+      hardness: Math.max(0.2, Number(blockHardness) || 1),
       baseBlockId: getProxyBlockForModBlock(blockSolid, blockGlowing),
     };
-    persist(
-      mods.map((m) =>
-        m.id === selectedMod.id
-          ? { ...m, updatedAt: Date.now(), blocks: [...m.blocks, newBlock] }
-          : m
-      )
-    );
-    setBlockName('');
-    setBlockTex('');
-    flash(`Added block "${newBlock.name}" to ${selectedMod.name}`);
+    updateSelectedMod((m) => ({
+      ...m,
+      blocks: editingBlockId
+        ? m.blocks.map((bl) => (bl.id === editingBlockId ? blockData : bl))
+        : [blockData, ...m.blocks],
+    }));
+    flash(editingBlockId ? `Updated "${blockData.name}"` : `Added block "${blockData.name}"`);
+    resetBlockForm();
   };
 
-  const handleDeleteBlock = (blockId: string) => {
+  const startEditBlock = (bl: CustomModBlock) => {
+    setEditingBlockId(bl.id);
+    setBlockName(bl.name);
+    setBlockColor(bl.color);
+    setBlockTex(bl.textureDataUrl ?? '');
+    setBlockSolid(bl.solid);
+    setBlockGlowing(bl.glowing);
+    setBlockHardness(bl.hardness);
+  };
+
+  const duplicateBlock = (bl: CustomModBlock) => {
+    const copy: CustomModBlock = {
+      ...bl,
+      id: makeModId('block'),
+      name: `${bl.name} Copy`.slice(0, 36),
+    };
+    updateSelectedMod((m) => ({ ...m, blocks: [copy, ...m.blocks] }));
+    flash(`Duplicated "${bl.name}"`);
+  };
+
+  const deleteBlock = (id: string) => {
+    updateSelectedMod((m) => ({ ...m, blocks: m.blocks.filter((bl) => bl.id !== id) }));
+    if (editingBlockId === id) resetBlockForm();
+    flash('Block deleted');
+  };
+
+  const handleSaveRecipe = (e: React.FormEvent) => {
+    e.preventDefault();
     if (!selectedMod) return;
-    persist(
-      mods.map((m) =>
-        m.id === selectedMod.id
-          ? { ...m, updatedAt: Date.now(), blocks: m.blocks.filter((b) => b.id !== blockId) }
-          : m
-      )
-    );
+    if (!recipeGrid.some(Boolean)) {
+      flash('Place at least one ingredient in the 3×3 grid.', 'err');
+      return;
+    }
+    const outEntry = recipeLookup.get(recipeOutputRef);
+    if (!outEntry) {
+      flash('Pick a crafting output item or block.', 'err');
+      return;
+    }
+    const recipe: CustomModRecipe = {
+      id: editingRecipeId ?? makeModId('recipe'),
+      name: recipeName.trim().slice(0, 36) || outEntry.name,
+      grid: [...recipeGrid],
+      outputRef: recipeOutputRef,
+      outputName: outEntry.name,
+      outputCount: Math.max(1, Math.min(64, Number(recipeOutputCount) || 1)),
+    };
+    updateSelectedMod((m) => {
+      const list = m.recipes ?? [];
+      return {
+        ...m,
+        recipes: editingRecipeId
+          ? list.map((r) => (r.id === editingRecipeId ? recipe : r))
+          : [recipe, ...list],
+      };
+    });
+    flash(editingRecipeId ? `Updated recipe "${recipe.name}"` : `Saved recipe "${recipe.name}"`);
+    resetRecipeForm();
   };
 
-  const mcBtn =
-    'bg-[#C6C6C6] hover:bg-[#D8D8D8] active:bg-[#B2B2B2] text-[#1E1E1E] font-bold border-t-2 border-l-2 border-[#FFFFFF] border-b-2 border-r-2 border-b-[#555555] border-r-[#555555] outline outline-2 outline-[#1E1E1E] transition-colors cursor-pointer';
+  const startEditRecipe = (r: CustomModRecipe) => {
+    setEditingRecipeId(r.id);
+    setRecipeName(r.name);
+    setRecipeGrid([...r.grid]);
+    setRecipeOutputRef(r.outputRef);
+    setRecipeOutputCount(r.outputCount);
+  };
+
+  const deleteRecipe = (id: string) => {
+    updateSelectedMod((m) => ({
+      ...m,
+      recipes: (m.recipes ?? []).filter((r) => r.id !== id),
+    }));
+    if (editingRecipeId === id) resetRecipeForm();
+    flash('Recipe deleted');
+  };
+
+  const inputCls =
+    'w-full px-3 py-2 rounded-md bg-[#0B0F17] border border-white/15 text-xs text-slate-100 placeholder-slate-500 select-text focus:outline-none focus:border-amber-400 transition-colors';
+
+  const labelCls = 'block text-[11px] font-medium text-slate-400 mb-1';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 sm:p-4">
-      <div className="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden bg-[#C6C6C6] text-[#1E1E1E] border-t-[3px] border-l-[3px] border-[#FFFFFF] border-b-[3px] border-r-[3px] border-b-[#555555] border-r-[#555555] outline outline-2 outline-[#141414] shadow-2xl">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b-2 border-[#555555] bg-[#B4B4B4] px-3 py-2 sm:px-4">
-          <div className="flex items-center gap-3">
-            {selectedMod && (
-              <button
-                type="button"
-                onClick={() => setSelectedModId(null)}
-                className={`${mcBtn} px-2.5 py-1 text-xs`}
-              >
-                ← Back
-              </button>
+    <div className="fixed inset-0 z-50 flex flex-col bg-[#0B0F17] text-slate-100">
+      <input
+        ref={importRef}
+        type="file"
+        accept=".m2mod,application/json"
+        className="hidden"
+        onChange={handleImportPack}
+      />
+
+      {/* Top Bar */}
+      <header className="flex items-center justify-between gap-4 px-5 py-3 bg-[#111622] border-b border-white/10 shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <PackagePlus className="w-5 h-5 text-amber-400 shrink-0" />
+          <div className="min-w-0 flex items-baseline gap-2">
+            <h1 className="text-sm font-semibold tracking-tight text-white whitespace-nowrap shrink-0">
+              Mod Studio
+            </h1>
+            {selectedMod && !creatingMod && (
+              <>
+                <span className="text-slate-600 text-xs">/</span>
+                <span className="text-xs text-slate-300 truncate">{selectedMod.name}</span>
+                <span className="text-slate-500 text-xs font-mono tabular-nums hidden sm:inline">
+                  v{selectedMod.version}
+                </span>
+              </>
             )}
-            <h2 className="font-mono text-base font-black tracking-wide text-[#222] sm:text-lg">
-              {selectedMod ? `Mod: ${selectedMod.name}` : 'Mod Creator'}
-            </h2>
-          </div>
-          <div className="flex items-center gap-2">
-            {!selectedMod && !creatingMod && (
-              <button
-                type="button"
-                onClick={() => setCreatingMod(true)}
-                className={`${mcBtn} px-3 py-1 text-xs !bg-[#5E9C3C] !text-white !border-t-[#8BD162] !border-l-[#8BD162] !border-b-[#2F5919] !border-r-[#2F5919]`}
-              >
-                + Create Mod
-              </button>
-            )}
-            <button type="button" onClick={onClose} className={`${mcBtn} px-3 py-1 text-xs`}>
-              Close
-            </button>
           </div>
         </div>
 
-        {statusMsg && (
-          <div className="bg-[#2F5919] px-4 py-1 text-center font-mono text-xs font-bold text-[#E6FFD6]">
-            {statusMsg}
-          </div>
-        )}
-
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-3 sm:p-4">
-          {!selectedMod && creatingMod ? (
-            <form
-              onSubmit={handleCreateMod}
-              className="mx-auto max-w-md space-y-3 bg-[#B4B4B4] p-4 border-t-2 border-l-2 border-[#555555] border-b-2 border-r-2 border-b-[#FFFFFF] border-r-[#FFFFFF]"
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => importRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-[#182030] hover:bg-[#222D42] text-slate-200 border border-white/10 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>Import .m2mod</span>
+          </button>
+          {selectedMod && !creatingMod && (
+            <button
+              type="button"
+              onClick={() => {
+                downloadModPackFile(selectedMod);
+                flash(`Exported "${selectedMod.name}.m2mod"`);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer whitespace-nowrap shrink-0"
             >
-              <div className="text-center">
-                <p className="font-mono text-base font-black text-[#1E1E1E]">
-                  {mods.length === 0 ? 'Create a mod' : 'New Mod'}
-                </p>
-                {mods.length === 0 && (
-                  <p className="mt-1 text-xs text-[#444]">
-                    No mods yet. Give your mod a name to start adding blocks, swords &amp; items.
-                  </p>
-                )}
-              </div>
+              <Download className="w-3.5 h-3.5" />
+              <span>Export</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-md bg-[#182030] hover:bg-[#222D42] text-slate-300 border border-white/10 cursor-pointer"
+            aria-label="Close Mod Studio"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </header>
 
-              <div>
-                <label className="block font-mono text-xs font-bold text-[#222]">
-                  Mod Name <span className="text-[#991B1B]">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={newModName}
-                  onChange={(e) => {
-                    setNewModName(e.target.value);
-                    if (nameError) setNameError('');
-                  }}
-                  placeholder="e.g. Emerald Weapons Pack"
-                  className="mt-1 w-full bg-[#222] px-3 py-2 font-mono text-sm text-white border-2 border-[#555] focus:border-[#FFE536] focus:outline-none"
-                  autoFocus
-                />
-                {nameError && (
-                  <p className="mt-1 text-xs font-bold text-[#991B1B]">{nameError}</p>
-                )}
-              </div>
+      {/* Main Split Workspace */}
+      <div className="flex-1 min-h-0 flex flex-col md:flex-row">
+        {/* Sidebar: Mod Packs */}
+        <aside className="w-full md:w-[268px] max-h-[210px] md:max-h-none shrink-0 flex flex-col bg-[#0F141F] border-b md:border-b-0 md:border-r border-white/10">
+          <div className="p-3 space-y-2 border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setCreatingMod(true);
+                  setNameError('');
+                }}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>New Mod</span>
+              </button>
+            </div>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5 pointer-events-none" />
+              <input
+                type="text"
+                value={modSearch}
+                onChange={(e) => setModSearch(e.target.value)}
+                onKeyDown={stopKey}
+                placeholder="Search mods..."
+                className="w-full pl-8 pr-2.5 py-1.5 rounded-md bg-[#0B0F17] border border-white/10 text-xs text-slate-100 placeholder-slate-500 select-text focus:outline-none focus:border-amber-400"
+              />
+            </div>
+          </div>
 
-              <div>
-                <label className="block font-mono text-xs font-bold text-[#222]">
-                  Author (optional)
-                </label>
-                <input
-                  type="text"
-                  value={newModAuthor}
-                  onChange={(e) => setNewModAuthor(e.target.value)}
-                  placeholder="Your name"
-                  className="mt-1 w-full bg-[#222] px-3 py-1.5 font-mono text-sm text-white border-2 border-[#555] focus:outline-none"
-                />
+          <div className="flex-1 overflow-y-auto p-2 space-y-1">
+            {filteredMods.length === 0 ? (
+              <div className="px-3 py-6 text-center text-xs text-slate-500">
+                {mods.length === 0 ? 'No mods created yet.' : 'No matching mods.'}
               </div>
-
-              <div>
-                <label className="block font-mono text-xs font-bold text-[#222]">
-                  Description (optional)
-                </label>
-                <textarea
-                  rows={2}
-                  value={newModDesc}
-                  onChange={(e) => setNewModDesc(e.target.value)}
-                  placeholder="What does this mod add?"
-                  className="mt-1 w-full bg-[#222] px-3 py-1.5 font-mono text-sm text-white border-2 border-[#555] focus:outline-none"
-                />
-              </div>
-
-              <div className="flex gap-2 pt-1">
-                {mods.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setCreatingMod(false)}
-                    className={`${mcBtn} flex-1 py-2 text-xs`}
+            ) : (
+              filteredMods.map((mod) => {
+                const active = !creatingMod && selectedModId === mod.id;
+                const rCount = mod.recipes?.length ?? 0;
+                return (
+                  <div
+                    key={mod.id}
+                    onClick={() => {
+                      setSelectedModId(mod.id);
+                      setCreatingMod(false);
+                      resetItemForm();
+                      resetBlockForm();
+                      resetRecipeForm();
+                    }}
+                    className={`p-2.5 rounded-md border cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[#182132] border-amber-400/60'
+                        : 'bg-transparent border-transparent hover:bg-[#141B29]'
+                    }`}
                   >
-                    Cancel
-                  </button>
-                )}
-                <button
-                  type="submit"
-                  className={`${mcBtn} flex-1 py-2 text-xs !bg-[#5E9C3C] !text-white !border-t-[#8BD162] !border-l-[#8BD162] !border-b-[#2F5919] !border-r-[#2F5919]`}
-                >
-                  Create Mod
-                </button>
-              </div>
-            </form>
-          ) : !selectedMod ? (
-            <div className="space-y-2.5">
-              {mods.map((mod) => (
-                <div
-                  key={mod.id}
-                  className="flex flex-wrap items-center justify-between gap-2 bg-[#A8A8A8] p-3 border-t-2 border-l-2 border-[#555555] border-b-2 border-r-2 border-b-[#FFFFFF] border-r-[#FFFFFF]"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate font-mono text-sm font-black text-[#111]">
-                        {mod.name}
-                      </span>
-                      <span
-                        className={`px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {mod.iconDataUrl ? (
+                        <img
+                          src={mod.iconDataUrl}
+                          alt={mod.name}
+                          className="w-8 h-8 rounded border border-white/15 bg-[#0B0F17] pixelated shrink-0"
+                        />
+                      ) : (
+                        <div className="w-8 h-8 rounded border border-white/10 bg-[#1B2436] flex items-center justify-center shrink-0">
+                          <Blocks className="w-4 h-4 text-amber-400" />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-slate-100 truncate">
+                          {mod.name}
+                        </div>
+                        <div className="text-[11px] text-slate-400 truncate tabular-nums">
+                          {mod.items.length} items · {mod.blocks.length} blocks · {rCount} recipes
+                        </div>
+                      </div>
+                    </div>
+                    <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          handleToggleMod(mod.id);
+                        }}
+                        className={`px-2 py-0.5 rounded border cursor-pointer font-medium ${
                           mod.enabled
-                            ? 'bg-[#2F5919] text-[#E6FFD6]'
-                            : 'bg-[#555] text-[#DDD]'
+                            ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
+                            : 'bg-[#121722] border-white/10 text-slate-400'
                         }`}
                       >
-                        {mod.enabled ? 'ON' : 'OFF'}
-                      </span>
+                        {mod.enabled ? 'Enabled' : 'Disabled'}
+                      </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            handleDuplicateMod(mod);
+                          }}
+                          className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                          title="Duplicate mod"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            handleDeleteMod(mod.id);
+                          }}
+                          className="p-1 rounded text-rose-400 hover:text-rose-200 hover:bg-rose-500/20 cursor-pointer"
+                          title="Delete mod"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                    <p className="mt-0.5 font-mono text-[11px] text-[#333]">
-                      by {mod.author} • {mod.items.length} items • {mod.blocks.length} blocks
-                    </p>
-                    {mod.description && (
-                      <p className="mt-0.5 text-xs text-[#222]">{mod.description}</p>
-                    )}
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleToggleMod(mod.id)}
-                      className={`${mcBtn} px-2.5 py-1 text-[11px]`}
-                    >
-                      {mod.enabled ? 'Disable' : 'Enable'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedModId(mod.id)}
-                      className={`${mcBtn} px-2.5 py-1 text-[11px]`}
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteMod(mod.id)}
-                      className={`${mcBtn} px-2.5 py-1 text-[11px] !bg-[#B33A3A] !text-white !border-t-[#DF6868] !border-l-[#DF6868] !border-b-[#6B1C1C] !border-r-[#6B1C1C]`}
-                    >
-                      Del
-                    </button>
-                  </div>
+                );
+              })
+            )}
+          </div>
+        </aside>
+
+        {/* Main Workbench */}
+        <main className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          {creatingMod || !selectedMod ? (
+            <div className="flex-1 overflow-y-auto p-6 md:p-10 flex items-start justify-center">
+              <form
+                onSubmit={handleCreateMod}
+                className="w-full max-w-lg bg-[#111622] border border-white/10 rounded-lg p-6 space-y-5"
+              >
+                <div>
+                  <h2 className="text-lg font-semibold text-white">Create a Mod Pack</h2>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Design custom weapons, armor, tools, food, blocks, painted textures, and crafting recipes.
+                  </p>
                 </div>
-              ))}
+
+                <div>
+                  <label className={labelCls}>Mod Name *</label>
+                  <input
+                    type="text"
+                    value={newModName}
+                    onChange={(e) => {
+                      setNewModName(e.target.value);
+                      if (nameError && e.target.value.trim()) setNameError('');
+                    }}
+                    onKeyDown={stopKey}
+                    placeholder="e.g. Emerald Expansion"
+                    className={inputCls}
+                  />
+                  {nameError && <p className="mt-1 text-xs text-rose-400">{nameError}</p>}
+                </div>
+
+                <div>
+                  <label className={labelCls}>Author</label>
+                  <input
+                    type="text"
+                    value={newModAuthor}
+                    onChange={(e) => setNewModAuthor(e.target.value)}
+                    onKeyDown={stopKey}
+                    placeholder="Your name"
+                    className={inputCls}
+                  />
+                </div>
+
+                <div>
+                  <label className={labelCls}>Description</label>
+                  <textarea
+                    rows={3}
+                    value={newModDesc}
+                    onChange={(e) => setNewModDesc(e.target.value)}
+                    onKeyDown={stopKey}
+                    placeholder="What does this mod add?"
+                    className={inputCls}
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+                  {mods.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setCreatingMod(false)}
+                      className="px-4 py-2 rounded-md text-xs font-medium text-slate-300 bg-[#182030] hover:bg-[#222D42] border border-white/10 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-md text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer"
+                  >
+                    Create Mod
+                  </button>
+                </div>
+              </form>
             </div>
           ) : (
-            <div className="space-y-4">
-              {/* Tabs */}
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('items')}
-                  className={`${mcBtn} flex-1 py-1.5 text-xs ${
-                    activeTab === 'items' ? '!bg-[#5E9C3C] !text-white' : ''
-                  }`}
-                >
-                  Items &amp; Swords ({selectedMod.items.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('blocks')}
-                  className={`${mcBtn} flex-1 py-1.5 text-xs ${
-                    activeTab === 'blocks' ? '!bg-[#5E9C3C] !text-white' : ''
-                  }`}
-                >
-                  Blocks ({selectedMod.blocks.length})
-                </button>
-              </div>
-
-              {activeTab === 'items' ? (
-                <div className="grid gap-4 md:grid-cols-2">
-                  <form
-                    onSubmit={handleAddItem}
-                    className="space-y-2.5 bg-[#B4B4B4] p-3 border-t-2 border-l-2 border-[#555555] border-b-2 border-r-2 border-b-[#FFFFFF] border-r-[#FFFFFF]"
-                  >
-                    <h3 className="font-mono text-xs font-black uppercase text-[#222]">
-                      Add Item / Sword / Tool / Food
-                    </h3>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block font-mono text-[10px] font-bold">Name *</label>
-                        <input
-                          type="text"
-                          value={itemName}
-                          onChange={(e) => setItemName(e.target.value)}
-                          placeholder="Ruby Sword"
-                          className="mt-0.5 w-full bg-[#222] px-2 py-1 font-mono text-xs text-white border border-[#555]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block font-mono text-[10px] font-bold">Type</label>
-                        <select
-                          value={itemKind}
-                          onChange={(e) => setItemKind(e.target.value as CustomModItemKind)}
-                          className="mt-0.5 w-full bg-[#222] px-2 py-1 font-mono text-xs text-white border border-[#555]"
-                        >
-                          {ITEM_KINDS.map((k) => (
-                            <option key={k.id} value={k.id}>
-                              {k.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <div
-                        className="flex h-12 w-12 shrink-0 items-center justify-center border-2 border-[#333] bg-[#8B8B8B]"
-                        style={{ backgroundColor: itemTex ? '#8B8B8B' : itemColor }}
-                      >
-                        {itemTex ? (
-                          <img
-                            src={itemTex}
-                            alt=""
-                            className="h-10 w-10 object-contain [image-rendering:pixelated]"
-                          />
-                        ) : (
-                          <span className="font-mono text-[9px] font-bold text-white drop-shadow">
-                            {itemKind.slice(0, 3).toUpperCase()}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex flex-1 flex-col gap-1">
-                        <input
-                          ref={itemFileRef}
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            void handleUploadTex(e.target.files?.[0], setItemTex);
-                            e.currentTarget.value = '';
-                          }}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => itemFileRef.current?.click()}
-                          className={`${mcBtn} px-2 py-1 text-[11px]`}
-                        >
-                          Texture from Gallery
-                        </button>
-                        <label className="flex items-center gap-2 font-mono text-[10px] font-bold">
-                          Tint:
-                          <input
-                            type="color"
-                            value={itemColor}
-                            onChange={(e) => setItemColor(e.target.value)}
-                            className="h-5 w-10 cursor-pointer border border-[#333]"
-                          />
-                        </label>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-2">
-                      <div>
-                        <label className="block font-mono text-[10px] font-bold">Damage</label>
-                        <input
-                          type="number"
-                          min={1}
-                          max={999}
-                          value={itemDamage}
-                          onChange={(e) => setItemDamage(Number(e.target.value))}
-                          className="mt-0.5 w-full bg-[#222] px-2 py-1 font-mono text-xs text-white border border-[#555]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block font-mono text-[10px] font-bold">Durability</label>
-                        <input
-                          type="number"
-                          min={1}
-                          max={99999}
-                          value={itemDurability}
-                          onChange={(e) => setItemDurability(Number(e.target.value))}
-                          className="mt-0.5 w-full bg-[#222] px-2 py-1 font-mono text-xs text-white border border-[#555]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block font-mono text-[10px] font-bold">Speed</label>
-                        <input
-                          type="number"
-                          step="0.1"
-                          min={0.5}
-                          max={10}
-                          value={itemSpeed}
-                          onChange={(e) => setItemSpeed(Number(e.target.value))}
-                          className="mt-0.5 w-full bg-[#222] px-2 py-1 font-mono text-xs text-white border border-[#555]"
-                        />
-                      </div>
-                    </div>
-
-                    {itemKind === 'food' && (
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="block font-mono text-[10px] font-bold">
-                            Hunger Restore
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            max={20}
-                            value={itemHunger}
-                            onChange={(e) => setItemHunger(Number(e.target.value))}
-                            className="mt-0.5 w-full bg-[#222] px-2 py-1 font-mono text-xs text-white border border-[#555]"
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-mono text-[10px] font-bold">
-                            Health Restore
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            max={20}
-                            value={itemHealth}
-                            onChange={(e) => setItemHealth(Number(e.target.value))}
-                            className="mt-0.5 w-full bg-[#222] px-2 py-1 font-mono text-xs text-white border border-[#555]"
-                          />
-                        </div>
-                      </div>
-                    )}
-
-                    <input
-                      type="text"
-                      value={itemDesc}
-                      onChange={(e) => setItemDesc(e.target.value)}
-                      placeholder="Short description (optional)"
-                      className="w-full bg-[#222] px-2 py-1 font-mono text-xs text-white border border-[#555]"
-                    />
-
+            <>
+              {/* Workspace Tabs */}
+              <div className="px-5 py-2.5 bg-[#0F141F] border-b border-white/10 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-1 p-0.5 rounded-md bg-[#0B0F17] border border-white/10">
+                  {([
+                    { id: 'items', label: `Items (${selectedMod.items.length})`, Icon: Swords },
+                    { id: 'blocks', label: `Blocks (${selectedMod.blocks.length})`, Icon: Box },
+                    { id: 'recipes', label: `Recipes (${selectedMod.recipes?.length ?? 0})`, Icon: Hammer },
+                    { id: 'settings', label: 'Pack Settings', Icon: Settings2 },
+                  ] as const).map(({ id, label, Icon }) => (
                     <button
-                      type="submit"
-                      className={`${mcBtn} w-full py-1.5 text-xs !bg-[#5E9C3C] !text-white`}
+                      key={id}
+                      type="button"
+                      onClick={() => setActiveTab(id)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium cursor-pointer transition-colors whitespace-nowrap tabular-nums ${
+                        activeTab === id
+                          ? 'bg-[#1D273A] text-amber-300'
+                          : 'text-slate-400 hover:text-slate-100'
+                      }`}
                     >
-                      + Add Item
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{label}</span>
                     </button>
-                  </form>
-
-                  <div className="space-y-2">
-                    <h3 className="font-mono text-xs font-black uppercase text-[#222]">
-                      Saved Items
-                    </h3>
-                    {selectedMod.items.length === 0 ? (
-                      <div className="bg-[#A8A8A8] p-4 text-center font-mono text-xs text-[#444]">
-                        No items added yet.
-                      </div>
-                    ) : (
-                      selectedMod.items.map((it) => (
-                        <div
-                          key={it.id}
-                          className="flex items-center gap-2.5 bg-[#A8A8A8] p-2 border-t-2 border-l-2 border-[#555] border-b-2 border-r-2 border-b-[#FFF] border-r-[#FFF]"
-                        >
-                          <div
-                            className="flex h-10 w-10 shrink-0 items-center justify-center border border-[#333]"
-                            style={{ backgroundColor: it.textureDataUrl ? '#8B8B8B' : it.color }}
-                          >
-                            {it.textureDataUrl ? (
-                              <img
-                                src={it.textureDataUrl}
-                                alt=""
-                                className="h-8 w-8 object-contain [image-rendering:pixelated]"
-                              />
-                            ) : (
-                              <span className="font-mono text-[9px] font-bold text-white">
-                                {it.kind.slice(0, 3).toUpperCase()}
-                              </span>
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1 font-mono text-[11px]">
-                            <div className="truncate font-black text-[#111]">
-                              {it.name}{' '}
-                              <span className="font-normal uppercase text-[#444]">({it.kind})</span>
-                            </div>
-                            <div className="text-[#222]">
-                              DMG {it.damage} • DUR {it.durability} • SPD {it.speedMultiplier}x
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteItem(it.id)}
-                            className={`${mcBtn} px-2 py-0.5 text-[10px] !bg-[#B33A3A] !text-white`}
-                          >
-                            X
-                          </button>
-                        </div>
-                      ))
-                    )}
-                  </div>
+                  ))}
                 </div>
-              ) : (
-                <div className="grid gap-4 md:grid-cols-2">
-                  <form
-                    onSubmit={handleAddBlock}
-                    className="space-y-2.5 bg-[#B4B4B4] p-3 border-t-2 border-l-2 border-[#555555] border-b-2 border-r-2 border-b-[#FFFFFF] border-r-[#FFFFFF]"
-                  >
-                    <h3 className="font-mono text-xs font-black uppercase text-[#222]">
-                      Add Custom Block
-                    </h3>
-                    <div>
-                      <label className="block font-mono text-[10px] font-bold">Block Name *</label>
+
+                {(activeTab === 'items' || activeTab === 'blocks') && (
+                  <div className="flex items-center gap-2">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2 pointer-events-none" />
                       <input
                         type="text"
-                        value={blockName}
-                        onChange={(e) => setBlockName(e.target.value)}
-                        placeholder="Crystal Brick"
-                        className="mt-0.5 w-full bg-[#222] px-2 py-1 font-mono text-xs text-white border border-[#555]"
+                        value={entrySearch}
+                        onChange={(e) => setEntrySearch(e.target.value)}
+                        onKeyDown={stopKey}
+                        placeholder={`Filter ${activeTab}...`}
+                        className="pl-8 pr-2.5 py-1 rounded-md bg-[#0B0F17] border border-white/10 text-xs text-slate-100 placeholder-slate-500 select-text focus:outline-none focus:border-amber-400 w-40 sm:w-52"
                       />
                     </div>
+                  </div>
+                )}
+              </div>
 
-                    <div className="flex items-center gap-2">
-                      <div
-                        className="flex h-12 w-12 shrink-0 items-center justify-center border-2 border-[#333]"
-                        style={{ backgroundColor: blockTex ? '#8B8B8B' : blockColor }}
-                      >
-                        {blockTex ? (
-                          <img
-                            src={blockTex}
-                            alt=""
-                            className="h-10 w-10 object-cover [image-rendering:pixelated]"
-                          />
-                        ) : (
-                          <span className="font-mono text-[9px] font-bold text-white drop-shadow">
-                            BLK
-                          </span>
+              {/* Tab Content */}
+              <div className="flex-1 overflow-y-auto p-5">
+                {activeTab === 'items' && (
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+                    {/* Form */}
+                    <form
+                      onSubmit={handleSaveItem}
+                      className="xl:col-span-6 bg-[#111622] border border-white/10 rounded-lg p-5 space-y-4"
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                        <h2 className="text-sm font-semibold text-white">
+                          {editingItemId ? 'Edit Item' : 'Create Custom Item'}
+                        </h2>
+                        {editingItemId && (
+                          <button
+                            type="button"
+                            onClick={resetItemForm}
+                            className="text-xs text-slate-400 hover:text-white cursor-pointer"
+                          >
+                            Cancel Edit
+                          </button>
                         )}
                       </div>
-                      <div className="flex flex-1 flex-col gap-1">
-                        <input
-                          ref={blockFileRef}
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            void handleUploadTex(e.target.files?.[0], setBlockTex);
-                            e.currentTarget.value = '';
-                          }}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => blockFileRef.current?.click()}
-                          className={`${mcBtn} px-2 py-1 text-[11px]`}
-                        >
-                          Block Texture from Gallery
-                        </button>
-                        <label className="flex items-center gap-2 font-mono text-[10px] font-bold">
-                          Color:
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className={labelCls}>Item Name *</label>
                           <input
-                            type="color"
-                            value={blockColor}
-                            onChange={(e) => setBlockColor(e.target.value)}
-                            className="h-5 w-10 cursor-pointer border border-[#333]"
+                            type="text"
+                            value={itemName}
+                            onChange={(e) => setItemName(e.target.value)}
+                            onKeyDown={stopKey}
+                            placeholder="e.g. Frostbite Blade"
+                            className={inputCls}
                           />
-                        </label>
+                        </div>
+                        <div>
+                          <label className={labelCls}>Type</label>
+                          <select
+                            value={itemKind}
+                            onChange={(e) => setItemKind(e.target.value as CustomModItemKind)}
+                            className={inputCls}
+                          >
+                            {ITEM_KINDS.map((k) => (
+                              <option key={k.id} value={k.id}>{k.label}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <ModPixelPainter
+                        value={itemTex}
+                        baseColor={itemColor}
+                        onChange={setItemTex}
+                        onColorPick={setItemColor}
+                        label="Item Texture (16×16)"
+                      />
+
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        {itemKind !== 'armor' && (
+                          <div>
+                            <label className={labelCls}>Damage</label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={999}
+                              value={itemDamage}
+                              onChange={(e) => setItemDamage(Number(e.target.value))}
+                              onKeyDown={stopKey}
+                              className={`${inputCls} font-mono tabular-nums`}
+                            />
+                          </div>
+                        )}
+                        <div>
+                          <label className={labelCls}>Durability</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={99999}
+                            value={itemDurability}
+                            onChange={(e) => setItemDurability(Number(e.target.value))}
+                            onKeyDown={stopKey}
+                            className={`${inputCls} font-mono tabular-nums`}
+                          />
+                        </div>
+                        {itemKind === 'armor' && (
+                          <>
+                            <div>
+                              <label className={labelCls}>Armor Slot</label>
+                              <select
+                                value={itemArmorSlot}
+                                onChange={(e) => setItemArmorSlot(e.target.value as ArmorSlotKind)}
+                                className={inputCls}
+                              >
+                                {ARMOR_SLOTS.map((s) => (
+                                  <option key={s.id} value={s.id}>{s.label}</option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className={labelCls}>Defense</label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={50}
+                                value={itemDefense}
+                                onChange={(e) => setItemDefense(Number(e.target.value))}
+                                onKeyDown={stopKey}
+                                className={`${inputCls} font-mono tabular-nums`}
+                              />
+                            </div>
+                          </>
+                        )}
+                        {itemKind === 'bow' && (
+                          <div>
+                            <label className={labelCls}>Ranged Power</label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={200}
+                              value={itemRangedPower}
+                              onChange={(e) => setItemRangedPower(Number(e.target.value))}
+                              onKeyDown={stopKey}
+                              className={`${inputCls} font-mono tabular-nums`}
+                            />
+                          </div>
+                        )}
+                        {itemKind === 'food' && (
+                          <>
+                            <div>
+                              <label className={labelCls}>Hunger</label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={20}
+                                value={itemHunger}
+                                onChange={(e) => setItemHunger(Number(e.target.value))}
+                                onKeyDown={stopKey}
+                                className={`${inputCls} font-mono tabular-nums`}
+                              />
+                            </div>
+                            <div>
+                              <label className={labelCls}>Heal</label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={20}
+                                value={itemHealth}
+                                onChange={(e) => setItemHealth(Number(e.target.value))}
+                                onKeyDown={stopKey}
+                                className={`${inputCls} font-mono tabular-nums`}
+                              />
+                            </div>
+                          </>
+                        )}
+                        {(itemKind === 'pickaxe' || itemKind === 'axe' || itemKind === 'shovel' || itemKind === 'sword' || itemKind === 'bow') && (
+                          <div>
+                            <label className={labelCls}>Speed</label>
+                            <input
+                              type="number"
+                              step={0.1}
+                              min={0.2}
+                              max={20}
+                              value={itemSpeed}
+                              onChange={(e) => setItemSpeed(Number(e.target.value))}
+                              onKeyDown={stopKey}
+                              className={`${inputCls} font-mono tabular-nums`}
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className={labelCls}>Notes / Tooltip</label>
+                        <input
+                          type="text"
+                          value={itemDesc}
+                          onChange={(e) => setItemDesc(e.target.value)}
+                          onKeyDown={stopKey}
+                          placeholder="Short description shown in inventory..."
+                          className={inputCls}
+                        />
+                      </div>
+
+                      <div className="flex justify-end gap-2 pt-2 border-t border-white/10">
+                        <button
+                          type="submit"
+                          className="px-4 py-2 rounded-md text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer"
+                        >
+                          {editingItemId ? 'Save Changes' : 'Add Item to Mod'}
+                        </button>
+                      </div>
+                    </form>
+
+                    {/* Existing Items */}
+                    <div className="xl:col-span-6 space-y-3">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {(['all', ...ITEM_KINDS.map((k) => k.id)] as const).map((kf) => (
+                          <button
+                            key={kf}
+                            type="button"
+                            onClick={() => setKindFilter(kf)}
+                            className={`px-2.5 py-1 rounded text-[11px] font-medium border cursor-pointer capitalize ${
+                              kindFilter === kf
+                                ? 'bg-[#1D273A] text-amber-300 border-amber-400/50'
+                                : 'bg-[#111622] text-slate-400 border-white/10 hover:text-white'
+                            }`}
+                          >
+                            {kf}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="bg-[#111622] border border-white/10 rounded-lg divide-y divide-white/5">
+                        {filteredItems.length === 0 ? (
+                          <div className="p-8 text-center text-xs text-slate-500">
+                            No custom items yet. Use the workbench to create your first item.
+                          </div>
+                        ) : (
+                          filteredItems.map((it) => (
+                            <div
+                              key={it.id}
+                              className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-white/[0.03]"
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                {it.textureDataUrl ? (
+                                  <img
+                                    src={it.textureDataUrl}
+                                    alt={it.name}
+                                    className="w-9 h-9 rounded border border-white/15 bg-[#0B0F17] pixelated shrink-0"
+                                  />
+                                ) : (
+                                  <div
+                                    className="w-9 h-9 rounded border border-white/15 flex items-center justify-center shrink-0"
+                                    style={{ backgroundColor: `${it.color}28` }}
+                                  >
+                                    {it.kind === 'armor' ? (
+                                      <Shield className="w-4 h-4" style={{ color: it.color }} />
+                                    ) : (
+                                      <Sparkles className="w-4 h-4" style={{ color: it.color }} />
+                                    )}
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <div className="text-xs font-semibold text-white truncate">{it.name}</div>
+                                  <div className="text-[11px] text-slate-400 tabular-nums capitalize">
+                                    {it.kind === 'armor'
+                                      ? `${it.armorSlot ?? 'chestplate'} · DEF ${it.defense ?? 6} · DUR ${it.durability}`
+                                      : it.kind === 'food'
+                                        ? `Food · +${it.hungerRestore} hunger · +${it.healthRestore} hp`
+                                        : it.kind === 'bow'
+                                          ? `Ranged · PWR ${it.rangedPower ?? 12} · DUR ${it.durability}`
+                                          : `${it.kind} · DMG ${it.damage} · DUR ${it.durability}`}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => startEditItem(it)}
+                                  className="p-1.5 rounded text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                                  title="Edit item"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => duplicateItem(it)}
+                                  className="p-1.5 rounded text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                                  title="Duplicate item"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => deleteItem(it.id)}
+                                  className="p-1.5 rounded text-rose-400 hover:text-rose-200 hover:bg-rose-500/20 cursor-pointer"
+                                  title="Delete item"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ))
+                        )}
                       </div>
                     </div>
+                  </div>
+                )}
 
-                    <div className="flex flex-wrap items-center gap-4 font-mono text-xs font-bold">
-                      <label className="flex items-center gap-1.5 cursor-pointer">
+                {activeTab === 'blocks' && (
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+                    <form
+                      onSubmit={handleSaveBlock}
+                      className="xl:col-span-6 bg-[#111622] border border-white/10 rounded-lg p-5 space-y-4"
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                        <h2 className="text-sm font-semibold text-white">
+                          {editingBlockId ? 'Edit Block' : 'Create Custom Block'}
+                        </h2>
+                        {editingBlockId && (
+                          <button
+                            type="button"
+                            onClick={resetBlockForm}
+                            className="text-xs text-slate-400 hover:text-white cursor-pointer"
+                          >
+                            Cancel Edit
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className={labelCls}>Block Name *</label>
+                          <input
+                            type="text"
+                            value={blockName}
+                            onChange={(e) => setBlockName(e.target.value)}
+                            onKeyDown={stopKey}
+                            placeholder="e.g. Obsidian Crystal"
+                            className={inputCls}
+                          />
+                        </div>
+                        <div>
+                          <label className={labelCls}>Hardness</label>
+                          <input
+                            type="number"
+                            step={0.1}
+                            min={0.2}
+                            max={50}
+                            value={blockHardness}
+                            onChange={(e) => setBlockHardness(Number(e.target.value))}
+                            onKeyDown={stopKey}
+                            className={`${inputCls} font-mono tabular-nums`}
+                          />
+                        </div>
+                      </div>
+
+                      <ModPixelPainter
+                        value={blockTex}
+                        baseColor={blockColor}
+                        onChange={setBlockTex}
+                        onColorPick={setBlockColor}
+                        label="Block Face Texture (16×16)"
+                      />
+
+                      <div className="flex flex-wrap gap-4 pt-1 text-xs text-slate-300">
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={blockSolid}
+                            onChange={(e) => setBlockSolid(e.target.checked)}
+                            className="accent-amber-400"
+                          />
+                          <span>Solid collision</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={blockGlowing}
+                            onChange={(e) => setBlockGlowing(e.target.checked)}
+                            className="accent-amber-400"
+                          />
+                          <span>Emits light</span>
+                        </label>
+                      </div>
+
+                      <div className="flex justify-end gap-2 pt-2 border-t border-white/10">
+                        <button
+                          type="submit"
+                          className="px-4 py-2 rounded-md text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer"
+                        >
+                          {editingBlockId ? 'Save Changes' : 'Add Block to Mod'}
+                        </button>
+                      </div>
+                    </form>
+
+                    <div className="xl:col-span-6 bg-[#111622] border border-white/10 rounded-lg divide-y divide-white/5">
+                      {filteredBlocks.length === 0 ? (
+                        <div className="p-8 text-center text-xs text-slate-500">
+                          No custom blocks yet. Paint a block texture and add it here.
+                        </div>
+                      ) : (
+                        filteredBlocks.map((bl) => (
+                          <div
+                            key={bl.id}
+                            className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-white/[0.03]"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              {bl.textureDataUrl ? (
+                                <img
+                                  src={bl.textureDataUrl}
+                                  alt={bl.name}
+                                  className="w-9 h-9 rounded border border-white/15 bg-[#0B0F17] pixelated shrink-0"
+                                />
+                              ) : (
+                                <div
+                                  className="w-9 h-9 rounded border border-white/15 shrink-0"
+                                  style={{ backgroundColor: bl.color }}
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-white truncate">{bl.name}</div>
+                                <div className="text-[11px] text-slate-400 tabular-nums">
+                                  Hardness {bl.hardness.toFixed(1)} · {bl.solid ? 'Solid' : 'Non-solid'}
+                                  {bl.glowing ? ' · Glowing' : ''}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => startEditBlock(bl)}
+                                className="p-1.5 rounded text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                                title="Edit block"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => duplicateBlock(bl)}
+                                className="p-1.5 rounded text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                                title="Duplicate block"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteBlock(bl.id)}
+                                className="p-1.5 rounded text-rose-400 hover:text-rose-200 hover:bg-rose-500/20 cursor-pointer"
+                                title="Delete block"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {activeTab === 'recipes' && (
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+                    <form
+                      onSubmit={handleSaveRecipe}
+                      className="xl:col-span-6 bg-[#111622] border border-white/10 rounded-lg p-5 space-y-4"
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                        <h2 className="text-sm font-semibold text-white">
+                          {editingRecipeId ? 'Edit Recipe' : '3×3 Crafting Recipe Builder'}
+                        </h2>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setRecipeGrid(emptyGrid())}
+                            className="text-xs text-slate-400 hover:text-white cursor-pointer"
+                          >
+                            Clear Grid
+                          </button>
+                          {editingRecipeId && (
+                            <button
+                              type="button"
+                              onClick={resetRecipeForm}
+                              className="text-xs text-amber-300 hover:text-amber-200 cursor-pointer"
+                            >
+                              Cancel Edit
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className={labelCls}>Recipe Name</label>
+                          <input
+                            type="text"
+                            value={recipeName}
+                            onChange={(e) => setRecipeName(e.target.value)}
+                            onKeyDown={stopKey}
+                            placeholder="Optional label"
+                            className={inputCls}
+                          />
+                        </div>
+                        <div>
+                          <label className={labelCls}>Ingredient Brush</label>
+                          <select
+                            value={recipeBrush}
+                            onChange={(e) => setRecipeBrush(e.target.value)}
+                            className={inputCls}
+                          >
+                            <option value="">Empty (Erase Slot)</option>
+                            {recipeCatalog.map((c) => (
+                              <option key={c.ref} value={c.ref}>
+                                {c.custom ? `[Mod] ${c.name}` : c.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row items-center gap-5 py-2">
+                        <div>
+                          <div className="text-[11px] text-slate-400 mb-1.5">Click slots to place ingredient</div>
+                          <div className="grid grid-cols-3 gap-1.5 p-2 rounded-md bg-[#0B0F17] border border-white/10">
+                            {recipeGrid.map((slotRef, idx) => {
+                              const entry = slotRef ? recipeLookup.get(slotRef) : undefined;
+                              return (
+                                <button
+                                  key={idx}
+                                  type="button"
+                                  onClick={() =>
+                                    setRecipeGrid((prev) =>
+                                      prev.map((v, i) => (i === idx ? (v === recipeBrush ? '' : recipeBrush) : v))
+                                    )
+                                  }
+                                  className="w-12 h-12 rounded bg-[#161D2C] hover:bg-[#1F293D] border border-white/15 flex items-center justify-center cursor-pointer"
+                                  title={entry ? entry.name : 'Empty slot'}
+                                >
+                                  {entry?.icon ? (
+                                    <img src={entry.icon} alt={entry.name} className="w-8 h-8 pixelated" />
+                                  ) : entry ? (
+                                    <span
+                                      className="w-6 h-6 rounded-sm"
+                                      style={{ backgroundColor: entry.color }}
+                                    />
+                                  ) : null}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <span className="text-slate-500 text-lg font-mono">→</span>
+
+                        <div className="flex-1 w-full space-y-2.5">
+                          <div>
+                            <label className={labelCls}>Output Item / Block</label>
+                            <select
+                              value={recipeOutputRef}
+                              onChange={(e) => setRecipeOutputRef(e.target.value)}
+                              className={inputCls}
+                            >
+                              <option value="">Select output...</option>
+                              {recipeCatalog.map((c) => (
+                                <option key={c.ref} value={c.ref}>
+                                  {c.custom ? `[Mod] ${c.name}` : c.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className={labelCls}>Output Count</label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={64}
+                              value={recipeOutputCount}
+                              onChange={(e) => setRecipeOutputCount(Number(e.target.value))}
+                              onKeyDown={stopKey}
+                              className={`${inputCls} font-mono tabular-nums`}
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end pt-2 border-t border-white/10">
+                        <button
+                          type="submit"
+                          className="px-4 py-2 rounded-md text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer"
+                        >
+                          {editingRecipeId ? 'Save Recipe' : 'Add Recipe'}
+                        </button>
+                      </div>
+                    </form>
+
+                    <div className="xl:col-span-6 bg-[#111622] border border-white/10 rounded-lg divide-y divide-white/5">
+                      {(selectedMod.recipes ?? []).length === 0 ? (
+                        <div className="p-8 text-center text-xs text-slate-500">
+                          No crafting recipes defined yet.
+                        </div>
+                      ) : (
+                        (selectedMod.recipes ?? []).map((r) => {
+                          const out = recipeLookup.get(r.outputRef);
+                          return (
+                            <div
+                              key={r.id}
+                              className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-white/[0.03]"
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="grid grid-cols-3 gap-0.5 p-1 rounded bg-[#0B0F17] border border-white/10 shrink-0">
+                                  {r.grid.map((cell, i) => {
+                                    const ing = cell ? recipeLookup.get(cell) : undefined;
+                                    return (
+                                      <div
+                                        key={i}
+                                        className="w-4 h-4 rounded-[2px] bg-[#161D2C] flex items-center justify-center"
+                                      >
+                                        {ing?.icon ? (
+                                          <img src={ing.icon} alt={ing.name} className="w-3.5 h-3.5 pixelated" />
+                                        ) : ing ? (
+                                          <span className="w-2.5 h-2.5 rounded-[1px]" style={{ backgroundColor: ing.color }} />
+                                        ) : null}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="text-xs font-semibold text-white truncate">{r.name}</div>
+                                  <div className="text-[11px] text-slate-400 tabular-nums truncate">
+                                    Output: {out?.name ?? r.outputName} ×{r.outputCount}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => startEditRecipe(r)}
+                                  className="p-1.5 rounded text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                                  title="Edit recipe"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => deleteRecipe(r.id)}
+                                  className="p-1.5 rounded text-rose-400 hover:text-rose-200 hover:bg-rose-500/20 cursor-pointer"
+                                  title="Delete recipe"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {activeTab === 'settings' && (
+                  <div className="max-w-2xl bg-[#111622] border border-white/10 rounded-lg p-6 space-y-5">
+                    <h2 className="text-sm font-semibold text-white pb-2 border-b border-white/10">
+                      Mod Pack Settings
+                    </h2>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className={labelCls}>Pack Name</label>
                         <input
-                          type="checkbox"
-                          checked={blockSolid}
-                          onChange={(e) => setBlockSolid(e.target.checked)}
+                          type="text"
+                          value={selectedMod.name}
+                          onChange={(e) =>
+                            updateSelectedMod((m) => ({ ...m, name: e.target.value.slice(0, 40) }))
+                          }
+                          onKeyDown={stopKey}
+                          className={inputCls}
                         />
-                        Solid
-                      </label>
-                      <label className="flex items-center gap-1.5 cursor-pointer">
+                      </div>
+                      <div>
+                        <label className={labelCls}>Author</label>
                         <input
-                          type="checkbox"
-                          checked={blockGlowing}
-                          onChange={(e) => setBlockGlowing(e.target.checked)}
+                          type="text"
+                          value={selectedMod.author}
+                          onChange={(e) =>
+                            updateSelectedMod((m) => ({ ...m, author: e.target.value.slice(0, 28) }))
+                          }
+                          onKeyDown={stopKey}
+                          className={inputCls}
                         />
-                        Glowing
-                      </label>
+                      </div>
+                      <div>
+                        <label className={labelCls}>Version</label>
+                        <input
+                          type="text"
+                          value={selectedMod.version}
+                          onChange={(e) =>
+                            updateSelectedMod((m) => ({ ...m, version: e.target.value.slice(0, 16) }))
+                          }
+                          onKeyDown={stopKey}
+                          className={`${inputCls} font-mono tabular-nums`}
+                        />
+                      </div>
+                      <div className="flex items-end">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleMod(selectedMod.id)}
+                          className={`w-full py-2 px-3 rounded-md text-xs font-medium border cursor-pointer ${
+                            selectedMod.enabled
+                              ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
+                              : 'bg-[#182030] border-white/10 text-slate-300'
+                          }`}
+                        >
+                          {selectedMod.enabled ? 'Pack Enabled in Game' : 'Pack Disabled'}
+                        </button>
+                      </div>
                     </div>
 
                     <div>
-                      <label className="block font-mono text-[10px] font-bold">
-                        Hardness: {blockHardness.toFixed(1)}
-                      </label>
-                      <input
-                        type="range"
-                        min={0.5}
-                        max={20}
-                        step={0.5}
-                        value={blockHardness}
-                        onChange={(e) => setBlockHardness(Number(e.target.value))}
-                        className="w-full"
+                      <label className={labelCls}>Description</label>
+                      <textarea
+                        rows={3}
+                        value={selectedMod.description}
+                        onChange={(e) =>
+                          updateSelectedMod((m) => ({ ...m, description: e.target.value.slice(0, 180) }))
+                        }
+                        onKeyDown={stopKey}
+                        className={inputCls}
                       />
                     </div>
 
-                    <button
-                      type="submit"
-                      className={`${mcBtn} w-full py-1.5 text-xs !bg-[#5E9C3C] !text-white`}
-                    >
-                      + Add Block
-                    </button>
-                  </form>
+                    <ModPixelPainter
+                      value={selectedMod.iconDataUrl ?? ''}
+                      baseColor="#F59E0B"
+                      onChange={(url) => updateSelectedMod((m) => ({ ...m, iconDataUrl: url || undefined }))}
+                      label="Mod Pack Icon (16×16)"
+                    />
 
-                  <div className="space-y-2">
-                    <h3 className="font-mono text-xs font-black uppercase text-[#222]">
-                      Saved Blocks
-                    </h3>
-                    {selectedMod.blocks.length === 0 ? (
-                      <div className="bg-[#A8A8A8] p-4 text-center font-mono text-xs text-[#444]">
-                        No blocks added yet.
-                      </div>
-                    ) : (
-                      selectedMod.blocks.map((blk) => (
-                        <div
-                          key={blk.id}
-                          className="flex items-center gap-2.5 bg-[#A8A8A8] p-2 border-t-2 border-l-2 border-[#555] border-b-2 border-r-2 border-b-[#FFF] border-r-[#FFF]"
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/10">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleDuplicateMod(selectedMod)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium bg-[#182030] hover:bg-[#222D42] text-slate-200 border border-white/10 cursor-pointer"
                         >
-                          <div
-                            className="flex h-10 w-10 shrink-0 items-center justify-center border border-[#333]"
-                            style={{ backgroundColor: blk.textureDataUrl ? '#8B8B8B' : blk.color }}
-                          >
-                            {blk.textureDataUrl ? (
-                              <img
-                                src={blk.textureDataUrl}
-                                alt=""
-                                className="h-8 w-8 object-cover [image-rendering:pixelated]"
-                              />
-                            ) : (
-                              <span className="font-mono text-[9px] font-bold text-white">BLK</span>
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1 font-mono text-[11px]">
-                            <div className="truncate font-black text-[#111]">{blk.name}</div>
-                            <div className="text-[#222]">
-                              {blk.solid ? 'Solid' : 'Passable'} •{' '}
-                              {blk.glowing ? 'Glowing' : 'Standard'} • H {blk.hardness}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteBlock(blk.id)}
-                            className={`${mcBtn} px-2 py-0.5 text-[10px] !bg-[#B33A3A] !text-white`}
-                          >
-                            X
-                          </button>
-                        </div>
-                      ))
-                    )}
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Duplicate Pack</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            downloadModPackFile(selectedMod);
+                            flash(`Exported "${selectedMod.name}.m2mod"`);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Export .m2mod</span>
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteMod(selectedMod.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium bg-rose-600/85 hover:bg-rose-500 text-white cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete Pack</span>
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            </>
           )}
-        </div>
-
-        <div className="border-t-2 border-[#555] bg-[#B4B4B4] px-3 py-1.5 font-mono text-[10px] text-[#333]">
-          Enabled mod items &amp; blocks appear inside your in-game Inventory under the &quot;Mods&quot; tab.
-        </div>
+        </main>
       </div>
+
+      {/* Toast */}
+      {toast && (
+        <div
+          className={`fixed bottom-4 right-4 z-[60] px-3.5 py-2 rounded-md border text-xs font-medium shadow-lg ${
+            toast.tone === 'err'
+              ? 'bg-rose-950/95 border-rose-400/60 text-rose-200'
+              : 'bg-[#141E2E]/95 border-emerald-400/50 text-emerald-200'
+          }`}
+        >
+          {toast.msg}
+        </div>
+      )}
     </div>
   );
 };

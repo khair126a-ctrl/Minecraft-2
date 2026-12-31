@@ -1,6 +1,14 @@
-import { BlockId, ItemId } from './types';
+import { ArmorSlotKind, BlockId, ItemId } from './types';
 
-export type CustomModItemKind = 'sword' | 'pickaxe' | 'axe' | 'shovel' | 'food' | 'item';
+export type CustomModItemKind =
+  | 'sword'
+  | 'pickaxe'
+  | 'axe'
+  | 'shovel'
+  | 'armor'
+  | 'bow'
+  | 'food'
+  | 'item';
 
 export interface CustomModBlock {
   id: string;
@@ -24,8 +32,21 @@ export interface CustomModItem {
   speedMultiplier: number;
   hungerRestore: number;
   healthRestore: number;
+  armorSlot?: ArmorSlotKind;
+  defense?: number;
+  rangedPower?: number;
   description: string;
   proxyItemId: ItemId; // real item slot backing in inventory/world
+}
+
+export interface CustomModRecipe {
+  id: string;
+  name: string;
+  /** 9-slot 3×3 crafting grid; each slot is empty string, core ItemId, or "mod:<id>" */
+  grid: string[];
+  outputRef: string; // "mod:<id>" or core ItemId
+  outputName: string;
+  outputCount: number;
 }
 
 export interface UserMod {
@@ -34,11 +55,19 @@ export interface UserMod {
   author: string;
   description: string;
   version: string;
+  iconDataUrl?: string;
   enabled: boolean;
   createdAt: number;
   updatedAt: number;
   blocks: CustomModBlock[];
   items: CustomModItem[];
+  recipes?: CustomModRecipe[];
+}
+
+export interface M2modPackFile {
+  format: 'm2mod';
+  version: 1;
+  mod: UserMod;
 }
 
 const MODS_KEY = 'minecraft2_user_mods_v1';
@@ -47,13 +76,34 @@ export function makeModId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
+function normalizeMod(raw: unknown): UserMod | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const m = raw as Partial<UserMod>;
+  if (typeof m.id !== 'string' || typeof m.name !== 'string' || !m.name.trim()) return null;
+  const now = Date.now();
+  return {
+    id: m.id,
+    name: m.name.slice(0, 40),
+    author: typeof m.author === 'string' && m.author.trim() ? m.author.slice(0, 28) : 'Player',
+    description: typeof m.description === 'string' ? m.description.slice(0, 180) : '',
+    version: typeof m.version === 'string' && m.version.trim() ? m.version.slice(0, 16) : '1.0.0',
+    iconDataUrl: typeof m.iconDataUrl === 'string' ? m.iconDataUrl : undefined,
+    enabled: Boolean(m.enabled ?? true),
+    createdAt: typeof m.createdAt === 'number' ? m.createdAt : now,
+    updatedAt: typeof m.updatedAt === 'number' ? m.updatedAt : now,
+    blocks: Array.isArray(m.blocks) ? m.blocks : [],
+    items: Array.isArray(m.items) ? m.items : [],
+    recipes: Array.isArray(m.recipes) ? m.recipes : [],
+  };
+}
+
 export function loadUserMods(): UserMod[] {
   try {
     const raw = localStorage.getItem(MODS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((m): m is UserMod => Boolean(m && typeof m.id === 'string' && typeof m.name === 'string'));
+    return parsed.map(normalizeMod).filter((m): m is UserMod => Boolean(m));
   } catch {
     return [];
   }
@@ -69,7 +119,10 @@ export function saveUserMods(mods: UserMod[]): boolean {
   }
 }
 
-export function getProxyItemForModKind(kind: CustomModItemKind): ItemId {
+export function getProxyItemForModKind(
+  kind: CustomModItemKind,
+  armorSlot?: ArmorSlotKind
+): ItemId {
   switch (kind) {
     case 'sword':
       return 'diamond_sword';
@@ -79,6 +132,13 @@ export function getProxyItemForModKind(kind: CustomModItemKind): ItemId {
       return 'diamond_axe';
     case 'shovel':
       return 'diamond_shovel';
+    case 'armor':
+      if (armorSlot === 'helmet') return 'diamond_helmet';
+      if (armorSlot === 'leggings') return 'diamond_leggings';
+      if (armorSlot === 'boots') return 'diamond_boots';
+      return 'diamond_chestplate';
+    case 'bow':
+      return 'iron_sword';
     case 'food':
       return 'apple';
     case 'item':
@@ -117,6 +177,46 @@ export function downscaleTextureDataUrl(file: File, maxSize = 64): Promise<strin
     };
     reader.readAsDataURL(file);
   });
+}
+
+export function serializeModPack(mod: UserMod): string {
+  const payload: M2modPackFile = {
+    format: 'm2mod',
+    version: 1,
+    mod,
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+export function parseModPackJson(text: string): { ok: true; mod: UserMod } | { ok: false; error: string } {
+  try {
+    const parsed = JSON.parse(text);
+    const rawMod = parsed?.format === 'm2mod' && parsed?.mod ? parsed.mod : parsed;
+    const mod = normalizeMod(rawMod);
+    if (!mod) return { ok: false, error: 'Invalid .m2mod file: mod name or structure missing.' };
+    // Assign a fresh ID on import so importing never overwrites an existing pack accidentally
+    const fresh: UserMod = {
+      ...mod,
+      id: makeModId('mod'),
+      updatedAt: Date.now(),
+    };
+    return { ok: true, mod: fresh };
+  } catch {
+    return { ok: false, error: 'Could not read .m2mod file. Make sure it is valid JSON.' };
+  }
+}
+
+export function downloadModPackFile(mod: UserMod): void {
+  const safeName = mod.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'mod-pack';
+  const blob = new Blob([serializeModPack(mod)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${safeName}.m2mod`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function getEnabledModItems(): Array<{ modName: string; item: CustomModItem }> {

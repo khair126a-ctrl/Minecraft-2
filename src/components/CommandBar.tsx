@@ -554,13 +554,15 @@ export const CommandBar: React.FC<CommandBarProps> = ({
                 e.preventDefault();
                 e.stopPropagation();
                 onClose();
+                return;
               }
+              e.stopPropagation();
             }}
             placeholder="Try /creative, /survival, /give, /tp, /fly..."
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
-            className="flex-1 bg-transparent text-sm font-mono text-[#F4F1EA] placeholder-[#7B8494] focus:outline-none"
+            className="flex-1 bg-transparent text-sm font-mono text-[#F4F1EA] placeholder-[#7B8494] select-text focus:outline-none"
           />
           {!trimmed && (
             <button

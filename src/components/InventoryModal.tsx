@@ -1,11 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, PackagePlus, Sparkles, X } from 'lucide-react';
-import {
-  CATALOG_CATEGORIES,
-  CatalogCategory,
-  getCatalogIconDataUrl,
-  getFullCatalog,
-} from '../game/catalog';
 import { getEnabledModBlocks, getEnabledModItems } from '../game/modStorage';
 import { getItemIconDataUrl } from '../game/textures';
 import {
@@ -87,12 +81,8 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
     hud.isCreative ? 'creative' : 'none'
   );
   const [creativeQuery, setCreativeQuery] = useState('');
-  const [creativeCategory, setCreativeCategory] = useState<CatalogCategory>('All');
-  const [creativePage, setCreativePage] = useState(0);
-  const [creativeTab, setCreativeTab] = useState<'core' | 'all4k'>('all4k');
-
   const creativeItems = useMemo(() => {
-    if (!hud.isCreative || creativeTab !== 'core') return [];
+    if (!hud.isCreative) return [];
     const q = creativeQuery.trim().toLowerCase();
     return ALL_ITEM_IDS.filter((id) => {
       if (!q) return true;
@@ -103,27 +93,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
         def.category.toLowerCase().includes(q)
       );
     });
-  }, [hud.isCreative, creativeQuery, creativeTab]);
-
-  const fullCatalog = useMemo(() => (hud.isCreative ? getFullCatalog() : []), [hud.isCreative]);
-  const filteredCatalog = useMemo(() => {
-    if (!hud.isCreative || creativeTab !== 'all4k') return [];
-    const q = creativeQuery.trim().toLowerCase();
-    return fullCatalog.filter((entry) => {
-      if (creativeCategory !== 'All' && entry.category !== creativeCategory) return false;
-      if (!q) return true;
-      return (
-        entry.name.toLowerCase().includes(q) ||
-        entry.category.toLowerCase().includes(q) ||
-        entry.id.includes(q)
-      );
-    });
-  }, [hud.isCreative, creativeTab, fullCatalog, creativeCategory, creativeQuery]);
-
-  const pageSize = 40;
-  const totalPages = Math.max(1, Math.ceil(filteredCatalog.length / pageSize));
-  const safePage = Math.min(creativePage, totalPages - 1);
-  const visibleCatalogPage = filteredCatalog.slice(safePage * pageSize, (safePage + 1) * pageSize);
+  }, [hud.isCreative, creativeQuery]);
 
   const modItems = useMemo(() => getEnabledModItems(), []);
   const modBlocks = useMemo(() => getEnabledModBlocks(), []);
@@ -214,7 +184,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
           <div className="flex max-h-[240px] w-full flex-col bg-[#C6C6C6] text-[#1E1E1E] border-t-[3px] border-l-[3px] border-t-[#FFF] border-l-[#FFF] border-b-[3px] border-r-[3px] border-b-[#555] border-r-[#555] outline outline-2 outline-[#141414] p-2.5 @xl:max-h-[430px] @xl:w-72">
             <div className="mb-1.5 flex items-center justify-between border-b-2 border-[#555] pb-1">
               <span className="font-mono text-xs font-black">
-                Creative ({creativeTab === 'all4k' ? `${fullCatalog.length}+` : ALL_ITEM_IDS.length})
+                Creative ({ALL_ITEM_IDS.length})
               </span>
               <button
                 type="button"
@@ -224,123 +194,36 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
-            <div className="mb-1.5 grid grid-cols-2 gap-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setCreativeTab('all4k');
-                  setCreativePage(0);
-                }}
-                className={`py-0.5 font-mono text-[10px] font-bold border cursor-pointer ${
-                  creativeTab === 'all4k'
-                    ? 'bg-[#5E9C3C] text-white border-[#2F5919]'
-                    : 'bg-[#9E9E9E] text-[#1E1E1E] border-[#555]'
-                }`}
-              >
-                4,000+ Pack ({fullCatalog.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setCreativeTab('core');
-                  setCreativePage(0);
-                }}
-                className={`py-0.5 font-mono text-[10px] font-bold border cursor-pointer ${
-                  creativeTab === 'core'
-                    ? 'bg-[#5E9C3C] text-white border-[#2F5919]'
-                    : 'bg-[#9E9E9E] text-[#1E1E1E] border-[#555]'
-                }`}
-              >
-                Core ({ALL_ITEM_IDS.length})
-              </button>
-            </div>
             <input
               type="text"
               value={creativeQuery}
-              onChange={(e) => {
-                setCreativeQuery(e.target.value);
-                setCreativePage(0);
-              }}
-              placeholder="Search 4,200+ items & blocks..."
-              className="mb-1.5 w-full bg-[#8B8B8B] px-2 py-1 font-mono text-[11px] text-white placeholder-[#E5E5E5] border-t border-l border-t-[#373737] border-l-[#373737] border-b border-r border-b-[#FFF] border-r-[#FFF] focus:outline-none"
+              onChange={(e) => setCreativeQuery(e.target.value)}
+              placeholder="Search items & blocks..."
+              className="mb-1.5 w-full bg-[#8B8B8B] px-2 py-1 font-mono text-[11px] text-white placeholder-[#E5E5E5] select-text border-t border-l border-t-[#373737] border-l-[#373737] border-b border-r border-b-[#FFF] border-r-[#FFF] focus:outline-none"
             />
-            {creativeTab === 'all4k' && (
-              <div className="mb-1.5 flex gap-1 overflow-x-auto pb-0.5">
-                {CATALOG_CATEGORIES.map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => {
-                      setCreativeCategory(cat);
-                      setCreativePage(0);
-                    }}
-                    className={`shrink-0 px-1.5 py-0.5 font-mono text-[9px] font-bold border cursor-pointer ${
-                      creativeCategory === cat
-                        ? 'bg-[#3C85FF] text-white border-[#1E4B9E]'
-                        : 'bg-[#A8A8A8] text-[#1E1E1E] border-[#555]'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                ))}
-              </div>
-            )}
             <div className="flex-1 overflow-y-auto grid grid-cols-5 gap-1 pr-0.5 content-start">
-              {creativeTab === 'core'
-                ? creativeItems.map((id) => {
-                    const def = ITEM_DEFS[id];
-                    const icon = getItemIconDataUrl(id);
-                    const qty = def.maxStack === 1 ? 1 : 64;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => onGiveItem?.(id, qty)}
-                        title={`${def.name} (x${qty})`}
-                        className="flex aspect-square items-center justify-center bg-[#8B8B8B] hover:bg-[#A6A6A6] border-t border-l border-t-[#373737] border-l-[#373737] border-b border-r border-b-[#FFF] border-r-[#FFF] cursor-pointer"
-                      >
-                        <img src={icon} alt={def.name} className="w-6 h-6 pixelated" />
-                      </button>
-                    );
-                  })
-                : visibleCatalogPage.map((entry) => {
-                    const icon = getCatalogIconDataUrl(entry);
-                    return (
-                      <button
-                        key={entry.id}
-                        type="button"
-                        onClick={() => onGiveItem?.(entry.proxyItemId, entry.maxStack)}
-                        title={`${entry.name} [${entry.category}] (x${entry.maxStack})`}
-                        className="flex aspect-square items-center justify-center bg-[#8B8B8B] hover:bg-[#A6A6A6] border-t border-l border-t-[#373737] border-l-[#373737] border-b border-r border-b-[#FFF] border-r-[#FFF] cursor-pointer"
-                      >
-                        <img src={icon} alt={entry.name} className="w-6 h-6 pixelated" />
-                      </button>
-                    );
-                  })}
+              {creativeItems.map((id) => {
+                const def = ITEM_DEFS[id];
+                const icon = getItemIconDataUrl(id);
+                const qty = def.maxStack === 1 ? 1 : 64;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => onGiveItem?.(id, qty)}
+                    title={`${def.name} (x${qty})`}
+                    className="flex aspect-square items-center justify-center bg-[#8B8B8B] hover:bg-[#A6A6A6] border-t border-l border-t-[#373737] border-l-[#373737] border-b border-r border-b-[#FFF] border-r-[#FFF] cursor-pointer"
+                  >
+                    <img src={icon} alt={def.name} className="w-6 h-6 pixelated" />
+                  </button>
+                );
+              })}
+              {creativeItems.length === 0 && (
+                <div className="col-span-5 py-6 text-center font-mono text-[10px] text-[#444]">
+                  No matching items.
+                </div>
+              )}
             </div>
-            {creativeTab === 'all4k' && (
-              <div className="mt-1.5 flex items-center justify-between gap-1 border-t border-[#555] pt-1 font-mono text-[10px]">
-                <button
-                  type="button"
-                  disabled={safePage <= 0}
-                  onClick={() => setCreativePage((p) => Math.max(0, p - 1))}
-                  className="px-2 py-0.5 bg-[#A8A8A8] border border-[#555] disabled:opacity-40 cursor-pointer"
-                >
-                  Prev
-                </button>
-                <span className="tabular-nums font-bold">
-                  {safePage + 1}/{totalPages} ({filteredCatalog.length})
-                </span>
-                <button
-                  type="button"
-                  disabled={safePage >= totalPages - 1}
-                  onClick={() => setCreativePage((p) => Math.min(totalPages - 1, p + 1))}
-                  className="px-2 py-0.5 bg-[#A8A8A8] border border-[#555] disabled:opacity-40 cursor-pointer"
-                >
-                  Next
-                </button>
-              </div>
-            )}
           </div>
         )}
 

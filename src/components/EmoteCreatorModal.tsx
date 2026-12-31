@@ -46,7 +46,6 @@ import {
   BbsGizmoMode,
   DEFAULT_BONE_POSE,
 } from '../game/bbsTypes';
-import { CATALOG_CATEGORIES, CatalogCategory, CatalogEntry, getCatalogIconDataUrl, getFullCatalog } from '../game/catalog';
 import {
   cloneBonePose,
   createBlankEmote,
@@ -153,10 +152,8 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
   const [selectedBone, setSelectedBone] = useState<BbsBoneId>('rightArm');
   const [selectedPropId, setSelectedPropId] = useState<string | null>(null);
   const [sideTab, setSideTab] = useState<'bones' | 'props' | 'library'>('bones');
-  const [propSourceTab, setPropSourceTab] = useState<'blocks' | 'items' | 'catalog'>('blocks');
+  const [propSourceTab, setPropSourceTab] = useState<'blocks' | 'items'>('blocks');
   const [propSearch, setPropSearch] = useState('');
-  const [catalogCategory, setCatalogCategory] = useState<CatalogCategory>('All');
-  const [catalogPage, setCatalogPage] = useState(0);
   const [freeCam, setFreeCam] = useState(false);
   const [camDragTool, setCamDragTool] = useState<'orbit' | 'pan'>('orbit');
   const [currentPose, setCurrentPose] = useState<BbsBonePose>(() => cloneBonePose(DEFAULT_BONE_POSE));
@@ -257,24 +254,6 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
     showToast('Redid change');
   };
 
-  const CATALOG_PAGE_SIZE = 48;
-  const fullCatalogFiltered = useMemo(() => {
-    const q = propSearch.trim().toLowerCase();
-    const all = getFullCatalog();
-    return all.filter((c) => {
-      if (catalogCategory !== 'All' && c.category !== catalogCategory) return false;
-      if (!q) return true;
-      return c.name.toLowerCase().includes(q) || c.category.toLowerCase().includes(q);
-    });
-  }, [propSearch, catalogCategory]);
-
-  const catalogTotalPages = Math.max(1, Math.ceil(fullCatalogFiltered.length / CATALOG_PAGE_SIZE));
-  const safeCatalogPage = Math.min(catalogPage, catalogTotalPages - 1);
-  const catalogPageItems = useMemo(
-    () => fullCatalogFiltered.slice(safeCatalogPage * CATALOG_PAGE_SIZE, (safeCatalogPage + 1) * CATALOG_PAGE_SIZE),
-    [fullCatalogFiltered, safeCatalogPage]
-  );
-
   const filteredBlocks = useMemo(() => {
     const q = propSearch.trim().toLowerCase();
     if (!q) return BBS_PROP_BLOCK_PRESETS;
@@ -344,10 +323,6 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
     if (p.blockId !== undefined) {
       const drop = BLOCK_DEFS[p.blockId]?.dropItem;
       if (drop) return getItemIconDataUrl(drop);
-    }
-    if (p.catalogId) {
-      const match = getFullCatalog().find((c) => c.id === p.catalogId);
-      if (match) return getCatalogIconDataUrl(match);
     }
     return null;
   }, []);
@@ -596,7 +571,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
 
     const onKeyDown = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
       if (e.code === 'Space') {
         e.preventDefault();
         if (freeCamRef.current) {
@@ -606,6 +581,11 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
           playingRef.current = next;
           setPlaying(next);
         }
+        return;
+      }
+      if ((e.code === 'Delete' || e.code === 'Backspace') && selectedPropIdRef.current) {
+        e.preventDefault();
+        deletePropByIdRef.current(selectedPropIdRef.current);
         return;
       }
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
@@ -992,6 +972,44 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
     showToast('Keyframe deleted');
   };
 
+  const deletePropById = (propId: string) => {
+    const target = emoteRef.current.props.find((p) => p.id === propId);
+    if (!target) return;
+    pushUndo(emoteRef.current);
+
+    const mesh = propMeshMapRef.current.get(propId);
+    const tc = transformCtrlRef.current;
+    if (tc && mesh && tc.object === mesh) {
+      tc.detach();
+    }
+    if (mesh) {
+      mesh.parent?.remove(mesh);
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+      propMeshMapRef.current.delete(propId);
+    }
+    const tex = propTexMapRef.current.get(propId);
+    if (tex) {
+      tex.dispose();
+      propTexMapRef.current.delete(propId);
+    }
+
+    const nextProps = emoteRef.current.props.filter((x) => x.id !== propId);
+    const nextEmote: M2eEmote = { ...emoteRef.current, props: nextProps };
+    emoteRef.current = nextEmote;
+    setEmote(nextEmote);
+
+    if (selectedPropIdRef.current === propId) {
+      const fallbackId = nextProps.length > 0 ? nextProps[nextProps.length - 1].id : null;
+      selectedPropIdRef.current = fallbackId;
+      setSelectedPropId(fallbackId);
+    }
+    updateGizmoAttachment();
+    showToast(`Deleted prop: ${target.name}`);
+  };
+  const deletePropByIdRef = useRef(deletePropById);
+  deletePropByIdRef.current = deletePropById;
+
   const onPadGripDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
     e.preventDefault();
@@ -1104,12 +1122,6 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
     showToast(`Added prop: ${name}`);
   };
 
-  const addCatalogProp = (entry: CatalogEntry) => {
-    addProp(entry.name, entry.kind === 'block' ? 'block' : 'item', entry.color, {
-      catalogId: entry.id,
-    });
-  };
-
   const bindPad = (fwd: number, right: number, up: number) => ({
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
       e.stopPropagation();
@@ -1205,8 +1217,9 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                 setEmote((prev) => ({ ...prev, name: e.target.value }));
                 if (nameError && e.target.value.trim()) setNameError(null);
               }}
+              onKeyDown={(e) => e.stopPropagation()}
               placeholder="Emote name *"
-              className={`px-2 py-1 text-xs font-semibold rounded-lg bg-[#090C12] border outline-none w-32 sm:w-44 transition-colors ${
+              className={`px-2 py-1 text-xs font-semibold rounded-lg bg-[#090C12] border outline-none w-32 sm:w-44 select-text transition-colors ${
                 nameError
                   ? 'border-rose-500 text-rose-200 placeholder-rose-400/70'
                   : 'border-white/15 focus:border-amber-400 text-white'
@@ -1740,16 +1753,13 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                           type="button"
                           onClick={(ev) => {
                             ev.stopPropagation();
-                            pushUndo(emote);
-                            setEmote((prev) => ({
-                              ...prev,
-                              props: prev.props.filter((x) => x.id !== p.id),
-                            }));
-                            if (selectedPropId === p.id) setSelectedPropId(null);
+                            deletePropById(p.id);
                           }}
-                          className="p-1 text-rose-400 hover:text-rose-200 cursor-pointer"
+                          title={`Delete ${p.name}`}
+                          className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md bg-rose-600/85 hover:bg-rose-500 text-white text-[10px] font-bold cursor-pointer shrink-0"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-3 h-3" />
+                          <span>Delete</span>
                         </button>
                       </div>
                     ))}
@@ -1757,8 +1767,19 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                 )}
 
                 {selectedProp && (
-                  <div className="p-3 rounded-2xl bg-[#131823] border border-sky-400/35 space-y-2">
-                    <div className="text-[11px] font-bold text-sky-300">Attach Prop to Bone</div>
+                  <div className="p-2.5 rounded-xl bg-[#131823] border border-sky-400/35 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-sky-300 truncate">{selectedProp.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => deletePropById(selectedProp.id)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Delete Prop</span>
+                      </button>
+                    </div>
+                    <div className="text-[10px] font-semibold text-slate-400">Attach Prop to Bone</div>
                     <select
                       value={selectedProp.parentBone}
                       onChange={(e) => {
@@ -1768,7 +1789,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                           props: prev.props.map((p) => (p.id === selectedProp.id ? { ...p, parentBone: bone } : p)),
                         }));
                       }}
-                      className="w-full px-2.5 py-2 text-xs font-semibold rounded-xl bg-[#090C12] border border-white/15"
+                      className="w-full px-2 py-1.5 text-xs font-semibold rounded-lg bg-[#090C12] border border-white/15 select-text"
                     >
                       {ATTACH_BONES.map((b) => (
                         <option key={b.id} value={b.id}>{b.label}</option>
@@ -1782,56 +1803,29 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                   <input
                     type="text"
                     value={propSearch}
-                    onChange={(e) => {
-                      setPropSearch(e.target.value);
-                      setCatalogPage(0);
-                    }}
-                    placeholder="Search all 4,200+ items..."
-                    className="w-full pl-8 pr-2 py-1.5 text-[11px] rounded-lg bg-[#090C12] border border-white/15 focus:border-sky-400 outline-none"
+                    onChange={(e) => setPropSearch(e.target.value)}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    placeholder="Search blocks & items..."
+                    className="w-full pl-8 pr-2 py-1.5 text-[11px] rounded-lg bg-[#090C12] border border-white/15 focus:border-sky-400 select-text outline-none"
                   />
                 </div>
 
-                <div className="grid grid-cols-3 gap-1">
-                  {(['blocks', 'items', 'catalog'] as const).map((st) => (
+                <div className="grid grid-cols-2 gap-1">
+                  {(['blocks', 'items'] as const).map((st) => (
                     <button
                       key={st}
                       type="button"
-                      onClick={() => {
-                        setPropSourceTab(st);
-                        setCatalogPage(0);
-                      }}
+                      onClick={() => setPropSourceTab(st)}
                       className={`py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
                         propSourceTab === st
                           ? 'bg-sky-500/85 border-sky-300 text-white'
                           : 'bg-[#161C28] border-white/10 text-slate-300'
                       }`}
                     >
-                      {st === 'blocks' ? 'Blocks' : st === 'items' ? 'Items' : `All (${getFullCatalog().length})`}
+                      {st === 'blocks' ? 'Blocks' : 'Items'}
                     </button>
                   ))}
                 </div>
-
-                {propSourceTab === 'catalog' && (
-                  <div className="flex gap-1 overflow-x-auto pb-0.5">
-                    {CATALOG_CATEGORIES.map((cat) => (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => {
-                          setCatalogCategory(cat);
-                          setCatalogPage(0);
-                        }}
-                        className={`shrink-0 px-1.5 py-0.5 rounded-md text-[9px] font-bold border cursor-pointer ${
-                          catalogCategory === cat
-                            ? 'bg-amber-400/90 border-amber-200 text-slate-950'
-                            : 'bg-[#161C28] border-white/10 text-slate-300'
-                        }`}
-                      >
-                        {cat}
-                      </button>
-                    ))}
-                  </div>
-                )}
 
                 <div className="grid grid-cols-2 gap-1 max-h-56 overflow-y-auto pr-0.5">
                   {propSourceTab === 'blocks' &&
@@ -1887,48 +1881,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                         <span className="truncate">{it.label}</span>
                       </button>
                     ))}
-                  {propSourceTab === 'catalog' &&
-                    catalogPageItems.map((c) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => addCatalogProp(c)}
-                        title={`${c.name} [${c.category}]`}
-                        className="flex items-center gap-1.5 px-1.5 py-1.5 rounded-lg text-left text-[10px] font-semibold bg-[#161C28] border border-white/10 hover:bg-[#232D42] truncate cursor-pointer"
-                      >
-                        <img
-                          src={getCatalogIconDataUrl(c)}
-                          alt={c.name}
-                          className="w-5 h-5 pixelated shrink-0"
-                        />
-                        <span className="truncate">{c.name}</span>
-                      </button>
-                    ))}
                 </div>
-
-                {propSourceTab === 'catalog' && (
-                  <div className="flex items-center justify-between gap-1 pt-1 border-t border-white/10 text-[10px]">
-                    <button
-                      type="button"
-                      disabled={safeCatalogPage <= 0}
-                      onClick={() => setCatalogPage((p) => Math.max(0, p - 1))}
-                      className="px-2 py-0.5 rounded-md bg-[#1A202D] border border-white/10 disabled:opacity-35 cursor-pointer"
-                    >
-                      Prev
-                    </button>
-                    <span className="font-mono text-slate-300 tabular-nums">
-                      {safeCatalogPage + 1}/{catalogTotalPages} ({fullCatalogFiltered.length})
-                    </span>
-                    <button
-                      type="button"
-                      disabled={safeCatalogPage >= catalogTotalPages - 1}
-                      onClick={() => setCatalogPage((p) => Math.min(catalogTotalPages - 1, p + 1))}
-                      className="px-2 py-0.5 rounded-md bg-[#1A202D] border border-white/10 disabled:opacity-35 cursor-pointer"
-                    >
-                      Next
-                    </button>
-                  </div>
-                )}
               </>
             )}
 
@@ -2116,10 +2069,19 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
           </div>
 
           {selectedProp && (
-            <div className="relative h-5 flex items-center rounded-md bg-[#0B0F17] border border-sky-500/20 px-2">
+            <div className="relative h-5 flex items-center justify-between rounded-md bg-[#0B0F17] border border-sky-500/20 px-2">
               <span className="pointer-events-none text-[9px] font-bold text-sky-300 uppercase tracking-wider truncate z-10">
                 {selectedProp.name} ({selectedProp.keyframes.length})
               </span>
+              <button
+                type="button"
+                onClick={() => deletePropById(selectedProp.id)}
+                className="relative z-30 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-600/85 hover:bg-rose-500 text-white text-[9px] font-bold cursor-pointer"
+                title={`Delete prop ${selectedProp.name}`}
+              >
+                <Trash2 className="w-2.5 h-2.5" />
+                <span>Delete Prop</span>
+              </button>
               {selectedProp.keyframes.map((kf) => {
                 const pct = Math.max(0, Math.min(100, (kf.time / Math.max(0.5, emote.duration)) * 100));
                 return (

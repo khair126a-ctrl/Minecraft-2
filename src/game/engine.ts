@@ -32,7 +32,6 @@ import {
 } from './storage';
 import { CHARACTER_SCALE, SteveCharacterRig } from './steve';
 import { loadActiveSkinModel, M2sSkinModelBundle } from './skinModelTypes';
-import { getCatalogIconDataUrl, getFullCatalog } from './catalog';
 import {
   createCrackTextures,
   createVoxelPbrAtlases,
@@ -1579,6 +1578,16 @@ export class VoxelGameEngine {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
     if (this.commandBarOpen) return;
     this.keys.add(e.code);
 
@@ -2400,9 +2409,6 @@ export class VoxelGameEngine {
         else if (p.blockId !== undefined) {
           const drop = BLOCK_DEFS[p.blockId]?.dropItem;
           if (drop) iconUrl = getItemIconDataUrl(drop);
-        } else if (p.catalogId) {
-          const entry = getFullCatalog().find((c) => c.id === p.catalogId);
-          if (entry) iconUrl = getCatalogIconDataUrl(entry);
         }
         if (iconUrl) {
           const img = new Image();
