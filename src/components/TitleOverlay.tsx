@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
 import {
+  Blocks,
   Check,
   Maximize2,
   Pencil,
   RefreshCw,
+  Shirt,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -256,53 +259,113 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
           {creatorHubOpen && (
             <div
-              className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+              className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#06080D]/80 backdrop-blur-md p-4"
               onClick={() => setCreatorHubOpen(false)}
             >
               <div
-                className="w-full max-w-xs bg-[#C6C6C6] p-4 border-t-[4px] border-l-[4px] border-t-white border-l-white border-b-[4px] border-r-[4px] border-b-[#555] border-r-[#555] shadow-[0_0_0_3px_#141414] flex flex-col gap-2.5"
+                className="relative w-full max-w-md rounded-3xl bg-[#0D111A]/95 border border-white/12 shadow-[0_24px_80px_rgba(0,0,0,0.75)] p-5 text-slate-100 overflow-hidden"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="font-mono font-black text-base uppercase text-[#1E1E1E]">Creator Hub</span>
+                <div className="pointer-events-none absolute -top-24 -right-24 w-52 h-52 rounded-full bg-amber-500/15 blur-3xl" />
+                <div className="pointer-events-none absolute -bottom-24 -left-24 w-52 h-52 rounded-full bg-sky-500/15 blur-3xl" />
+
+                <div className="relative flex items-center justify-between mb-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-amber-400/25 to-orange-500/25 border border-amber-400/40 flex items-center justify-center">
+                      <Sparkles className="w-5 h-5 text-amber-300" />
+                    </div>
+                    <div>
+                      <h2 className="text-lg font-black tracking-tight text-white leading-tight">
+                        Creator Studio
+                      </h2>
+                      <p className="text-[11px] font-medium text-slate-400">
+                        Build mods, 3D skins &amp; custom emotes
+                      </p>
+                    </div>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setCreatorHubOpen(false)}
-                    className="p-1 bg-[#AEAEAE] hover:bg-[#D8D8D8] border border-[#1E1E1E] cursor-pointer"
+                    className="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/12 border border-white/10 flex items-center justify-center text-slate-300 hover:text-white cursor-pointer transition-colors"
+                    title="Close Creator Studio"
                   >
-                    <X className="w-4 h-4 text-[#1E1E1E]" />
+                    <X className="w-4 h-4" />
                   </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCreatorHubOpen(false);
-                    onOpenModCreator();
-                  }}
-                  className={MC_BUTTON_CLASS}
-                >
-                  Mod Creator
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCreatorHubOpen(false);
-                    onOpenSkinEditor();
-                  }}
-                  className={MC_BUTTON_CLASS}
-                >
-                  Skin Creator
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCreatorHubOpen(false);
-                    onOpenEmoteCreator();
-                  }}
-                  className={`${MC_BUTTON_CLASS} !bg-[#B9E2AD] hover:!bg-[#CCF0C2]`}
-                >
-                  Emote Creator
-                </button>
+
+                <div className="relative flex flex-col gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreatorHubOpen(false);
+                      onOpenEmoteCreator();
+                    }}
+                    className="group flex items-center gap-4 w-full text-left p-4 rounded-2xl bg-gradient-to-r from-emerald-500/15 via-[#131C22] to-[#111622] hover:from-emerald-500/25 hover:to-[#182230] border border-emerald-400/35 hover:border-emerald-300/70 transition-all cursor-pointer shadow-lg"
+                  >
+                    <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                      <Sparkles className="w-6 h-6 text-emerald-300" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-black text-white">Emote Creator</span>
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+                          .m2e
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Animate bones, attach props &amp; apply to the wheel
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreatorHubOpen(false);
+                      onOpenSkinEditor();
+                    }}
+                    className="group flex items-center gap-4 w-full text-left p-4 rounded-2xl bg-gradient-to-r from-sky-500/12 via-[#131926] to-[#111622] hover:from-sky-500/22 hover:to-[#182132] border border-sky-400/30 hover:border-sky-300/65 transition-all cursor-pointer shadow-lg"
+                  >
+                    <div className="w-12 h-12 rounded-2xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                      <Shirt className="w-6 h-6 text-sky-300" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-black text-white">Skin &amp; Model Editor</span>
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/30">
+                          .m2s
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Sculpt cubes, pyramids, armor layers &amp; paint skins
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreatorHubOpen(false);
+                      onOpenModCreator();
+                    }}
+                    className="group flex items-center gap-4 w-full text-left p-4 rounded-2xl bg-gradient-to-r from-amber-500/12 via-[#181720] to-[#111622] hover:from-amber-500/22 hover:to-[#201D29] border border-amber-400/30 hover:border-amber-300/65 transition-all cursor-pointer shadow-lg"
+                  >
+                    <div className="w-12 h-12 rounded-2xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                      <Blocks className="w-6 h-6 text-amber-300" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-black text-white">Mod Creator</span>
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">
+                          Blocks
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Design custom blocks, swords, textures &amp; stats
+                      </p>
+                    </div>
+                  </button>
+                </div>
               </div>
             </div>
           )}

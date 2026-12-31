@@ -13,6 +13,7 @@ import {
   Play,
   Shield,
   SlidersHorizontal,
+  Smile,
   Sun,
   Terminal,
   Volume2,
@@ -26,9 +27,11 @@ interface GameHudProps {
   touchControlsEnabled: boolean;
   compactHeight: boolean;
   showPovButton: boolean;
+  showEmoteButton: boolean;
   bbsPlaying: boolean;
   bbsHasProjects: boolean;
   onCyclePov: () => void;
+  onOpenEmotes: () => void;
   onToggleTouchControls: () => void;
   onOpenSettings: () => void;
   onOpenCommandBar: () => void;
@@ -46,9 +49,11 @@ export const GameHud: React.FC<GameHudProps> = ({
   touchControlsEnabled,
   compactHeight,
   showPovButton,
+  showEmoteButton,
   bbsPlaying,
   bbsHasProjects,
   onCyclePov,
+  onOpenEmotes,
   onToggleTouchControls,
   onOpenSettings,
   onOpenCommandBar,
@@ -236,6 +241,18 @@ export const GameHud: React.FC<GameHudProps> = ({
                     ? '3P'
                     : 'Front'}
               </span>
+            </button>
+          )}
+
+          {showEmoteButton && (
+            <button
+              type="button"
+              onClick={onOpenEmotes}
+              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer transition-colors bg-[#2C2514]/92 hover:bg-[#3F341A] border-[#F5D76E]/80 text-[#FFE894]"
+              title="Open Emote Wheel (B)"
+            >
+              <Smile className="w-4 h-4" />
+              <span className="hidden @xl:inline">Emote</span>
             </button>
           )}
 

@@ -287,6 +287,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               </div>
 
+              {/* Emote HUD Button */}
+              <div className="flex items-center justify-between p-3 rounded-lg bg-[#101318] border border-[#2B313D]">
+                <div>
+                  <div className="text-xs font-semibold text-[#E4E8EE]">Emote Button</div>
+                  <div className="text-[11px] text-[#8B95A6]">
+                    Show quick Emote Wheel button on HUD
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChange({
+                      ...settings,
+                      showEmoteButton: settings.showEmoteButton === false,
+                    })
+                  }
+                  className={`px-3.5 py-1.5 rounded-lg border text-xs font-mono font-bold cursor-pointer ${
+                    settings.showEmoteButton !== false
+                      ? 'bg-[#2B4E24] border-[#5B9A47] text-[#8DE276]'
+                      : 'bg-[#222630] border-[#3A4150] text-[#9BA5B4]'
+                  }`}
+                >
+                  {settings.showEmoteButton !== false ? 'ON' : 'OFF'}
+                </button>
+              </div>
+
               {/* Brightness / Gamma */}
               <div className="p-3 rounded-lg bg-[#101318] border border-[#2B313D] flex flex-col justify-center">
                 <div className="flex items-center justify-between text-xs mb-1.5">

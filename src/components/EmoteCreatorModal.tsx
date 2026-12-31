@@ -1,6 +1,41 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Box,
+  Camera,
+  Check,
+  Copy,
+  ClipboardPaste,
+  Download,
+  FilePlus2,
+  FolderOpen,
+  Hand,
+  KeyRound,
+  Layers,
+  Maximize2,
+  Move,
+  Orbit,
+  Pause,
+  Play,
+  Redo2,
+  Repeat,
+  RotateCcw,
+  RotateCw,
+  Save,
+  Search,
+  Sparkles,
+  Square,
+  Trash2,
+  Undo2,
+  Upload,
+  User,
+  X,
+} from 'lucide-react';
 import {
   BBS_BONE_LIST,
   BBS_HELD_ITEMS,
@@ -10,7 +45,7 @@ import {
   BbsGizmoMode,
   DEFAULT_BONE_POSE,
 } from '../game/bbsTypes';
-import { CatalogEntry, getFullCatalog } from '../game/catalog';
+import { CatalogEntry, getCatalogIconDataUrl, getFullCatalog } from '../game/catalog';
 import {
   cloneBonePose,
   createBlankEmote,
@@ -27,6 +62,7 @@ import {
 } from '../game/emoteTypes';
 import { saveM2eEmoteFile } from '../game/saveMedia';
 import { SteveCharacterRig } from '../game/steve';
+import { getItemIconDataUrl } from '../game/textures';
 import { BLOCK_DEFS, ITEM_DEFS } from '../game/types';
 
 interface EmoteCreatorModalProps {
@@ -48,6 +84,54 @@ const ATTACH_BONES: Array<{ id: M2eAttachBone; label: string }> = [
   { id: 'leftLeg', label: 'Left Leg' },
 ];
 
+const REST_POS_MAP: Record<BbsBoneId, [number, number, number]> = {
+  head: [0, 12 * PX, 0],
+  torso: [0, 12 * PX, 0],
+  rightArm: [6 * PX, 10 * PX, 0],
+  leftArm: [-6 * PX, 10 * PX, 0],
+  rightLeg: [2 * PX, 0, 0],
+  leftLeg: [-2 * PX, 0, 0],
+};
+
+function radToDeg(r: number): number {
+  return Math.round((r * 180) / Math.PI);
+}
+function degToRad(d: number): number {
+  return (d * Math.PI) / 180;
+}
+
+function getBoneEuler(pose: BbsBonePose, bone: BbsBoneId): [number, number, number] {
+  switch (bone) {
+    case 'head': return [pose.headPitch || 0, pose.headYaw || 0, pose.headRoll || 0];
+    case 'torso': return [pose.torsoPitch || 0, pose.torsoYaw || 0, pose.torsoRoll || 0];
+    case 'rightArm': return [pose.rArmX || 0, pose.rArmY || 0, pose.rArmZ || 0];
+    case 'leftArm': return [pose.lArmX || 0, pose.lArmY || 0, pose.lArmZ || 0];
+    case 'rightLeg': return [pose.rLegX || 0, 0, pose.rLegZ || 0];
+    case 'leftLeg': return [pose.lLegX || 0, 0, pose.lLegZ || 0];
+  }
+}
+
+function setBoneEuler(pose: BbsBonePose, bone: BbsBoneId, x: number, y: number, z: number): BbsBonePose {
+  const next = cloneBonePose(pose);
+  switch (bone) {
+    case 'head': next.headPitch = x; next.headYaw = y; next.headRoll = z; break;
+    case 'torso': next.torsoPitch = x; next.torsoYaw = y; next.torsoRoll = z; break;
+    case 'rightArm': next.rArmX = x; next.rArmY = y; next.rArmZ = z; break;
+    case 'leftArm': next.lArmX = x; next.lArmY = y; next.lArmZ = z; break;
+    case 'rightLeg': next.rLegX = x; next.rLegZ = z; break;
+    case 'leftLeg': next.lLegX = x; next.lLegZ = z; break;
+  }
+  return next;
+}
+
+function formatSec(t: number): string {
+  const mins = Math.floor(t / 60);
+  const secs = t % 60;
+  return mins > 0
+    ? `${mins}:${secs.toFixed(2).padStart(5, '0')}`
+    : `${secs.toFixed(2)}s`;
+}
+
 export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
   open,
   onClose,
@@ -56,31 +140,50 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
 }) => {
   const [library, setLibrary] = useState<M2eEmote[]>(() => loadSavedEmotes());
   const [emote, setEmote] = useState<M2eEmote>(() => createBlankEmote('New Emote'));
+  const [undoStack, setUndoStack] = useState<M2eEmote[]>([]);
+  const [redoStack, setRedoStack] = useState<M2eEmote[]>([]);
   const [nameError, setNameError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState<0.5 | 1 | 2>(1);
   const [gizmoMode, setGizmoMode] = useState<BbsGizmoMode>('rotate');
+  const [gizmoSize, setGizmoSize] = useState<number>(1.35);
   const [selectedBone, setSelectedBone] = useState<BbsBoneId>('rightArm');
   const [selectedPropId, setSelectedPropId] = useState<string | null>(null);
   const [sideTab, setSideTab] = useState<'bones' | 'props' | 'library'>('bones');
   const [propSourceTab, setPropSourceTab] = useState<'blocks' | 'items' | 'catalog'>('blocks');
   const [propSearch, setPropSearch] = useState('');
   const [freeCam, setFreeCam] = useState(false);
+  const [camDragTool, setCamDragTool] = useState<'orbit' | 'pan'>('orbit');
   const [currentPose, setCurrentPose] = useState<BbsBonePose>(() => cloneBonePose(DEFAULT_BONE_POSE));
+  const [copiedPose, setCopiedPose] = useState<BbsBonePose | null>(null);
   const [durationDraft, setDurationDraft] = useState('2.5');
 
   const mountRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const rigRef = useRef<SteveCharacterRig | null>(null);
   const propMeshMapRef = useRef<Map<string, THREE.Mesh>>(new Map());
+  const propTexMapRef = useRef<Map<string, THREE.Texture>>(new Map());
   const transformCtrlRef = useRef<TransformControls | null>(null);
-  const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const freeCamCoordsRef = useRef<HTMLSpanElement | null>(null);
+
+  // Refs updated directly inside rAF for zero-jitter smooth playback
+  const timecodeRef = useRef<HTMLSpanElement | null>(null);
+  const playheadNeedleRef = useRef<HTMLDivElement | null>(null);
+  const scrubberInputRef = useRef<HTMLInputElement | null>(null);
+
   const camYawRef = useRef(0.55);
-  const camPitchRef = useRef(0.28);
-  const camDistRef = useRef(3.8);
+  const camPitchRef = useRef(0.24);
+  const camDistRef = useRef(3.6);
   const camTargetRef = useRef(new THREE.Vector3(0, 0.95, 0));
+
+  // True 3D Free Cam fly pose
+  const freeCamPosRef = useRef(new THREE.Vector3(1.8, 1.8, 3.2));
+  const freeCamYawRef = useRef(0.5);
+  const freeCamPitchRef = useRef(-0.2);
+
   const dragStateRef = useRef<{ active: boolean; button: number; lx: number; ly: number }>({
     active: false,
     button: 0,
@@ -88,35 +191,67 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
     ly: 0,
   });
   const keysRef = useRef<Set<string>>(new Set());
+  const padMoveRef = useRef<{ fwd: number; right: number; up: number }>({ fwd: 0, right: 0, up: 0 });
+  const isGizmoDraggingRef = useRef(false);
+
   const emoteRef = useRef(emote);
   const playheadRef = useRef(playhead);
   const playingRef = useRef(playing);
+  const speedRef = useRef(playbackSpeed);
   const freeCamRef = useRef(freeCam);
   const gizmoModeRef = useRef(gizmoMode);
   const selectedBoneRef = useRef(selectedBone);
   const selectedPropIdRef = useRef(selectedPropId);
   const poseRef = useRef(currentPose);
-  const isGizmoDraggingRef = useRef(false);
+  const lastUiSyncRef = useRef(0);
 
+  const camDragToolRef = useRef(camDragTool);
   useEffect(() => { emoteRef.current = emote; }, [emote]);
   useEffect(() => { playheadRef.current = playhead; }, [playhead]);
   useEffect(() => { playingRef.current = playing; }, [playing]);
+  useEffect(() => { speedRef.current = playbackSpeed; }, [playbackSpeed]);
   useEffect(() => { freeCamRef.current = freeCam; }, [freeCam]);
   useEffect(() => { gizmoModeRef.current = gizmoMode; }, [gizmoMode]);
   useEffect(() => { selectedBoneRef.current = selectedBone; }, [selectedBone]);
   useEffect(() => { selectedPropIdRef.current = selectedPropId; }, [selectedPropId]);
   useEffect(() => { poseRef.current = currentPose; }, [currentPose]);
+  useEffect(() => { camDragToolRef.current = camDragTool; }, [camDragTool]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
+    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2600);
   }, []);
+
+  const pushUndo = useCallback((snapshot: M2eEmote) => {
+    setUndoStack((prev) => [...prev.slice(-24), snapshot]);
+    setRedoStack([]);
+  }, []);
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return;
+    const prev = undoStack[undoStack.length - 1];
+    setUndoStack((s) => s.slice(0, -1));
+    setRedoStack((r) => [...r, emote]);
+    setEmote(prev);
+    setDurationDraft(String(prev.duration));
+    showToast('Undid last change');
+  };
+
+  const handleRedo = () => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((r) => r.slice(0, -1));
+    setUndoStack((s) => [...s, emote]);
+    setEmote(next);
+    setDurationDraft(String(next.duration));
+    showToast('Redid change');
+  };
 
   const catalogSample = useMemo(() => {
     const q = propSearch.trim().toLowerCase();
     const all = getFullCatalog();
-    if (!q) return all.slice(0, 60);
-    return all.filter((c) => c.name.toLowerCase().includes(q) || c.category.toLowerCase().includes(q)).slice(0, 60);
+    if (!q) return all.slice(0, 48);
+    return all.filter((c) => c.name.toLowerCase().includes(q) || c.category.toLowerCase().includes(q)).slice(0, 48);
   }, [propSearch]);
 
   const filteredBlocks = useMemo(() => {
@@ -130,7 +265,15 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
     return BBS_HELD_ITEMS.filter((it) => it.id !== null && (!q || it.label.toLowerCase().includes(q)));
   }, [propSearch]);
 
-  // Sync skin whenever opened or changed
+  const updateTimelineDom = useCallback((t: number, duration: number) => {
+    const dur = Math.max(0.5, duration);
+    const pct = Math.max(0, Math.min(100, (t / dur) * 100));
+    if (timecodeRef.current) timecodeRef.current.textContent = formatSec(t);
+    if (playheadNeedleRef.current) playheadNeedleRef.current.style.left = `${pct}%`;
+    if (scrubberInputRef.current) scrubberInputRef.current.value = String(t);
+  }, []);
+
+  // Apply skin live
   useEffect(() => {
     const rig = rigRef.current;
     if (!rig) return;
@@ -138,10 +281,60 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
     else rig.setSkin('steve', '', true);
   }, [customSkinDataUrl, open]);
 
-  // Rebuild prop meshes whenever emote.props list changes
+  // Adjust gizmo size & visibility dynamically
+  useEffect(() => {
+    const tc = transformCtrlRef.current;
+    if (!tc) return;
+    tc.setSize(gizmoSize);
+    tc.getHelper().visible = !playing;
+    tc.enabled = !playing;
+  }, [gizmoSize, playing]);
+
+  const toggleFreeCam = useCallback(() => {
+    setFreeCam((prev) => {
+      const next = !prev;
+      const cam = cameraRef.current;
+      if (next && cam) {
+        freeCamPosRef.current.copy(cam.position);
+        const dir = new THREE.Vector3();
+        cam.getWorldDirection(dir);
+        freeCamYawRef.current = Math.atan2(-dir.x, -dir.z);
+        freeCamPitchRef.current = Math.max(-1.45, Math.min(1.45, Math.asin(Math.max(-1, Math.min(1, dir.y)))));
+      } else if (!next && cam) {
+        const dir = new THREE.Vector3();
+        cam.getWorldDirection(dir);
+        camTargetRef.current.copy(freeCamPosRef.current).addScaledVector(dir, 3.6);
+        camDistRef.current = 3.6;
+        camYawRef.current = Math.atan2(-dir.x, -dir.z);
+        camPitchRef.current = Math.max(-1.25, Math.min(1.25, -Math.asin(Math.max(-1, Math.min(1, dir.y)))));
+      }
+      return next;
+    });
+  }, []);
+
+  // Stable prop mesh sync (never resets positions while dragging gizmo!)
+  const propStructureKey = useMemo(
+    () => emote.props.map((p) => `${p.id}:${p.kind}:${p.parentBone}:${p.color}:${p.blockId ?? ''}:${p.itemId ?? ''}:${p.catalogId ?? ''}`).join('|'),
+    [emote.props]
+  );
+
+  const resolvePropIconUrl = useCallback((p: M2ePropTrack): string | null => {
+    if (p.itemId) return getItemIconDataUrl(p.itemId);
+    if (p.blockId !== undefined) {
+      const drop = BLOCK_DEFS[p.blockId]?.dropItem;
+      if (drop) return getItemIconDataUrl(drop);
+    }
+    if (p.catalogId) {
+      const match = getFullCatalog().find((c) => c.id === p.catalogId);
+      if (match) return getCatalogIconDataUrl(match);
+    }
+    return null;
+  }, []);
+
   const syncPropMeshes = useCallback(() => {
     const rig = rigRef.current;
     const map = propMeshMapRef.current;
+    const texMap = propTexMapRef.current;
     if (!rig) return;
 
     const aliveIds = new Set(emoteRef.current.props.map((p) => p.id));
@@ -151,6 +344,11 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
         mesh.geometry.dispose();
         (mesh.material as THREE.Material).dispose();
         map.delete(id);
+        const tex = texMap.get(id);
+        if (tex) {
+          tex.dispose();
+          texMap.delete(id);
+        }
       }
     }
 
@@ -166,38 +364,57 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
           cone.rotateY(Math.PI / 4);
           geo = cone;
         } else if (p.kind === 'item') {
-          geo = new THREE.BoxGeometry(0.32, 0.32, 0.08);
+          geo = new THREE.BoxGeometry(0.38, 0.38, 0.06);
         } else {
           geo = new THREE.BoxGeometry(0.42, 0.42, 0.42);
         }
+
+        const iconUrl = resolvePropIconUrl(p);
+        let tex: THREE.Texture | null = null;
+        if (iconUrl) {
+          const img = new Image();
+          tex = new THREE.Texture(img);
+          tex.magFilter = THREE.NearestFilter;
+          tex.minFilter = THREE.NearestFilter;
+          tex.colorSpace = THREE.SRGBColorSpace;
+          img.onload = () => {
+            if (tex) tex.needsUpdate = true;
+          };
+          img.src = iconUrl;
+          texMap.set(p.id, tex);
+        }
+
         const mat = new THREE.MeshStandardMaterial({
-          color: new THREE.Color(p.color || '#F2B138'),
-          roughness: 0.65,
-          metalness: 0.1,
+          color: tex ? 0xffffff : new THREE.Color(p.color || '#F2B138'),
+          map: tex ?? undefined,
+          transparent: Boolean(tex && p.kind === 'item'),
+          alphaTest: tex && p.kind === 'item' ? 0.1 : 0,
+          roughness: 0.72,
+          metalness: 0.06,
         });
         mesh = new THREE.Mesh(geo, mat);
         mesh.userData.m2ePropId = p.id;
         map.set(p.id, mesh);
-      } else {
-        const mat = mesh.material as THREE.MeshStandardMaterial;
-        mat.color.set(p.color || '#F2B138');
+      } else if (!texMap.has(p.id)) {
+        (mesh.material as THREE.MeshStandardMaterial).color.set(p.color || '#F2B138');
       }
 
       if (mesh.parent !== targetParent) {
         targetParent.add(mesh);
       }
-      const tr = sampleEmotePropAt(p, playheadRef.current);
-      mesh.position.set(tr.px, tr.py, tr.pz);
-      mesh.rotation.set(tr.rx, tr.ry, tr.rz);
-      mesh.scale.set(Math.max(0.05, tr.sx), Math.max(0.05, tr.sy), Math.max(0.05, tr.sz));
+      if (!isGizmoDraggingRef.current) {
+        const tr = sampleEmotePropAt(p, playheadRef.current);
+        mesh.position.set(tr.px, tr.py, tr.pz);
+        mesh.rotation.set(tr.rx, tr.ry, tr.rz);
+        mesh.scale.set(Math.max(0.05, tr.sx), Math.max(0.05, tr.sy), Math.max(0.05, tr.sz));
+      }
     }
-  }, []);
+  }, [resolvePropIconUrl]);
 
-  // Sync TransformControls target whenever selection or mode changes
   const updateGizmoAttachment = useCallback(() => {
     const tc = transformCtrlRef.current;
     const rig = rigRef.current;
-    if (!tc || !rig) return;
+    if (!tc || !rig || isGizmoDraggingRef.current) return;
     tc.setMode(gizmoModeRef.current);
     if (selectedPropIdRef.current) {
       const propMesh = propMeshMapRef.current.get(selectedPropIdRef.current);
@@ -215,10 +432,10 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
     if (!open) return;
     syncPropMeshes();
     updateGizmoAttachment();
-  }, [open, emote.props, selectedBone, selectedPropId, gizmoMode, syncPropMeshes, updateGizmoAttachment]);
+  }, [open, propStructureKey, selectedBone, selectedPropId, gizmoMode, syncPropMeshes, updateGizmoAttachment]);
 
-  // Write gizmo manipulation back into currentPose or selected prop track
-  const readActiveBoneFromRig = useCallback(() => {
+  // Read live gizmo edits without fighting rAF
+  const commitActiveGizmoTransform = useCallback((syncReact: boolean) => {
     const rig = rigRef.current;
     if (!rig) return;
 
@@ -235,37 +452,38 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
       const sx = Math.max(0.05, propMesh.scale.x);
       const sy = Math.max(0.05, propMesh.scale.y);
       const sz = Math.max(0.05, propMesh.scale.z);
-      setEmote((prev) => ({
-        ...prev,
-        props: prev.props.map((p) => (p.id === pid ? { ...p, px, py, pz, rx, ry, rz, sx, sy, sz } : p)),
-      }));
+      if (syncReact) {
+        setEmote((prev) => ({
+          ...prev,
+          props: prev.props.map((p) => (p.id === pid ? { ...p, px, py, pz, rx, ry, rz, sx, sy, sz } : p)),
+        }));
+      }
       return;
     }
 
     const bone = selectedBoneRef.current;
     const pivot = rig.getBonePivot(bone, gizmoModeRef.current);
-    const next = cloneBonePose(poseRef.current);
+    let next = cloneBonePose(poseRef.current);
 
     if (gizmoModeRef.current === 'rotate') {
       const r = pivot.rotation;
-      if (bone === 'head') { next.headPitch = r.x; next.headYaw = r.y; next.headRoll = r.z; }
-      else if (bone === 'torso') { next.torsoPitch = r.x; next.torsoYaw = r.y; next.torsoRoll = r.z; }
-      else if (bone === 'rightArm') { next.rArmX = r.x; next.rArmY = r.y; next.rArmZ = r.z; }
-      else if (bone === 'leftArm') { next.lArmX = r.x; next.lArmY = r.y; next.lArmZ = r.z; }
-      else if (bone === 'rightLeg') { next.rLegX = r.x; next.rLegZ = r.z; }
-      else if (bone === 'leftLeg') { next.lLegX = r.x; next.lLegZ = r.z; }
+      next = setBoneEuler(next, bone, r.x, r.y, r.z);
     } else if (gizmoModeRef.current === 'translate') {
       next.bonePos = next.bonePos || {};
-      const restMap: Record<BbsBoneId, [number, number, number]> = {
-        head: [0, 12 * PX, 0],
-        torso: [0, 12 * PX, 0],
-        rightArm: [6 * PX, 10 * PX, 0],
-        leftArm: [-6 * PX, 10 * PX, 0],
-        rightLeg: [2 * PX, 0, 0],
-        leftLeg: [-2 * PX, 0, 0],
-      };
-      const [rx, ry, rz] = restMap[bone];
-      next.bonePos[bone] = [pivot.position.x - rx, pivot.position.y - ry, pivot.position.z - rz];
+      const [rx, ry, rz] = REST_POS_MAP[bone];
+      if (bone === 'torso') {
+        next.bonePos.torso = [
+          pivot.position.x - rx,
+          pivot.position.y - ry - (next.bodyY || 0),
+          pivot.position.z - rz,
+        ];
+      } else {
+        next.bonePos[bone] = [
+          pivot.position.x - rx,
+          pivot.position.y - ry,
+          pivot.position.z - rz,
+        ];
+      }
     } else if (gizmoModeRef.current === 'scale') {
       next.boneScale = next.boneScale || {};
       next.boneScale[bone] = [
@@ -274,11 +492,14 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
         Math.max(0.05, pivot.scale.z),
       ];
     }
+
     poseRef.current = next;
-    setCurrentPose(next);
+    if (syncReact) {
+      setCurrentPose(next);
+    }
   }, []);
 
-  // Initialize Three.js viewport
+  // Three.js Viewport + Zero-Jitter rAF Loop
   useEffect(() => {
     if (!open || !mountRef.current) return;
     const container = mountRef.current;
@@ -289,24 +510,37 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
     renderer.setSize(width, height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.setClearColor(0x1f2228);
+    renderer.setClearColor(0x0f131b);
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    sceneRef.current = scene;
+    scene.fog = new THREE.FogExp2(0x0f131b, 0.025);
 
-    const camera = new THREE.PerspectiveCamera(48, width / height, 0.05, 100);
+    const camera = new THREE.PerspectiveCamera(46, width / height, 0.05, 160);
     cameraRef.current = camera;
 
-    const hemi = new THREE.HemisphereLight(0xf6f8ff, 0x3b3f4a, 1.35);
+    // Studio 3-point lighting
+    const hemi = new THREE.HemisphereLight(0xf0f5ff, 0x262d3d, 1.3);
     scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xffffff, 1.25);
-    sun.position.set(4, 7, 5);
-    scene.add(sun);
+    const key = new THREE.DirectionalLight(0xfff4df, 1.45);
+    key.position.set(4, 7, 5);
+    scene.add(key);
+    const rim = new THREE.DirectionalLight(0x52c4ff, 0.7);
+    rim.position.set(-5, 4, -5);
+    scene.add(rim);
 
-    const grid = new THREE.GridHelper(10, 20, 0x4b5563, 0x2f343d);
+    // Sleek studio floor disc + crisp dual grid
+    const grid = new THREE.GridHelper(20, 40, 0x3b82f6, 0x222938);
     scene.add(grid);
+    const ringGeo = new THREE.RingGeometry(0.85, 0.92, 48);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMesh = new THREE.Mesh(
+      ringGeo,
+      new THREE.MeshBasicMaterial({ color: 0xf5c542, side: THREE.DoubleSide, transparent: true, opacity: 0.35 })
+    );
+    ringMesh.position.y = 0.004;
+    scene.add(ringMesh);
 
     const rig = new SteveCharacterRig(false);
     rig.root.visible = true;
@@ -315,17 +549,21 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
     rigRef.current = rig;
 
     const tc = new TransformControls(camera, renderer.domElement);
-    tc.setSize(0.75);
+    tc.setSize(gizmoSize);
     tc.setSpace('local');
     tc.addEventListener('dragging-changed', (ev) => {
-      isGizmoDraggingRef.current = Boolean((ev as { value?: boolean }).value);
-      if (!isGizmoDraggingRef.current) {
-        readActiveBoneFromRig();
+      const dragging = Boolean((ev as { value?: boolean }).value);
+      isGizmoDraggingRef.current = dragging;
+      if (!dragging) {
+        commitActiveGizmoTransform(true);
+      } else {
+        playingRef.current = false;
+        setPlaying(false);
       }
     });
     tc.addEventListener('objectChange', () => {
       if (isGizmoDraggingRef.current) {
-        readActiveBoneFromRig();
+        commitActiveGizmoTransform(false);
       }
     });
     scene.add(tc.getHelper());
@@ -333,45 +571,105 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
 
     syncPropMeshes();
     updateGizmoAttachment();
+    updateTimelineDom(playheadRef.current, emoteRef.current.duration);
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (freeCamRef.current) {
+          keysRef.current.add('Space');
+        } else {
+          const next = !playingRef.current;
+          playingRef.current = next;
+          setPlaying(next);
+        }
+        return;
+      }
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+        e.preventDefault();
+      }
       keysRef.current.add(e.code);
     };
     const onKeyUp = (e: KeyboardEvent) => {
       keysRef.current.delete(e.code);
     };
+    const onWindowBlur = () => {
+      keysRef.current.clear();
+      padMoveRef.current = { fwd: 0, right: 0, up: 0 };
+      dragStateRef.current.active = false;
+    };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
+
+    // Window-level pointer move/up so dragging never loses tracking or fights TransformControls!
+    const onWinPointerMove = (e: PointerEvent) => {
+      if (!dragStateRef.current.active || isGizmoDraggingRef.current) return;
+      const dx = e.clientX - dragStateRef.current.lx;
+      const dy = e.clientY - dragStateRef.current.ly;
+      dragStateRef.current.lx = e.clientX;
+      dragStateRef.current.ly = e.clientY;
+
+      const shouldPan =
+        camDragToolRef.current === 'pan' ||
+        dragStateRef.current.button === 2 ||
+        dragStateRef.current.button === 1 ||
+        e.shiftKey;
+
+      if (freeCamRef.current) {
+        if (shouldPan) {
+          const scale = 0.008;
+          const yaw = freeCamYawRef.current;
+          const rightX = Math.cos(yaw);
+          const rightZ = -Math.sin(yaw);
+          freeCamPosRef.current.x -= rightX * dx * scale;
+          freeCamPosRef.current.z -= rightZ * dx * scale;
+          freeCamPosRef.current.y += dy * scale;
+        } else {
+          freeCamYawRef.current -= dx * 0.0065;
+          freeCamPitchRef.current = Math.max(-1.45, Math.min(1.45, freeCamPitchRef.current - dy * 0.006));
+        }
+        return;
+      }
+
+      if (shouldPan) {
+        const panScale = camDistRef.current * 0.0028;
+        const yaw = camYawRef.current;
+        camTargetRef.current.x -= Math.cos(yaw) * dx * panScale;
+        camTargetRef.current.z += Math.sin(yaw) * dx * panScale;
+        camTargetRef.current.y += dy * panScale;
+        return;
+      }
+
+      camYawRef.current -= dx * 0.0085;
+      camPitchRef.current = Math.max(-1.35, Math.min(1.35, camPitchRef.current + dy * 0.0075));
+    };
+    const onWinPointerUp = () => {
+      dragStateRef.current.active = false;
+    };
+    window.addEventListener('pointermove', onWinPointerMove);
+    window.addEventListener('pointerup', onWinPointerUp);
+    window.addEventListener('pointercancel', onWinPointerUp);
 
     let rafId = 0;
     let last = performance.now();
     const fwd = new THREE.Vector3();
     const right = new THREE.Vector3();
+    const worldUp = new THREE.Vector3(0, 1, 0);
+    const euler = new THREE.Euler(0, 0, 0, 'YXZ');
 
     const render = (now: number) => {
       rafId = requestAnimationFrame(render);
-      const dt = Math.min(0.05, (now - last) / 1000);
+      const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
       last = now;
 
-      // Free cam WASD + Q/E fly movement
-      if (freeCamRef.current && keysRef.current.size > 0) {
-        const speed = (keysRef.current.has('ShiftLeft') ? 6.5 : 3.2) * dt;
-        camera.getWorldDirection(fwd).normalize();
-        right.crossVectors(fwd, THREE.Object3D.DEFAULT_UP).normalize();
-        if (keysRef.current.has('KeyW')) camTargetRef.current.addScaledVector(fwd, speed);
-        if (keysRef.current.has('KeyS')) camTargetRef.current.addScaledVector(fwd, -speed);
-        if (keysRef.current.has('KeyD')) camTargetRef.current.addScaledVector(right, speed);
-        if (keysRef.current.has('KeyA')) camTargetRef.current.addScaledVector(right, -speed);
-        if (keysRef.current.has('KeyE') || keysRef.current.has('Space')) camTargetRef.current.y += speed;
-        if (keysRef.current.has('KeyQ')) camTargetRef.current.y -= speed;
-      }
-
-      // Advance playback
+      // Advance playback strictly through refs (ZERO 60fps React re-render jitter!)
       if (playingRef.current) {
         const em = emoteRef.current;
         const dur = Math.max(0.5, em.duration);
-        let nextT = playheadRef.current + dt;
+        let nextT = playheadRef.current + dt * speedRef.current;
         if (nextT >= dur) {
           if (em.loop) {
             nextT = nextT % dur;
@@ -379,67 +677,117 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
             nextT = dur;
             playingRef.current = false;
             setPlaying(false);
+            setPlayhead(nextT);
           }
         }
         playheadRef.current = nextT;
-        setPlayhead(nextT);
-        const sampled = sampleEmotePoseAt(em, nextT);
-        poseRef.current = sampled;
-        setCurrentPose(sampled);
-      }
+        poseRef.current = sampleEmotePoseAt(em, nextT);
+        updateTimelineDom(nextT, dur);
 
-      // Update rig pose & props when not actively dragging gizmo
-      if (!isGizmoDraggingRef.current) {
-        rig.update(dt, {
-          x: 0, y: 0, z: 0, yaw: 0, pitch: 0,
-          horizSpeed: 0, onGround: true, inWater: false,
-          sprinting: false, crouching: false, swingTimer: 0,
-          elapsedSec: now / 1000,
-          poseOverride: poseRef.current,
-        });
-        if (playingRef.current) {
-          for (const p of emoteRef.current.props) {
-            const mesh = propMeshMapRef.current.get(p.id);
-            if (!mesh) continue;
-            const tr = sampleEmotePropAt(p, playheadRef.current);
-            mesh.position.set(tr.px, tr.py, tr.pz);
-            mesh.rotation.set(tr.rx, tr.ry, tr.rz);
-            mesh.scale.set(Math.max(0.05, tr.sx), Math.max(0.05, tr.sy), Math.max(0.05, tr.sz));
-          }
+        for (const p of em.props) {
+          const mesh = propMeshMapRef.current.get(p.id);
+          if (!mesh) continue;
+          const tr = sampleEmotePropAt(p, nextT);
+          mesh.position.set(tr.px, tr.py, tr.pz);
+          mesh.rotation.set(tr.rx, tr.ry, tr.rz);
+          mesh.scale.set(Math.max(0.05, tr.sx), Math.max(0.05, tr.sy), Math.max(0.05, tr.sz));
+        }
+
+        // Sync numeric inspector lazily (~6 Hz) only when user isn't dragging gizmo
+        if (now - lastUiSyncRef.current > 160) {
+          lastUiSyncRef.current = now;
+          setCurrentPose(poseRef.current);
         }
       }
 
-      // Orbit camera around movable target
-      const dist = camDistRef.current;
-      const pitch = camPitchRef.current;
-      const yaw = camYawRef.current;
-      const target = camTargetRef.current;
-      camera.position.set(
-        target.x + Math.sin(yaw) * Math.cos(pitch) * dist,
-        target.y + Math.sin(pitch) * dist,
-        target.z + Math.cos(yaw) * Math.cos(pitch) * dist
-      );
-      camera.lookAt(target);
+      // Apply pose smoothly only when not actively dragging gizmo
+      if (!isGizmoDraggingRef.current) {
+        rig.update(dt, {
+          x: 0,
+          y: 0,
+          z: 0,
+          yaw: 0,
+          pitch: 0,
+          horizSpeed: 0,
+          onGround: true,
+          inWater: false,
+          sprinting: false,
+          crouching: false,
+          swingTimer: 0,
+          elapsedSec: now / 1000,
+          poseOverride: poseRef.current,
+        });
+      }
+
+      if (freeCamRef.current) {
+        // Genuine 3D Free Fly Camera
+        euler.set(freeCamPitchRef.current, freeCamYawRef.current, 0, 'YXZ');
+        camera.quaternion.setFromEuler(euler);
+
+        const k = keysRef.current;
+        const pad = padMoveRef.current;
+        let moveFwd = pad.fwd;
+        let moveRight = pad.right;
+        let moveUp = pad.up;
+        if (k.has('KeyW') || k.has('ArrowUp')) moveFwd += 1;
+        if (k.has('KeyS') || k.has('ArrowDown')) moveFwd -= 1;
+        if (k.has('KeyD') || k.has('ArrowRight')) moveRight += 1;
+        if (k.has('KeyA') || k.has('ArrowLeft')) moveRight -= 1;
+        if (k.has('KeyE') || k.has('Space')) moveUp += 1;
+        if (k.has('KeyQ') || k.has('KeyC')) moveUp -= 1;
+
+        if (moveFwd !== 0 || moveRight !== 0 || moveUp !== 0) {
+          const speed = (k.has('ShiftLeft') || k.has('ShiftRight') ? 9.0 : 4.5) * dt;
+          camera.getWorldDirection(fwd);
+          right.crossVectors(fwd, worldUp).normalize();
+          freeCamPosRef.current.addScaledVector(fwd, moveFwd * speed);
+          freeCamPosRef.current.addScaledVector(right, moveRight * speed);
+          freeCamPosRef.current.y += moveUp * speed;
+        }
+        camera.position.copy(freeCamPosRef.current);
+        if (freeCamCoordsRef.current) {
+          const p = freeCamPosRef.current;
+          freeCamCoordsRef.current.textContent = `${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}`;
+        }
+      } else {
+        // Orbit camera around movable target
+        const dist = camDistRef.current;
+        const pitch = camPitchRef.current;
+        const yaw = camYawRef.current;
+        const target = camTargetRef.current;
+        camera.position.set(
+          target.x + Math.sin(yaw) * Math.cos(pitch) * dist,
+          target.y + Math.sin(pitch) * dist,
+          target.z + Math.cos(yaw) * Math.cos(pitch) * dist
+        );
+        camera.lookAt(target);
+      }
 
       renderer.render(scene, camera);
     };
     rafId = requestAnimationFrame(render);
 
-    const onResize = () => {
+    const resizeObs = new ResizeObserver(() => {
       if (!mountRef.current) return;
       const w = Math.max(200, mountRef.current.clientWidth);
       const h = Math.max(200, mountRef.current.clientHeight);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
-    };
-    window.addEventListener('resize', onResize);
+    });
+    resizeObs.observe(container);
 
     return () => {
       cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', onResize);
+      resizeObs.disconnect();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
+      window.removeEventListener('pointermove', onWinPointerMove);
+      window.removeEventListener('pointerup', onWinPointerUp);
+      window.removeEventListener('pointercancel', onWinPointerUp);
+      for (const tex of propTexMapRef.current.values()) tex.dispose();
+      propTexMapRef.current.clear();
       tc.dispose();
       rig.dispose();
       renderer.dispose();
@@ -451,10 +799,13 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
   }, [open]);
 
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (isGizmoDraggingRef.current) return;
+    const tc = transformCtrlRef.current as (TransformControls & { axis?: string | null; dragging?: boolean }) | null;
+    // CRITICAL: never capture pointer or start orbit when user is grabbing/hovering the gizmo!
+    if (isGizmoDraggingRef.current || tc?.dragging || (tc?.axis && !playingRef.current)) {
+      return;
+    }
     dragStateRef.current = { active: true, button: e.button, lx: e.clientX, ly: e.clientY };
 
-    // Raycast click to select bone or prop
     if (e.button === 0 && mountRef.current && cameraRef.current && rigRef.current) {
       const rect = mountRef.current.getBoundingClientRect();
       const ndc = new THREE.Vector2(
@@ -480,54 +831,44 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
     }
   };
 
-  const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragStateRef.current.active || isGizmoDraggingRef.current) return;
-    const dx = e.clientX - dragStateRef.current.lx;
-    const dy = e.clientY - dragStateRef.current.ly;
-    dragStateRef.current.lx = e.clientX;
-    dragStateRef.current.ly = e.clientY;
-
-    if (freeCam && (dragStateRef.current.button === 2 || dragStateRef.current.button === 1 || e.shiftKey)) {
-      const panScale = camDistRef.current * 0.0022;
-      const yaw = camYawRef.current;
-      camTargetRef.current.x -= Math.cos(yaw) * dx * panScale;
-      camTargetRef.current.z += Math.sin(yaw) * dx * panScale;
-      camTargetRef.current.y += dy * panScale;
+  const handleViewportWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (freeCamRef.current && cameraRef.current) {
+      const dir = new THREE.Vector3();
+      cameraRef.current.getWorldDirection(dir);
+      freeCamPosRef.current.addScaledVector(dir, -e.deltaY * 0.0045);
       return;
     }
-
-    camYawRef.current -= dx * 0.008;
-    camPitchRef.current = Math.max(-1.25, Math.min(1.25, camPitchRef.current + dy * 0.007));
-  };
-
-  const handleViewportPointerUp = () => {
-    dragStateRef.current.active = false;
-  };
-
-  const handleViewportWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    const minDist = freeCam ? 0.6 : 1.4;
-    const maxDist = freeCam ? 28 : 10;
-    camDistRef.current = Math.max(minDist, Math.min(maxDist, camDistRef.current + e.deltaY * 0.003));
+    camDistRef.current = Math.max(1.2, Math.min(14, camDistRef.current + e.deltaY * 0.0032));
   };
 
   const resetCamera = () => {
     camYawRef.current = 0.55;
-    camPitchRef.current = 0.28;
-    camDistRef.current = 3.8;
+    camPitchRef.current = 0.24;
+    camDistRef.current = 3.6;
     camTargetRef.current.set(0, 0.95, 0);
+    freeCamPosRef.current.set(1.9, 1.85, 3.1);
+    freeCamYawRef.current = 0.55;
+    freeCamPitchRef.current = -0.25;
+    setCamDragTool('orbit');
+    showToast('Camera reset');
   };
 
   const handleScrub = (nextT: number) => {
+    playingRef.current = false;
     setPlaying(false);
-    setPlayhead(nextT);
-    playheadRef.current = nextT;
-    const sampled = sampleEmotePoseAt(emote, nextT);
+    const clamped = Math.max(0, Math.min(emoteRef.current.duration, nextT));
+    playheadRef.current = clamped;
+    setPlayhead(clamped);
+    updateTimelineDom(clamped, emoteRef.current.duration);
+
+    const sampled = sampleEmotePoseAt(emoteRef.current, clamped);
     poseRef.current = sampled;
     setCurrentPose(sampled);
-    for (const p of emote.props) {
+
+    for (const p of emoteRef.current.props) {
       const mesh = propMeshMapRef.current.get(p.id);
       if (!mesh) continue;
-      const tr = sampleEmotePropAt(p, nextT);
+      const tr = sampleEmotePropAt(p, clamped);
       mesh.position.set(tr.px, tr.py, tr.pz);
       mesh.rotation.set(tr.rx, tr.ry, tr.rz);
       mesh.scale.set(Math.max(0.05, tr.sx), Math.max(0.05, tr.sy), Math.max(0.05, tr.sz));
@@ -539,21 +880,30 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
     const parsed = parseFloat(rawVal);
     if (Number.isFinite(parsed) && parsed >= 0.5) {
       setEmote((prev) => ({ ...prev, duration: parsed }));
-      if (playhead > parsed) handleScrub(parsed);
+      if (playheadRef.current > parsed) handleScrub(parsed);
+      else updateTimelineDom(playheadRef.current, parsed);
     }
   };
 
   const addKeyframeAtPlayhead = () => {
-    const t = Number(playhead.toFixed(2));
+    const t = Number(playheadRef.current.toFixed(2));
+    pushUndo(emote);
     if (selectedPropId) {
+      const mesh = propMeshMapRef.current.get(selectedPropId);
       const prop = emote.props.find((p) => p.id === selectedPropId);
-      if (!prop) return;
+      if (!prop || !mesh) return;
       const newKf = {
         id: makeEmoteId('pkf'),
         time: t,
-        px: prop.px, py: prop.py, pz: prop.pz,
-        rx: prop.rx, ry: prop.ry, rz: prop.rz,
-        sx: prop.sx, sy: prop.sy, sz: prop.sz,
+        px: mesh.position.x,
+        py: mesh.position.y,
+        pz: mesh.position.z,
+        rx: mesh.rotation.x,
+        ry: mesh.rotation.y,
+        rz: mesh.rotation.z,
+        sx: Math.max(0.05, mesh.scale.x),
+        sy: Math.max(0.05, mesh.scale.y),
+        sz: Math.max(0.05, mesh.scale.z),
       };
       setEmote((prev) => ({
         ...prev,
@@ -579,7 +929,8 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
   };
 
   const deleteKeyframeNearPlayhead = () => {
-    const t = playhead;
+    const t = playheadRef.current;
+    pushUndo(emote);
     if (selectedPropId) {
       setEmote((prev) => ({
         ...prev,
@@ -589,17 +940,19 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
             : p
         ),
       }));
+      showToast('Deleted prop keyframe');
       return;
     }
     setEmote((prev) => ({
       ...prev,
       boneKeyframes: prev.boneKeyframes.filter((k) => Math.abs(k.time - t) > 0.08),
     }));
+    showToast('Deleted bone keyframe');
   };
 
   const requireValidName = (): boolean => {
     if (!emote.name.trim()) {
-      setNameError('Emote name is required!');
+      setNameError('Name required!');
       showToast('Enter an emote name first.');
       return false;
     }
@@ -611,7 +964,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
     if (!requireValidName()) return;
     const saved = saveEmoteToLibrary({ ...emote, name: emote.name.trim() });
     setLibrary(saved);
-    showToast(`Saved "${emote.name.trim()}" to library!`);
+    showToast(`Saved "${emote.name.trim()}"`);
   };
 
   const handleExportM2e = async () => {
@@ -633,12 +986,13 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
         showToast(parsed.error);
         return;
       }
+      pushUndo(emote);
       setEmote(parsed.emote);
       setDurationDraft(String(parsed.emote.duration));
       setLibrary(saveEmoteToLibrary(parsed.emote));
       setNameError(null);
       handleScrub(0);
-      showToast(`Imported "${parsed.emote.name}" (.m2e)!`);
+      showToast(`Imported "${parsed.emote.name}"`);
     } catch {
       showToast('Could not read .m2e file.');
     }
@@ -652,6 +1006,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
   };
 
   const addProp = (name: string, kind: M2ePropTrack['kind'], color: string, extra: Partial<M2ePropTrack> = {}) => {
+    pushUndo(emote);
     const p: M2ePropTrack = {
       id: makeEmoteId('prop'),
       name,
@@ -659,7 +1014,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
       color,
       parentBone: 'rightArm',
       px: 0,
-      py: -0.55,
+      py: -0.52,
       pz: -0.22,
       rx: 0, ry: 0, rz: 0,
       sx: 1, sy: 1, sz: 1,
@@ -677,12 +1032,75 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
     });
   };
 
+  const bindPad = (fwd: number, right: number, up: number) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      e.preventDefault();
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      padMoveRef.current = { fwd, right, up };
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
+      try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+      padMoveRef.current = { fwd: 0, right: 0, up: 0 };
+    },
+    onPointerCancel: () => {
+      padMoveRef.current = { fwd: 0, right: 0, up: 0 };
+    },
+  });
+
   const selectedProp = emote.props.find((p) => p.id === selectedPropId) ?? null;
+  const boneRot = getBoneEuler(currentPose, selectedBone);
+  const bonePos = currentPose.bonePos?.[selectedBone] ?? [0, 0, 0];
+  const boneScale = currentPose.boneScale?.[selectedBone] ?? [1, 1, 1];
+
+  const updateBoneSlider = (axis: 'x' | 'y' | 'z', kind: 'rot' | 'pos' | 'scale', val: number) => {
+    let next = cloneBonePose(poseRef.current);
+    if (kind === 'rot') {
+      const r = getBoneEuler(next, selectedBone);
+      const rad = degToRad(val);
+      next = setBoneEuler(
+        next,
+        selectedBone,
+        axis === 'x' ? rad : r[0],
+        axis === 'y' ? rad : r[1],
+        axis === 'z' ? rad : r[2]
+      );
+    } else if (kind === 'pos') {
+      const cur = next.bonePos?.[selectedBone] ?? [0, 0, 0];
+      next.bonePos = {
+        ...next.bonePos,
+        [selectedBone]: [
+          axis === 'x' ? val : cur[0],
+          axis === 'y' ? val : cur[1],
+          axis === 'z' ? val : cur[2],
+        ],
+      };
+    } else {
+      const cur = next.boneScale?.[selectedBone] ?? [1, 1, 1];
+      next.boneScale = {
+        ...next.boneScale,
+        [selectedBone]: [
+          axis === 'x' ? Math.max(0.1, val) : cur[0],
+          axis === 'y' ? Math.max(0.1, val) : cur[1],
+          axis === 'z' ? Math.max(0.1, val) : cur[2],
+        ],
+      };
+    }
+    poseRef.current = next;
+    setCurrentPose(next);
+  };
 
   if (!open) return null;
 
+  const toolRailBtn = (active: boolean, activeClass = 'bg-sky-500/90 border-sky-300 text-white shadow-[0_0_16px_rgba(56,189,248,0.45)]') =>
+    `flex flex-col items-center justify-center gap-1 w-16 h-16 rounded-2xl border text-[11px] font-bold transition-all cursor-pointer shrink-0 ${
+      active
+        ? activeClass
+        : 'bg-[#1A202D] border-white/10 text-slate-300 hover:bg-[#242C3D] hover:text-white'
+    }`;
+
   return (
-    <div className="fixed inset-0 z-40 flex flex-col bg-[#181A1F] text-[#E6E9EE] select-none font-sans">
+    <div className="fixed inset-0 z-40 flex flex-col bg-[#090B10] text-slate-100 select-none font-sans">
       <input
         ref={fileInputRef}
         type="file"
@@ -691,235 +1109,543 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
         onChange={handleImportM2eFile}
       />
 
-      {/* Top Blockbench/BBS Header Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-[#21242B] border-b border-[#343944]">
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-bold uppercase tracking-wider text-[#F5D76E]">Emote Creator</span>
-          <input
-            type="text"
-            value={emote.name}
-            onChange={(e) => {
-              setEmote((prev) => ({ ...prev, name: e.target.value }));
-              if (nameError && e.target.value.trim()) setNameError(null);
-            }}
-            placeholder="Emote name (required)"
-            className={`px-2 py-1 text-xs bg-[#14161A] border rounded-sm outline-none w-44 ${
-              nameError ? 'border-[#E04F5F] text-[#FFD3D7]' : 'border-[#3E4452] focus:border-[#5EBB47]'
-            }`}
-          />
-          {nameError && <span className="text-[10px] text-[#FF7D89] font-semibold">{nameError}</span>}
-        </div>
+      {/* Sleek Modern Top Header Bar */}
+      <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[#0F131C]/95 border-b border-white/10 backdrop-blur-md">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-gradient-to-br from-amber-500/20 to-orange-600/20 border border-amber-400/40 shrink-0">
+            <Sparkles className="w-4 h-4 text-amber-300" />
+            <span className="text-xs font-black tracking-wider uppercase text-amber-200">
+              Emote Studio
+            </span>
+          </div>
 
-        {/* Transform tools + Free Cam */}
-        <div className="flex items-center gap-1">
-          {(['translate', 'rotate', 'scale'] as BbsGizmoMode[]).map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => setGizmoMode(m)}
-              className={`px-2.5 py-1 text-[11px] font-bold border rounded-sm cursor-pointer ${
-                gizmoMode === m
-                  ? 'bg-[#3B82F6] border-[#60A5FA] text-white'
-                  : 'bg-[#2C313A] border-[#424856] text-[#CBD2DC] hover:bg-[#3A414E]'
+          <div className="relative flex items-center gap-2">
+            <input
+              type="text"
+              value={emote.name}
+              onChange={(e) => {
+                setEmote((prev) => ({ ...prev, name: e.target.value }));
+                if (nameError && e.target.value.trim()) setNameError(null);
+              }}
+              placeholder="Emote name (required)"
+              className={`px-3 py-2 text-sm font-semibold rounded-xl bg-[#090C12] border outline-none w-44 sm:w-56 transition-colors ${
+                nameError
+                  ? 'border-rose-500 text-rose-200 placeholder-rose-400/70'
+                  : 'border-white/15 focus:border-amber-400 text-white'
               }`}
+            />
+            {nameError && (
+              <span className="text-xs font-bold text-rose-400 whitespace-nowrap">{nameError}</span>
+            )}
+          </div>
+
+          <div className="hidden sm:flex items-center gap-1 ml-1">
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={undoStack.length === 0}
+              className="p-2 rounded-xl bg-[#191F2B] border border-white/10 text-slate-300 hover:bg-[#242C3D] disabled:opacity-35 cursor-pointer"
+              title="Undo"
             >
-              {m === 'translate' ? 'Move' : m === 'rotate' ? 'Rotate' : 'Scale'}
+              <Undo2 className="w-4 h-4" />
             </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => setFreeCam((v) => !v)}
-            className={`ml-2 px-2.5 py-1 text-[11px] font-bold border rounded-sm cursor-pointer ${
-              freeCam
-                ? 'bg-[#10B981] border-[#34D399] text-white'
-                : 'bg-[#2C313A] border-[#424856] text-[#CBD2DC] hover:bg-[#3A414E]'
-            }`}
-          >
-            {freeCam ? 'Free Cam: ON' : 'Free Cam'}
-          </button>
-          <button
-            type="button"
-            onClick={resetCamera}
-            className="px-2 py-1 text-[11px] font-semibold bg-[#2C313A] border border-[#424856] text-[#CBD2DC] hover:bg-[#3A414E] cursor-pointer"
-          >
-            Reset Cam
-          </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={redoStack.length === 0}
+              className="p-2 rounded-xl bg-[#191F2B] border border-white/10 text-slate-300 hover:bg-[#242C3D] disabled:opacity-35 cursor-pointer"
+              title="Redo"
+            >
+              <Redo2 className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
-        {/* File / Apply actions */}
-        <div className="flex items-center gap-1.5">
+        {/* File & Wheel Action Buttons */}
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => {
+              pushUndo(emote);
               const blank = createBlankEmote('');
               setEmote(blank);
               setDurationDraft(String(blank.duration));
               setSelectedPropId(null);
               handleScrub(0);
             }}
-            className="px-2 py-1 text-[11px] font-bold bg-[#2C313A] border border-[#424856] hover:bg-[#3B4250] cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-[#191F2B] border border-white/10 hover:bg-[#252E3F] cursor-pointer"
           >
-            New
+            <FilePlus2 className="w-4 h-4" />
+            <span>New</span>
           </button>
           <button
             type="button"
             onClick={handleSaveLibrary}
-            className="px-2 py-1 text-[11px] font-bold bg-[#334155] border border-[#475569] hover:bg-[#475569] cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-[#1E293B] border border-slate-600/60 hover:bg-[#2A3A54] cursor-pointer"
           >
-            Save
+            <Save className="w-4 h-4 text-sky-300" />
+            <span>Save</span>
           </button>
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="px-2 py-1 text-[11px] font-bold bg-[#4A3B69] border border-[#7C5CBF] hover:bg-[#5E4A87] cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-[#2B2040] border border-violet-500/40 text-violet-100 hover:bg-[#3A2B56] cursor-pointer"
           >
-            Import .m2e
+            <Upload className="w-4 h-4" />
+            <span>Import .m2e</span>
           </button>
           <button
             type="button"
             onClick={handleExportM2e}
-            className="px-2 py-1 text-[11px] font-bold bg-[#1D5E7A] border border-[#2C8DB5] hover:bg-[#237597] cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-[#12384A] border border-cyan-400/40 text-cyan-100 hover:bg-[#194B63] cursor-pointer"
           >
-            Export .m2e
+            <Download className="w-4 h-4" />
+            <span>Export .m2e</span>
           </button>
           <button
             type="button"
             onClick={handleApplyToWheel}
-            className="px-2.5 py-1 text-[11px] font-bold bg-[#488E38] border border-[#70C65A] text-white hover:bg-[#56A744] cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-gradient-to-r from-emerald-500 to-green-500 text-slate-950 shadow-[0_0_18px_rgba(16,185,129,0.4)] hover:brightness-110 cursor-pointer"
           >
-            Apply .m2e
+            <Check className="w-4 h-4 stroke-[3]" />
+            <span>Apply .m2e</span>
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="px-2.5 py-1 text-[11px] font-bold bg-[#7A2D2D] border border-[#B94A4A] text-white hover:bg-[#993838] cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-rose-950/80 border border-rose-500/50 text-rose-100 hover:bg-rose-800/80 cursor-pointer"
           >
-            Close
+            <X className="w-4 h-4" />
+            <span className="hidden sm:inline">Close</span>
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* Main Split Area: Viewport + Right Inspector */}
+      {/* Main 3-Pane Studio Body */}
       <div className="flex-1 min-h-0 flex flex-col md:flex-row">
-        {/* 3D Viewport */}
-        <div className="relative flex-1 min-h-[240px] bg-[#1F2228]">
+        {/* Left Vertical Tool Rail (BIG, Touch-Friendly Tools!) */}
+        <aside className="flex md:flex-col items-center gap-2 p-2.5 bg-[#0D1119] border-b md:border-b-0 md:border-r border-white/10 overflow-x-auto md:overflow-y-auto shrink-0">
+          <button
+            type="button"
+            onClick={() => setGizmoMode('translate')}
+            className={toolRailBtn(gizmoMode === 'translate')}
+            title="Move Tool"
+          >
+            <Move className="w-6 h-6" />
+            <span>Move</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setGizmoMode('rotate')}
+            className={toolRailBtn(gizmoMode === 'rotate')}
+            title="Rotate Tool"
+          >
+            <RotateCw className="w-6 h-6" />
+            <span>Rotate</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setGizmoMode('scale')}
+            className={toolRailBtn(gizmoMode === 'scale')}
+            title="Scale Tool"
+          >
+            <Maximize2 className="w-6 h-6" />
+            <span>Scale</span>
+          </button>
+
+          <div className="hidden md:block w-10 h-px bg-white/10 my-1" />
+
+          <button
+            type="button"
+            onClick={toggleFreeCam}
+            className={toolRailBtn(
+              freeCam,
+              'bg-emerald-500/90 border-emerald-300 text-slate-950 shadow-[0_0_16px_rgba(16,185,129,0.5)]'
+            )}
+            title="Toggle 3D Free Cam Fly Mode"
+          >
+            <Camera className="w-6 h-6" />
+            <span>Free Cam</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setCamDragTool((t) => (t === 'orbit' ? 'pan' : 'orbit'))}
+            className={toolRailBtn(
+              camDragTool === 'pan',
+              'bg-amber-500/90 border-amber-300 text-slate-950 shadow-[0_0_16px_rgba(245,158,11,0.45)]'
+            )}
+            title="Toggle Drag Between Look/Orbit and Pan"
+          >
+            {camDragTool === 'pan' ? <Hand className="w-6 h-6" /> : <Orbit className="w-6 h-6" />}
+            <span>{camDragTool === 'pan' ? 'Pan' : freeCam ? 'Look' : 'Orbit'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={resetCamera}
+            className={toolRailBtn(false)}
+            title="Reset Camera View"
+          >
+            <RotateCcw className="w-6 h-6" />
+            <span>Reset</span>
+          </button>
+
+          <div className="flex md:flex-col items-center gap-1 md:mt-auto md:pt-2 md:border-t md:border-white/10 md:w-full shrink-0">
+            <span className="text-[9px] uppercase tracking-wider text-slate-400 font-bold">Gizmo</span>
+            <div className="flex md:flex-col gap-1 md:w-full">
+              {([
+                { label: 'M', size: 1.0 },
+                { label: 'L', size: 1.35 },
+                { label: 'XL', size: 1.7 },
+                { label: '2XL', size: 2.0 },
+              ]).map((g) => (
+                <button
+                  key={g.label}
+                  type="button"
+                  onClick={() => setGizmoSize(g.size)}
+                  className={`px-2 py-1 rounded-lg text-[10px] font-black border cursor-pointer ${
+                    Math.abs(gizmoSize - g.size) < 0.05
+                      ? 'bg-amber-400/90 border-amber-200 text-slate-950'
+                      : 'bg-[#1A202D] border-white/10 text-slate-300 hover:bg-[#242C3D]'
+                  }`}
+                >
+                  {g.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </aside>
+
+        {/* Center 3D Viewport */}
+        <div className="relative flex-1 min-h-[260px] bg-[#0F131B] overflow-hidden">
           <div
             ref={mountRef}
             onPointerDown={handleViewportPointerDown}
-            onPointerMove={handleViewportPointerMove}
-            onPointerUp={handleViewportPointerUp}
-            onPointerLeave={handleViewportPointerUp}
             onWheel={handleViewportWheel}
             onContextMenu={(e) => e.preventDefault()}
             className="w-full h-full touch-none"
           />
-          <div className="pointer-events-none absolute top-2 left-2 px-2 py-1 bg-black/55 border border-white/15 text-[10px] text-[#DCE2EA]">
-            {freeCam
-              ? 'Free Cam · Drag Orbit · Right-Drag Pan · WASD/QE Fly · Scroll Zoom'
-              : 'Drag Orbit · Scroll Zoom · Click Bone or Prop'}
+
+          {/* Top-left crisp glass HUD pill */}
+          <div className="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-2">
+            <div className="px-3 py-1.5 rounded-xl bg-[#0B0E16]/80 border border-white/10 backdrop-blur-md text-xs font-semibold text-slate-200 shadow-lg">
+              Active:{' '}
+              <span className="text-amber-300 font-black">
+                {selectedProp ? selectedProp.name : BBS_BONE_LIST.find((b) => b.id === selectedBone)?.label}
+              </span>
+            </div>
+            {freeCam ? (
+              <div className="px-3 py-1.5 rounded-xl bg-emerald-950/85 border border-emerald-400/45 backdrop-blur-md text-[11px] font-bold text-emerald-200 flex items-center gap-2">
+                <span>FREE CAM</span>
+                <span ref={freeCamCoordsRef} className="font-mono text-emerald-300 tabular-nums">
+                  1.8, 1.8, 3.2
+                </span>
+              </div>
+            ) : (
+              <div className="hidden sm:block px-3 py-1.5 rounded-xl bg-[#0B0E16]/75 border border-white/10 backdrop-blur-md text-[11px] text-slate-300">
+                Click Bone or Prop · Drag Gizmo to Pose · Scroll to Zoom
+              </div>
+            )}
           </div>
+
+          {/* On-Screen Free Cam Directional Pad (Works smoothly on touch & desktop!) */}
+          {freeCam && (
+            <div className="absolute bottom-4 right-4 flex items-end gap-2.5 p-2.5 rounded-2xl bg-[#0B0E16]/82 border border-emerald-400/35 backdrop-blur-md shadow-2xl">
+              <div className="grid grid-cols-3 gap-1.5">
+                <div />
+                <button
+                  type="button"
+                  {...bindPad(1, 0, 0)}
+                  className="w-11 h-11 rounded-xl bg-[#1C2636] hover:bg-emerald-500/80 active:bg-emerald-400 border border-white/15 flex items-center justify-center text-white cursor-pointer touch-none"
+                  title="Move Forward (W)"
+                >
+                  <ArrowUp className="w-5 h-5" />
+                </button>
+                <div />
+                <button
+                  type="button"
+                  {...bindPad(0, -1, 0)}
+                  className="w-11 h-11 rounded-xl bg-[#1C2636] hover:bg-emerald-500/80 active:bg-emerald-400 border border-white/15 flex items-center justify-center text-white cursor-pointer touch-none"
+                  title="Move Left (A)"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  {...bindPad(-1, 0, 0)}
+                  className="w-11 h-11 rounded-xl bg-[#1C2636] hover:bg-emerald-500/80 active:bg-emerald-400 border border-white/15 flex items-center justify-center text-white cursor-pointer touch-none"
+                  title="Move Back (S)"
+                >
+                  <ArrowDown className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  {...bindPad(0, 1, 0)}
+                  className="w-11 h-11 rounded-xl bg-[#1C2636] hover:bg-emerald-500/80 active:bg-emerald-400 border border-white/15 flex items-center justify-center text-white cursor-pointer touch-none"
+                  title="Move Right (D)"
+                >
+                  <ArrowRight className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  {...bindPad(0, 0, 1)}
+                  className="px-2.5 h-11 rounded-xl bg-[#1E332B] hover:bg-emerald-500/80 active:bg-emerald-400 border border-emerald-400/40 text-xs font-black text-emerald-200 cursor-pointer touch-none"
+                  title="Fly Up (E / Space)"
+                >
+                  UP
+                </button>
+                <button
+                  type="button"
+                  {...bindPad(0, 0, -1)}
+                  className="px-2.5 h-11 rounded-xl bg-[#1E332B] hover:bg-emerald-500/80 active:bg-emerald-400 border border-emerald-400/40 text-xs font-black text-emerald-200 cursor-pointer touch-none"
+                  title="Fly Down (Q)"
+                >
+                  DN
+                </button>
+              </div>
+            </div>
+          )}
+
           {toast && (
-            <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 px-3 py-1.5 bg-[#121417]/95 border border-[#5EBB47] text-xs font-bold text-[#9CFF88]">
+            <div className="pointer-events-none absolute top-3 right-3 px-3.5 py-2 rounded-xl bg-emerald-950/95 border border-emerald-400/70 text-xs font-bold text-emerald-200 shadow-xl">
               {toast}
             </div>
           )}
         </div>
 
-        {/* Right Sidebar: Bones / Props / Saved Library */}
-        <div className="w-full md:w-72 bg-[#21242B] border-t md:border-t-0 md:border-l border-[#343944] flex flex-col min-h-0 max-h-[240px] md:max-h-none">
-          <div className="flex border-b border-[#343944]">
-            {(['bones', 'props', 'library'] as const).map((tab) => (
+        {/* Right Modern Studio Inspector */}
+        <aside className="w-full md:w-80 bg-[#0D1119] border-t md:border-t-0 md:border-l border-white/10 flex flex-col min-h-0 max-h-[280px] md:max-h-none">
+          {/* Segmented Tabs */}
+          <div className="grid grid-cols-3 gap-1.5 p-2.5 border-b border-white/10 bg-[#0A0D14]">
+            {([
+              { id: 'bones', label: 'Bones', Icon: User },
+              { id: 'props', label: 'Props', Icon: Box },
+              { id: 'library', label: 'Library', Icon: FolderOpen },
+            ] as const).map(({ id, label, Icon }) => (
               <button
-                key={tab}
+                key={id}
                 type="button"
-                onClick={() => setSideTab(tab)}
-                className={`flex-1 py-1.5 text-[11px] font-bold uppercase cursor-pointer ${
-                  sideTab === tab
-                    ? 'bg-[#2E3440] text-[#F5D76E] border-b-2 border-[#F5D76E]'
-                    : 'text-[#9AA4B2] hover:text-white'
+                onClick={() => setSideTab(id)}
+                className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                  sideTab === id
+                    ? 'bg-[#1D273A] border-amber-400/70 text-amber-200'
+                    : 'bg-[#131823] border-white/5 text-slate-400 hover:text-white'
                 }`}
               >
-                {tab}
+                <Icon className="w-4 h-4" />
+                <span>{label}</span>
               </button>
             ))}
           </div>
 
-          <div className="flex-1 overflow-y-auto p-2.5 space-y-2 text-xs">
+          <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
             {sideTab === 'bones' && (
               <>
-                <div className="text-[10px] uppercase text-[#9AA4B2] font-bold">Select Body Bone</div>
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-2 gap-2">
                   {BBS_BONE_LIST.map((b) => (
                     <button
                       key={b.id}
                       type="button"
-                      onClick={() => { setSelectedPropId(null); setSelectedBone(b.id); }}
-                      className={`px-2 py-1.5 text-[11px] font-bold border rounded-sm cursor-pointer ${
+                      onClick={() => {
+                        setSelectedPropId(null);
+                        setSelectedBone(b.id);
+                      }}
+                      className={`px-3 py-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
                         !selectedPropId && selectedBone === b.id
-                          ? 'bg-[#D99B26] border-[#F5D76E] text-[#111]'
-                          : 'bg-[#2C313A] border-[#424856] hover:bg-[#3A414E]'
+                          ? 'bg-gradient-to-br from-amber-500/90 to-orange-500/90 border-amber-200 text-slate-950 shadow-[0_0_12px_rgba(245,158,11,0.35)]'
+                          : 'bg-[#161C28] border-white/10 text-slate-200 hover:bg-[#20293A]'
                       }`}
                     >
                       {b.label}
                     </button>
                   ))}
                 </div>
+
+                {/* Live Transform Sliders for Selected Bone */}
+                <div className="p-3 rounded-2xl bg-[#131823] border border-white/10 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-sky-300">
+                      Rotation (°)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = setBoneEuler(currentPose, selectedBone, 0, 0, 0);
+                        poseRef.current = next;
+                        setCurrentPose(next);
+                      }}
+                      className="text-[10px] font-bold text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                  {(['x', 'y', 'z'] as const).map((axis, idx) => (
+                    <div key={axis} className="flex items-center gap-2">
+                      <span
+                        className={`w-5 text-[11px] font-black uppercase ${
+                          axis === 'x' ? 'text-rose-400' : axis === 'y' ? 'text-emerald-400' : 'text-sky-400'
+                        }`}
+                      >
+                        {axis}
+                      </span>
+                      <input
+                        type="range"
+                        min={-180}
+                        max={180}
+                        step={1}
+                        value={radToDeg(boneRot[idx])}
+                        onChange={(e) => updateBoneSlider(axis, 'rot', parseFloat(e.target.value))}
+                        className="flex-1 accent-amber-400"
+                      />
+                      <span className="w-10 text-right font-mono text-[11px] text-slate-200 tabular-nums">
+                        {radToDeg(boneRot[idx])}°
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="p-3 rounded-2xl bg-[#131823] border border-white/10 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-emerald-300">
+                      Position &amp; Scale
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = cloneBonePose(currentPose);
+                        if (next.bonePos) delete next.bonePos[selectedBone];
+                        if (next.boneScale) delete next.boneScale[selectedBone];
+                        poseRef.current = next;
+                        setCurrentPose(next);
+                      }}
+                      className="text-[10px] font-bold text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                  {(['x', 'y', 'z'] as const).map((axis, idx) => (
+                    <div key={`p-${axis}`} className="flex items-center gap-2">
+                      <span className="w-8 text-[10px] font-bold uppercase text-slate-400">
+                        P{axis}
+                      </span>
+                      <input
+                        type="range"
+                        min={-1.5}
+                        max={1.5}
+                        step={0.02}
+                        value={bonePos[idx]}
+                        onChange={(e) => updateBoneSlider(axis, 'pos', parseFloat(e.target.value))}
+                        className="flex-1 accent-emerald-400"
+                      />
+                      <span className="w-10 text-right font-mono text-[10px] text-slate-300 tabular-nums">
+                        {bonePos[idx].toFixed(2)}
+                      </span>
+                    </div>
+                  ))}
+                  {(['x', 'y', 'z'] as const).map((axis, idx) => (
+                    <div key={`s-${axis}`} className="flex items-center gap-2">
+                      <span className="w-8 text-[10px] font-bold uppercase text-slate-400">
+                        S{axis}
+                      </span>
+                      <input
+                        type="range"
+                        min={0.2}
+                        max={3.0}
+                        step={0.05}
+                        value={boneScale[idx]}
+                        onChange={(e) => updateBoneSlider(axis, 'scale', parseFloat(e.target.value))}
+                        className="flex-1 accent-sky-400"
+                      />
+                      <span className="w-10 text-right font-mono text-[10px] text-slate-300 tabular-nums">
+                        {boneScale[idx].toFixed(2)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCopiedPose(cloneBonePose(poseRef.current));
+                      showToast('Copied pose');
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[#18202F] border border-white/10 font-bold hover:bg-[#222D42] cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    Copy Pose
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!copiedPose}
+                    onClick={() => {
+                      if (!copiedPose) return;
+                      const cloned = cloneBonePose(copiedPose);
+                      poseRef.current = cloned;
+                      setCurrentPose(cloned);
+                      showToast('Pasted pose');
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[#18202F] border border-white/10 font-bold hover:bg-[#222D42] disabled:opacity-40 cursor-pointer"
+                  >
+                    <ClipboardPaste className="w-3.5 h-3.5" />
+                    Paste Pose
+                  </button>
+                </div>
+
                 <button
                   type="button"
                   onClick={() => {
                     const reset = cloneBonePose(DEFAULT_BONE_POSE);
                     poseRef.current = reset;
                     setCurrentPose(reset);
+                    showToast('Reset pose to rest');
                   }}
-                  className="w-full mt-2 py-1.5 text-[11px] font-bold bg-[#333944] border border-[#495162] hover:bg-[#434B5A] cursor-pointer"
+                  className="w-full py-2.5 rounded-xl bg-slate-800/80 border border-white/10 font-bold hover:bg-slate-700 cursor-pointer"
                 >
-                  Reset Pose to Rest
+                  Reset Full Body Pose
                 </button>
-                <div className="pt-2 border-t border-[#343944] text-[10px] text-[#9AA4B2]">
-                  Pose Y Offset:
-                  <input
-                    type="range"
-                    min={-1.0}
-                    max={1.5}
-                    step={0.02}
-                    value={currentPose.bodyY}
-                    onChange={(e) => {
-                      const next = { ...cloneBonePose(currentPose), bodyY: parseFloat(e.target.value) };
-                      poseRef.current = next;
-                      setCurrentPose(next);
-                    }}
-                    className="w-full mt-1"
-                  />
-                </div>
               </>
             )}
 
             {sideTab === 'props' && (
               <>
                 {emote.props.length > 0 && (
-                  <div className="space-y-1 pb-2 border-b border-[#343944]">
-                    <div className="text-[10px] uppercase text-[#9AA4B2] font-bold">Active Props</div>
+                  <div className="space-y-1.5 pb-2 border-b border-white/10">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">
+                      Active Props ({emote.props.length})
+                    </div>
                     {emote.props.map((p) => (
                       <div
                         key={p.id}
                         onClick={() => setSelectedPropId(p.id)}
-                        className={`flex items-center justify-between gap-1 px-2 py-1 border cursor-pointer ${
+                        className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border cursor-pointer ${
                           selectedPropId === p.id
-                            ? 'bg-[#364154] border-[#60A5FA]'
-                            : 'bg-[#2A2E37] border-[#3F4654]'
+                            ? 'bg-sky-500/20 border-sky-400 text-white'
+                            : 'bg-[#161C28] border-white/10 text-slate-200'
                         }`}
                       >
-                        <span className="truncate text-[11px] font-semibold">{p.name}</span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-3.5 h-3.5 rounded-sm border border-black/50 shrink-0"
+                            style={{ backgroundColor: p.color }}
+                          />
+                          <span className="truncate font-bold">{p.name}</span>
+                        </div>
                         <button
                           type="button"
                           onClick={(ev) => {
                             ev.stopPropagation();
-                            setEmote((prev) => ({ ...prev, props: prev.props.filter((x) => x.id !== p.id) }));
+                            pushUndo(emote);
+                            setEmote((prev) => ({
+                              ...prev,
+                              props: prev.props.filter((x) => x.id !== p.id),
+                            }));
                             if (selectedPropId === p.id) setSelectedPropId(null);
                           }}
-                          className="text-[10px] text-[#FF7D89] hover:text-white px-1 cursor-pointer"
+                          className="p-1 text-rose-400 hover:text-rose-200 cursor-pointer"
                         >
-                          ×
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     ))}
@@ -927,8 +1653,8 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                 )}
 
                 {selectedProp && (
-                  <div className="p-2 bg-[#1A1D23] border border-[#3E4554] space-y-1.5">
-                    <div className="text-[10px] font-bold text-[#60A5FA]">Attach Bone</div>
+                  <div className="p-3 rounded-2xl bg-[#131823] border border-sky-400/35 space-y-2">
+                    <div className="text-[11px] font-bold text-sky-300">Attach Prop to Bone</div>
                     <select
                       value={selectedProp.parentBone}
                       onChange={(e) => {
@@ -938,7 +1664,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                           props: prev.props.map((p) => (p.id === selectedProp.id ? { ...p, parentBone: bone } : p)),
                         }));
                       }}
-                      className="w-full px-1.5 py-1 text-[11px] bg-[#111317] border border-[#424959]"
+                      className="w-full px-2.5 py-2 text-xs font-semibold rounded-xl bg-[#090C12] border border-white/15"
                     >
                       {ATTACH_BONES.map((b) => (
                         <option key={b.id} value={b.id}>{b.label}</option>
@@ -947,38 +1673,63 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                   </div>
                 )}
 
-                <div className="text-[10px] uppercase text-[#9AA4B2] font-bold">Add Prop</div>
-                <input
-                  type="text"
-                  value={propSearch}
-                  onChange={(e) => setPropSearch(e.target.value)}
-                  placeholder="Search blocks / 4,200+ items..."
-                  className="w-full px-2 py-1 text-[11px] bg-[#14161A] border border-[#3E4452]"
-                />
-                <div className="flex gap-1">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={propSearch}
+                    onChange={(e) => setPropSearch(e.target.value)}
+                    placeholder="Search blocks / 4,200+ items..."
+                    className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-[#090C12] border border-white/15 focus:border-sky-400 outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
                   {(['blocks', 'items', 'catalog'] as const).map((st) => (
                     <button
                       key={st}
                       type="button"
                       onClick={() => setPropSourceTab(st)}
-                      className={`flex-1 py-1 text-[10px] font-bold border cursor-pointer ${
-                        propSourceTab === st ? 'bg-[#3B82F6] border-[#60A5FA] text-white' : 'bg-[#2C313A] border-[#424856]'
+                      className={`py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer ${
+                        propSourceTab === st
+                          ? 'bg-sky-500/85 border-sky-300 text-white'
+                          : 'bg-[#161C28] border-white/10 text-slate-300'
                       }`}
                     >
                       {st === 'blocks' ? 'Blocks' : st === 'items' ? 'Items' : '4,000+'}
                     </button>
                   ))}
                 </div>
-                <div className="grid grid-cols-2 gap-1 max-h-48 overflow-y-auto pr-0.5">
+
+                <div className="grid grid-cols-2 gap-1.5 max-h-60 overflow-y-auto pr-0.5">
                   {propSourceTab === 'blocks' &&
                     filteredBlocks.map((b) => (
                       <button
                         key={b.id}
                         type="button"
-                        onClick={() => addProp(b.label, 'block', BLOCK_DEFS[b.id]?.particleColor ?? '#9CA3AF', { blockId: b.id })}
-                        className="px-1.5 py-1 text-left text-[10px] bg-[#2C313A] border border-[#3F4654] hover:bg-[#3C4657] truncate cursor-pointer"
+                        onClick={() =>
+                          addProp(
+                            b.label,
+                            'block',
+                            BLOCK_DEFS[b.id]?.particleColor ?? '#9CA3AF',
+                            { blockId: b.id }
+                          )
+                        }
+                        className="flex items-center gap-2 px-2 py-2 rounded-xl text-left text-[11px] font-semibold bg-[#161C28] border border-white/10 hover:bg-[#232D42] truncate cursor-pointer"
                       >
-                        + {b.label}
+                        {BLOCK_DEFS[b.id]?.dropItem ? (
+                          <img
+                            src={getItemIconDataUrl(BLOCK_DEFS[b.id]!.dropItem!)}
+                            alt={b.label}
+                            className="w-5 h-5 pixelated shrink-0"
+                          />
+                        ) : (
+                          <span
+                            className="w-4 h-4 rounded-sm border border-black/40 shrink-0"
+                            style={{ backgroundColor: BLOCK_DEFS[b.id]?.particleColor ?? '#9CA3AF' }}
+                          />
+                        )}
+                        <span className="truncate">{b.label}</span>
                       </button>
                     ))}
                   {propSourceTab === 'items' &&
@@ -986,10 +1737,22 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                       <button
                         key={it.id!}
                         type="button"
-                        onClick={() => addProp(it.label, 'item', ITEM_DEFS[it.id!]?.accentColor ?? '#D1D5DB', { itemId: it.id! })}
-                        className="px-1.5 py-1 text-left text-[10px] bg-[#2C313A] border border-[#3F4654] hover:bg-[#3C4657] truncate cursor-pointer"
+                        onClick={() =>
+                          addProp(
+                            it.label,
+                            'item',
+                            ITEM_DEFS[it.id!]?.accentColor ?? '#D1D5DB',
+                            { itemId: it.id! }
+                          )
+                        }
+                        className="flex items-center gap-2 px-2 py-2 rounded-xl text-left text-[11px] font-semibold bg-[#161C28] border border-white/10 hover:bg-[#232D42] truncate cursor-pointer"
                       >
-                        + {it.label}
+                        <img
+                          src={getItemIconDataUrl(it.id!)}
+                          alt={it.label}
+                          className="w-5 h-5 pixelated shrink-0"
+                        />
+                        <span className="truncate">{it.label}</span>
                       </button>
                     ))}
                   {propSourceTab === 'catalog' &&
@@ -998,9 +1761,14 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                         key={c.id}
                         type="button"
                         onClick={() => addCatalogProp(c)}
-                        className="px-1.5 py-1 text-left text-[10px] bg-[#2C313A] border border-[#3F4654] hover:bg-[#3C4657] truncate cursor-pointer"
+                        className="flex items-center gap-2 px-2 py-2 rounded-xl text-left text-[11px] font-semibold bg-[#161C28] border border-white/10 hover:bg-[#232D42] truncate cursor-pointer"
                       >
-                        + {c.name}
+                        <img
+                          src={getCatalogIconDataUrl(c)}
+                          alt={c.name}
+                          className="w-5 h-5 pixelated shrink-0"
+                        />
+                        <span className="truncate">{c.name}</span>
                       </button>
                     ))}
                 </div>
@@ -1008,130 +1776,211 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
             )}
 
             {sideTab === 'library' && (
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 {library.map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => {
+                      pushUndo(emote);
                       setEmote(item);
                       setDurationDraft(String(item.duration));
                       setSelectedPropId(null);
                       handleScrub(0);
                       showToast(`Loaded "${item.name}"`);
                     }}
-                    className="w-full text-left px-2 py-1.5 bg-[#2A2E37] border border-[#3E4554] hover:bg-[#373E4D] cursor-pointer"
+                    className="w-full text-left p-3 rounded-2xl bg-[#161C28] border border-white/10 hover:border-amber-400/60 hover:bg-[#20293B] cursor-pointer transition-colors"
                   >
-                    <div className="font-bold text-[11px] truncate">{item.name}</div>
-                    <div className="text-[10px] text-[#9AA4B2]">
-                      {item.duration.toFixed(1)}s · {item.boneKeyframes.length} kf · {item.props.length} props
+                    <div className="font-black text-sm text-white truncate">{item.name}</div>
+                    <div className="text-[11px] text-slate-400 mt-1 flex items-center gap-2">
+                      <span>{item.duration.toFixed(1)}s</span>
+                      <span>·</span>
+                      <span>{item.boneKeyframes.length} KF</span>
+                      <span>·</span>
+                      <span>{item.props.length} props</span>
+                      {item.loop && <span className="text-emerald-400 font-bold">LOOP</span>}
                     </div>
                   </button>
                 ))}
               </div>
             )}
           </div>
-        </div>
+        </aside>
       </div>
 
-      {/* Bottom Unlimited Timeline Bar */}
-      <div className="bg-[#1B1E24] border-t border-[#343944] px-3 py-2 space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <div className="flex items-center gap-1.5">
+      {/* Bottom Modern Multi-Track Unlimited Timeline Sequencer */}
+      <footer className="bg-[#0B0E16] border-t border-white/10 px-4 py-3 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          {/* Big Transport & Keyframe Buttons */}
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setPlaying((v) => !v)}
-              className="px-3 py-1 font-bold bg-[#488E38] border border-[#70C65A] text-white hover:bg-[#57A844] cursor-pointer"
+              onClick={() => {
+                const next = !playingRef.current;
+                if (next && playheadRef.current >= emoteRef.current.duration - 0.01) {
+                  handleScrub(0);
+                }
+                playingRef.current = next;
+                setPlaying(next);
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-black bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-[0_0_16px_rgba(16,185,129,0.4)] cursor-pointer"
             >
-              {playing ? 'Pause' : 'Play'}
+              {playing ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current" />}
+              <span>{playing ? 'Pause' : 'Play'}</span>
             </button>
             <button
               type="button"
               onClick={() => handleScrub(0)}
-              className="px-2 py-1 font-bold bg-[#2C313A] border border-[#424856] hover:bg-[#3A414E] cursor-pointer"
+              className="p-2.5 rounded-xl bg-[#1A202D] border border-white/10 hover:bg-[#262F42] cursor-pointer"
+              title="Stop & Reset to 0s"
             >
-              Stop
+              <Square className="w-4 h-4 fill-current text-slate-200" />
             </button>
             <button
               type="button"
               onClick={addKeyframeAtPlayhead}
-              className="px-2.5 py-1 font-bold bg-[#D99B26] border border-[#F5D76E] text-[#111] hover:bg-[#F5C542] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer"
             >
-              + Keyframe
+              <KeyRound className="w-4 h-4" />
+              <span>+ Keyframe</span>
             </button>
             <button
               type="button"
               onClick={deleteKeyframeNearPlayhead}
-              className="px-2 py-1 font-bold bg-[#5C2929] border border-[#8E3C3C] hover:bg-[#7A3535] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-rose-950/80 border border-rose-500/40 text-rose-200 hover:bg-rose-800/80 cursor-pointer"
             >
-              Del KF
+              <Trash2 className="w-4 h-4" />
+              <span>Del KF</span>
             </button>
-            <label className="flex items-center gap-1 ml-2 text-[#CBD2DC] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={emote.loop}
-                onChange={(e) => setEmote((prev) => ({ ...prev, loop: e.target.checked }))}
-              />
-              Loop
-            </label>
+
+            <button
+              type="button"
+              onClick={() => setEmote((prev) => ({ ...prev, loop: !prev.loop }))}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
+                emote.loop
+                  ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                  : 'bg-[#1A202D] border-white/10 text-slate-400'
+              }`}
+            >
+              <Repeat className="w-4 h-4" />
+              <span>Loop</span>
+            </button>
+
+            <div className="flex items-center rounded-xl overflow-hidden border border-white/10 bg-[#141923]">
+              {([0.5, 1, 2] as const).map((sp) => (
+                <button
+                  key={sp}
+                  type="button"
+                  onClick={() => setPlaybackSpeed(sp)}
+                  className={`px-2.5 py-1.5 text-[11px] font-bold cursor-pointer ${
+                    playbackSpeed === sp ? 'bg-slate-600 text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {sp}x
+                </button>
+              ))}
+            </div>
           </div>
 
-          {/* Unlimited timeline length setter */}
-          <div className="flex items-center gap-1.5">
-            <span className="text-[#9AA4B2]">
-              {playhead.toFixed(2)}s /
+          {/* Unlimited Duration Setter */}
+          <div className="flex items-center gap-2 text-xs">
+            <span ref={timecodeRef} className="font-mono font-black text-amber-300 text-sm tabular-nums min-w-[54px] text-right">
+              {formatSec(playhead)}
             </span>
+            <span className="text-slate-500">/</span>
             <input
               type="number"
               min={0.5}
               step={0.5}
               value={durationDraft}
               onChange={(e) => handleApplyDuration(e.target.value)}
-              className="w-16 px-1.5 py-0.5 bg-[#121418] border border-[#424856] text-right text-[11px]"
-              title="Unlimited timeline length (seconds)"
+              className="w-20 px-2 py-1.5 rounded-xl bg-[#090C12] border border-white/15 font-mono text-right text-xs text-white focus:border-amber-400 outline-none"
+              title="Unlimited timeline duration in seconds"
             />
-            <span className="text-[#9AA4B2]">s</span>
-            {[2, 5, 15, 60].map((sec) => (
-              <button
-                key={sec}
-                type="button"
-                onClick={() => handleApplyDuration(String(sec))}
-                className="px-1.5 py-0.5 text-[10px] bg-[#2C313A] border border-[#424856] hover:bg-[#3A414E] cursor-pointer"
-              >
-                {sec}s
-              </button>
-            ))}
+            <span className="text-slate-400 font-bold">s</span>
+            <div className="hidden lg:flex items-center gap-1">
+              {[2, 5, 15, 60, 300].map((sec) => (
+                <button
+                  key={sec}
+                  type="button"
+                  onClick={() => handleApplyDuration(String(sec))}
+                  className="px-2 py-1 rounded-lg text-[10px] font-bold bg-[#1A202D] border border-white/10 hover:bg-[#273145] cursor-pointer"
+                >
+                  {sec}s
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
-        {/* Scrubber + keyframe diamond markers */}
-        <div className="relative pt-1 pb-1">
-          <input
-            type="range"
-            min={0}
-            max={Math.max(0.5, emote.duration)}
-            step={0.01}
-            value={Math.min(playhead, emote.duration)}
-            onChange={(e) => handleScrub(parseFloat(e.target.value))}
-            className="w-full accent-[#F5D76E]"
-          />
-          <div className="relative h-3 mt-0.5">
-            {(selectedProp ? selectedProp.keyframes : emote.boneKeyframes).map((kf) => {
+        {/* Multi-Track Keyframe Lanes */}
+        <div className="relative rounded-xl bg-[#111621] border border-white/10 px-3 py-2 space-y-1.5 overflow-hidden">
+          <div className="relative">
+            <input
+              ref={scrubberInputRef}
+              type="range"
+              min={0}
+              max={Math.max(0.5, emote.duration)}
+              step={0.01}
+              defaultValue={playhead}
+              onChange={(e) => handleScrub(parseFloat(e.target.value))}
+              className="w-full h-2 accent-amber-400 cursor-pointer relative z-20"
+            />
+            {/* Playhead Indicator Line */}
+            <div
+              ref={playheadNeedleRef}
+              style={{ left: `${Math.max(0, Math.min(100, (playhead / Math.max(0.5, emote.duration)) * 100))}%` }}
+              className="pointer-events-none absolute top-0 bottom-[-28px] w-0.5 bg-amber-400/90 z-10 shadow-[0_0_8px_rgba(251,191,36,0.9)]"
+            />
+          </div>
+
+          {/* Skeleton Pose Track */}
+          <div className="relative h-6 flex items-center rounded-lg bg-[#0B0F17] border border-white/5 px-2">
+            <span className="pointer-events-none text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1 z-10">
+              <Layers className="w-3 h-3 text-amber-400" />
+              Body Pose ({emote.boneKeyframes.length})
+            </span>
+            {emote.boneKeyframes.map((kf) => {
               const pct = Math.max(0, Math.min(100, (kf.time / Math.max(0.5, emote.duration)) * 100));
               return (
                 <button
                   key={kf.id}
                   type="button"
-                  onClick={() => handleScrub(kf.time)}
+                  onClick={() => {
+                    setSelectedPropId(null);
+                    handleScrub(kf.time);
+                  }}
                   style={{ left: `${pct}%` }}
-                  title={`${kf.time.toFixed(2)}s`}
-                  className="absolute -translate-x-1/2 top-0.5 w-2.5 h-2.5 rotate-45 bg-[#F5D76E] border border-black hover:scale-125 cursor-pointer"
+                  title={`Pose @ ${kf.time.toFixed(2)}s`}
+                  className="absolute -translate-x-1/2 w-3.5 h-3.5 rotate-45 bg-amber-400 border-2 border-[#0B0F17] hover:scale-125 transition-transform cursor-pointer z-20 shadow-[0_0_6px_rgba(251,191,36,0.65)]"
                 />
               );
             })}
           </div>
+
+          {/* Selected Prop Track (shown whenever a prop is active) */}
+          {selectedProp && (
+            <div className="relative h-6 flex items-center rounded-lg bg-[#0B0F17] border border-sky-500/20 px-2">
+              <span className="pointer-events-none text-[10px] font-bold text-sky-300 uppercase tracking-wider truncate z-10">
+                Prop: {selectedProp.name} ({selectedProp.keyframes.length})
+              </span>
+              {selectedProp.keyframes.map((kf) => {
+                const pct = Math.max(0, Math.min(100, (kf.time / Math.max(0.5, emote.duration)) * 100));
+                return (
+                  <button
+                    key={kf.id}
+                    type="button"
+                    onClick={() => handleScrub(kf.time)}
+                    style={{ left: `${pct}%` }}
+                    title={`${selectedProp.name} @ ${kf.time.toFixed(2)}s`}
+                    className="absolute -translate-x-1/2 w-3.5 h-3.5 rotate-45 bg-sky-400 border-2 border-[#0B0F17] hover:scale-125 transition-transform cursor-pointer z-20 shadow-[0_0_6px_rgba(56,189,248,0.65)]"
+                  />
+                );
+              })}
+            </div>
+          )}
         </div>
-      </div>
+      </footer>
     </div>
   );
 };

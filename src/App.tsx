@@ -605,9 +605,16 @@ function GameShell() {
             touchControlsEnabled={touchControlsEnabled}
             compactHeight={compactHeight}
             showPovButton={settings.showPovButton}
+            showEmoteButton={settings.showEmoteButton !== false}
             bbsPlaying={Boolean(bbs?.playing)}
             bbsHasProjects={(bbs?.projects.length ?? 0) > 0}
             onCyclePov={() => engineRef.current?.cyclePovMode()}
+            onOpenEmotes={() => {
+              engineRef.current?.exitPointerLock();
+              setEmoteWheelMode('play');
+              setEmoteToAssign(null);
+              setEmoteWheelOpen(true);
+            }}
             onToggleTouchControls={() => setTouchControlsEnabled((v) => !v)}
             onOpenSettings={handleOpenSettings}
             onOpenCommandBar={() => {

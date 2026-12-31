@@ -651,7 +651,60 @@ export function getCatalogCount(): number {
   return getFullCatalog().length;
 }
 
-/** Lazy cached crisp 16x16 pixel icon renderer (zero startup overhead!) */
+function hashStr(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function makeRng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function px(ctx: CanvasRenderingContext2D, x: number, y: number, color: string, w = 1, h = 1): void {
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.floor(x), Math.floor(y), Math.floor(w), Math.floor(h));
+}
+
+function drawOutlinedGrid(
+  ctx: CanvasRenderingContext2D,
+  rows: string[],
+  palette: Record<string, string>,
+  outlineColor?: string
+): void {
+  const h = rows.length;
+  const w = rows[0]?.length ?? 16;
+  if (outlineColor) {
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (rows[y][x] !== '.') continue;
+        const n =
+          (y > 0 && rows[y - 1][x] !== '.') ||
+          (y < h - 1 && rows[y + 1][x] !== '.') ||
+          (x > 0 && rows[y][x - 1] !== '.') ||
+          (x < w - 1 && rows[y][x + 1] !== '.');
+        if (n) px(ctx, x, y, outlineColor);
+      }
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    const row = rows[y];
+    for (let x = 0; x < row.length; x++) {
+      const ch = row[x];
+      if (ch === '.' || !ch) continue;
+      px(ctx, x, y, palette[ch] || palette.M);
+    }
+  }
+}
+
+/** Lazy cached authentic 16x16 Minecraft pixel-art icon renderer */
 export function getCatalogIconDataUrl(entry: CatalogEntry): string {
   const cached = _iconCache.get(entry.id);
   if (cached) return cached;
@@ -660,63 +713,465 @@ export function getCatalogIconDataUrl(entry: CatalogEntry): string {
   c.width = 16;
   c.height = 16;
   const ctx = c.getContext('2d')!;
-  const hi = shadeHex(entry.color, 1.24);
-  const lo = entry.accent;
-  const ol = '#181A1F';
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, 16, 16);
+
+  const seed = hashStr(entry.id);
+  const rand = makeRng(seed);
+  const nameL = entry.name.toLowerCase();
+
+  const ol = shadeHex(entry.color, 0.28);
+  const dk = shadeHex(entry.color, 0.58);
+  const md = entry.color;
+  const lt = shadeHex(entry.color, 1.24);
+  const hi = shadeHex(entry.color, 1.48);
+
+  const pal: Record<string, string> = {
+    O: ol,
+    D: dk,
+    M: md,
+    L: lt,
+    H: hi,
+    W: '#FFFFFF',
+    S: '#7B532F', // stick dark
+    T: '#A87642', // stick light
+    K: '#51341B', // stick outline
+    G: '#DCE8F5', // glass
+    C: '#9B7B54', // cork
+  };
 
   if (entry.kind === 'block') {
-    // Crisp isometric 3D block silhouette
-    ctx.fillStyle = hi;
-    ctx.beginPath();
-    ctx.moveTo(8, 1); ctx.lineTo(15, 4); ctx.lineTo(8, 8); ctx.lineTo(1, 4); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = entry.color;
-    ctx.beginPath();
-    ctx.moveTo(1, 4); ctx.lineTo(8, 8); ctx.lineTo(8, 15); ctx.lineTo(1, 11); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = lo;
-    ctx.beginPath();
-    ctx.moveTo(15, 4); ctx.lineTo(8, 8); ctx.lineTo(8, 15); ctx.lineTo(15, 11); ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = ol;
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    ctx.moveTo(8, 1); ctx.lineTo(15, 4); ctx.lineTo(15, 11); ctx.lineTo(8, 15); ctx.lineTo(1, 11); ctx.lineTo(1, 4); ctx.closePath(); ctx.stroke();
+    // True pixel-locked 16x16 isometric Minecraft block renderer (no jagged interior outlines!)
+    const isBrick = nameL.includes('brick') || nameL.includes('tile') || nameL.includes('masonry');
+    const isPlank = nameL.includes('plank') || nameL.includes('wood') || entry.category === 'Wood';
+    const isOre = nameL.includes('ore');
+    const isGlass = nameL.includes('glass') || nameL.includes('ice') || nameL.includes('crystal');
+    const isLeaves = nameL.includes('leave') || nameL.includes('moss') || nameL.includes('vine') || nameL.includes('bush') || nameL.includes('foliage');
+    const isPillar = nameL.includes('log') || nameL.includes('pillar') || nameL.includes('column');
+    const isChiseled = nameL.includes('chisel') || nameL.includes('cut') || nameL.includes('polish') || nameL.includes('smooth');
+    const isLamp = nameL.includes('lantern') || nameL.includes('glow') || nameL.includes('lamp') || nameL.includes('beacon');
+
+    // Exact symmetrical 16x16 Minecraft isometric cube mask (zero holes, crisp silhouette)
+    const BLOCK_MASK = [
+      '................',
+      '......OOOO......',
+      '....OOTTTTOO....',
+      '..OOTTTTTTTTOO..',
+      '.OTTTTTTTTTTTTO.',
+      '.OLLOTTTTTTORRO.',
+      '.OLLLLOTTTORRRO.',
+      '.OLLLLLLORRRRRO.',
+      '.OLLLLLLORRRRRO.',
+      '.OLLLLLLORRRRRO.',
+      '.OLLLLLLORRRRRO.',
+      '.OLLLLLLORRRRRO.',
+      '..OLLLLLORRRRO..',
+      '....OLLOORRO....',
+      '......OOOO......',
+      '................',
+    ];
+
+    for (let y = 0; y < 16; y++) {
+      const row = BLOCK_MASK[y];
+      for (let x = 0; x < 16; x++) {
+        const ch = row[x];
+        if (ch === '.') continue;
+        if (ch === 'O') {
+          const isInnerSeam =
+            x > 0 && x < 15 && y > 0 && y < 15 &&
+            row[x - 1] !== '.' && row[x + 1] !== '.' &&
+            BLOCK_MASK[y - 1][x] !== '.' && BLOCK_MASK[y + 1][x] !== '.';
+          px(ctx, x, y, isInnerSeam ? dk : ol);
+          continue;
+        }
+
+        const r = rand();
+        const inTop = ch === 'T';
+        const inLeft = ch === 'L';
+        let base = inTop ? lt : inLeft ? md : dk;
+
+        if (isBrick) {
+          const mortar = (y % 3 === 0) || (((x + (Math.floor(y / 3) % 2) * 2) % 4) === 0);
+          base = mortar ? shadeHex(base, 0.62) : shadeHex(base, 0.90 + r * 0.20);
+        } else if (isPlank) {
+          const seam = y % 3 === 0;
+          const grain = (x + y * 2) % 5 === 0;
+          base = seam ? shadeHex(base, 0.66) : grain ? shadeHex(base, 0.86) : shadeHex(base, 0.94 + r * 0.14);
+        } else if (isPillar) {
+          const bark = x % 2 === 0 && r > 0.35;
+          const ring = Math.hypot(x - 7.5, (y - 4.0) * 1.9);
+          base = inTop
+            ? ring < 2.2
+              ? shadeHex(lt, 0.72)
+              : ring > 3.6
+                ? shadeHex(lt, 0.86)
+                : lt
+            : bark
+              ? shadeHex(base, 0.72)
+              : shadeHex(base, 0.94 + r * 0.12);
+        } else if (isOre) {
+          const rock = shadeHex(inTop ? '#969AA2' : inLeft ? '#7B7F87' : '#5B5F67', 0.86 + r * 0.28);
+          const fleck = (!inTop && r > 0.68) || (inTop && r > 0.80);
+          base = fleck ? (r > 0.88 ? hi : entry.color) : rock;
+        } else if (isGlass) {
+          const sheen = (x + y) % 5 === 0;
+          base = sheen ? '#FFFFFF' : shadeHex(base, r > 0.5 ? 1.12 : 0.94);
+        } else if (isLeaves) {
+          base = r > 0.72 ? hi : r < 0.26 ? ol : shadeHex(base, 0.84 + r * 0.28);
+        } else if (isChiseled) {
+          const frame = x === 3 || x === 12 || y === 6 || y === 11;
+          base = frame ? shadeHex(base, 0.76) : shadeHex(base, 0.95 + r * 0.10);
+        } else if (isLamp) {
+          const core = Math.abs(x - 7.5) < 3.2 && y >= 6 && y <= 11;
+          base = core ? (r > 0.38 ? '#FFF9C4' : hi) : shadeHex(base, 0.88 + r * 0.16);
+        } else {
+          // Authentic Minecraft dappled stone/dirt pixel grain
+          base = r > 0.82 ? shadeHex(base, 1.16) : r < 0.18 ? shadeHex(base, 0.80) : shadeHex(base, 0.92 + r * 0.16);
+        }
+
+        // Crisp 1px top-ridge sheen for Minecraft 3D depth
+        if (inTop && y <= 3) {
+          base = shadeHex(base, 1.08);
+        }
+        px(ctx, x, y, base);
+      }
+    }
   } else if (entry.kind === 'sword') {
-    ctx.fillStyle = '#6E4C28'; ctx.fillRect(2, 12, 3, 2);
-    ctx.fillStyle = lo; ctx.fillRect(4, 9, 4, 2); ctx.fillRect(5, 10, 2, 2);
-    ctx.fillStyle = entry.color;
-    for (let i = 0; i < 8; i++) ctx.fillRect(6 + i, 8 - i, 2, 2);
-    ctx.fillStyle = hi;
-    for (let i = 0; i < 7; i++) ctx.fillRect(6 + i, 7 - i, 1, 1);
+    const rows = [
+      '.............OH.',
+      '............OHL.',
+      '...........OHLM.',
+      '..........OHLM..',
+      '.........OHLM...',
+      '........OHLM....',
+      '.......OHLM.....',
+      '...O..OHLM......',
+      '..ODOOHLM.......',
+      '...ODMDM........',
+      '...KTDMD........',
+      '..KTK.DO........',
+      '.KTK............',
+      '.OK.............',
+      '................',
+      '................',
+    ];
+    drawOutlinedGrid(ctx, rows, pal);
   } else if (entry.kind === 'tool') {
-    ctx.fillStyle = '#7A542C';
-    for (let i = 0; i < 8; i++) ctx.fillRect(3 + i, 12 - i, 2, 2);
-    ctx.fillStyle = entry.color;
-    ctx.fillRect(6, 2, 8, 2);
-    ctx.fillRect(11, 3, 3, 5);
-    ctx.fillStyle = hi; ctx.fillRect(7, 2, 5, 1);
+    if (nameL.includes('axe') && !nameL.includes('pick')) {
+      const rows = [
+        '........OOMMOO..',
+        '.......OMHHLMMO.',
+        '......OMHLMMDO..',
+        '......OMLMDMDO..',
+        '.......OMDTDO...',
+        '........OTKO....',
+        '.......OTK......',
+        '......OTK.......',
+        '.....OTK........',
+        '....OTK.........',
+        '...OTK..........',
+        '..OTK...........',
+        '.OSK............',
+        '.OK.............',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else if (nameL.includes('shovel') || nameL.includes('spade')) {
+      const rows = [
+        '...........OHMO.',
+        '..........OHLMO.',
+        '..........OHLMO.',
+        '..........OMDMO.',
+        '.........OTMOO..',
+        '........OTK.....',
+        '.......OTK......',
+        '......OTK.......',
+        '.....OTK........',
+        '....OTK.........',
+        '...OTK..........',
+        '..OSK...........',
+        '.OSK............',
+        '.OK.............',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else if (nameL.includes('hoe') || nameL.includes('scythe')) {
+      const rows = [
+        '......OOMMMHHO..',
+        '.....OMLLHHMMO..',
+        '......OODMMDTO..',
+        '.........OOTKO..',
+        '........OTK.....',
+        '.......OTK......',
+        '......OTK.......',
+        '.....OTK........',
+        '....OTK.........',
+        '...OTK..........',
+        '..OSK...........',
+        '.OSK............',
+        '.OK.............',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else {
+      // Pickaxe (classic crisp diagonal Minecraft pickaxe)
+      const rows = [
+        '.....OOMMMMOO...',
+        '....OMLHHHLMOO..',
+        '.....OODMTMLLMO.',
+        '........OTK.DMO.',
+        '.......OTK..DMO.',
+        '......OTK...OO..',
+        '.....OTK........',
+        '....OTK.........',
+        '...OTK..........',
+        '..OSK...........',
+        '.OSK............',
+        '.OK.............',
+        '................',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    }
   } else if (entry.kind === 'armor') {
-    ctx.fillStyle = ol; ctx.fillRect(3, 2, 10, 12);
-    ctx.fillStyle = entry.color;
-    ctx.fillRect(4, 3, 3, 4); ctx.fillRect(9, 3, 3, 4); ctx.fillRect(4, 6, 8, 7);
-    ctx.fillStyle = hi; ctx.fillRect(5, 7, 3, 4);
-    ctx.fillStyle = lo; ctx.fillRect(9, 9, 2, 3);
+    if (nameL.includes('helmet') || nameL.includes('cap') || nameL.includes('crown')) {
+      const rows = [
+        '................',
+        '................',
+        '....OOOOOOOO....',
+        '...OMLLHHLLMO...',
+        '..OMHLLMMLLMDO..',
+        '..OMLMMMMMMMDO..',
+        '..OMMDO..ODMMO..',
+        '..OMDO....ODMO..',
+        '..ODO......ODO..',
+        '..OO........OO..',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else if (nameL.includes('legging') || nameL.includes('pants') || nameL.includes('greave')) {
+      const rows = [
+        '................',
+        '..OOOOOOOOOOOO..',
+        '..OMLLHHHLLMMO..',
+        '..OMMMDDDDMMMO..',
+        '..OMLMO..OMDMO..',
+        '..OMLMO..OMDMO..',
+        '..OMLMO..OMDMO..',
+        '..OMMMO..OMDMO..',
+        '..OMMMO..OMDMO..',
+        '..OMDMO..OMDMO..',
+        '..OMDMO..ODMMO..',
+        '..ODDO....ODDO..',
+        '..OOOO....OOOO..',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else if (nameL.includes('boot') || nameL.includes('shoe')) {
+      const rows = [
+        '................',
+        '................',
+        '................',
+        '................',
+        '..OOOO....OOOO..',
+        '..OMLO....OMLO..',
+        '..OMLO....OMLO..',
+        '..OMMO....OMMO..',
+        '.OMHMO....OMHMO.',
+        '.OMLMDO..OMLMDO.',
+        '.OMDDDO..OMDDDO.',
+        '.OOOOOO..OOOOOO.',
+        '................',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else {
+      // Chestplate / Tunic
+      const rows = [
+        '..OOOO....OOOO..',
+        '.OMHLMO..OMLLMO.',
+        '.OMHLLMOOMMLDMO.',
+        '.OMMMHLLLLMMDDMO',
+        '.OMM.OMHHMO.MDMO',
+        '..OO.OMLLMO.OO..',
+        '.....OMMMDO.....',
+        '.....OMLMDO.....',
+        '.....OMMMDO.....',
+        '.....OMMMDO.....',
+        '.....OMDDDO.....',
+        '.....ODDDDO.....',
+        '.....OOOOOO.....',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    }
   } else if (entry.kind === 'potion') {
-    ctx.fillStyle = '#C8D0D8'; ctx.fillRect(6, 2, 4, 2); ctx.fillRect(7, 4, 2, 2);
-    ctx.fillStyle = ol; ctx.fillRect(4, 6, 8, 8);
-    ctx.fillStyle = entry.color; ctx.fillRect(5, 8, 6, 5);
-    ctx.fillStyle = hi; ctx.fillRect(6, 8, 2, 2);
+    const rows = [
+      '......OOOO......',
+      '.....OCCCCO.....',
+      '......OGGO......',
+      '......OGGO......',
+      '.....OGGGGO.....',
+      '....OGGGGGGO....',
+      '...OGLLHHLLGO...',
+      '...OMHLLMMGMO...',
+      '...OMLMMMMDMO...',
+      '...OMLMMMMDMO...',
+      '...OMMDMMDDMO...',
+      '....OMDDDDMO....',
+      '.....OOOOOO.....',
+      '................',
+      '................',
+      '................',
+    ];
+    drawOutlinedGrid(ctx, rows, pal);
   } else if (entry.kind === 'food') {
-    ctx.fillStyle = ol; ctx.fillRect(4, 4, 8, 9); ctx.fillRect(3, 6, 10, 5);
-    ctx.fillStyle = entry.color; ctx.fillRect(4, 5, 8, 7);
-    ctx.fillStyle = hi; ctx.fillRect(5, 6, 3, 2);
-    ctx.fillStyle = '#4B7F2C'; ctx.fillRect(8, 2, 3, 2);
+    if (nameL.includes('bread') || nameL.includes('loaf')) {
+      const rows = [
+        '................',
+        '................',
+        '................',
+        '....OOOOOOOO....',
+        '..OOMLLHHLLMOO..',
+        '.OMHLLMMLLMMDO..',
+        '.OMMDMLMMMDMDO..',
+        '.OMMMMMMMMMDDO..',
+        '..ODDDDDDDDDO...',
+        '...OOOOOOOOO....',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else {
+      // Crisp Minecraft-style fruit / dish pixel sprite
+      const rows = [
+        '........OO......',
+        '.......OKT......',
+        '......OTTOOO....',
+        '.....OOOOLLLO...',
+        '...OOMHLLMMDOO..',
+        '..OMHWWLLMMMDO..',
+        '..OMHWLLLMMMDO..',
+        '..OMLLLMMMMDDO..',
+        '..OMMMMMMMMMDO..',
+        '..OMMMMMMMDDDO..',
+        '...OMMDDDDDDO...',
+        '....ODDDDDDO....',
+        '.....OOOOOO.....',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    }
   } else {
-    ctx.fillStyle = ol; ctx.fillRect(4, 4, 8, 8);
-    ctx.fillStyle = entry.color; ctx.fillRect(5, 5, 6, 6);
-    ctx.fillStyle = hi; ctx.fillRect(5, 5, 3, 2);
-    ctx.fillStyle = lo; ctx.fillRect(9, 9, 2, 2);
+    // Distinct pixel-art item silhouettes based on name!
+    if (nameL.includes('ingot') || nameL.includes('bar')) {
+      const rows = [
+        '................',
+        '................',
+        '................',
+        '.....OOOOOOOO...',
+        '...OOHHHHLLMMO..',
+        '..OHHHHLLMMMDO..',
+        '..OMLLMMMMMDDO..',
+        '.OMMMMMMMDDDO...',
+        '.OMDDDDDDDDO....',
+        '..OOOOOOOOO.....',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else if (nameL.includes('dust') || nameL.includes('powder') || nameL.includes('ash')) {
+      const rows = [
+        '................',
+        '................',
+        '.......OO.......',
+        '......OMHO......',
+        '.....OMLMMO.....',
+        '....OMHWLMMO....',
+        '...OMLLMMMDOO...',
+        '..OMMMMDMMMDO...',
+        '..OMDDDDDDDDO...',
+        '...OOOOOOOOO....',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else if (nameL.includes('nugget') || nameL.includes('seed') || nameL.includes('bead')) {
+      const rows = [
+        '................',
+        '................',
+        '................',
+        '......OOOO......',
+        '.....OMHHMO.....',
+        '....OMHLMMDO....',
+        '....OMMMMDDMO...',
+        '.....OMDDDOO....',
+        '......OOOO......',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    } else {
+      // Faceted crystal / gem / shard / charm pixel-art silhouette
+      const rows = [
+        '................',
+        '......OOOO......',
+        '.....OMHHMO.....',
+        '....OMHWWLMO....',
+        '...OMHWLLLMMO...',
+        '..OMHLLMMMDDMO..',
+        '..OMLMMMMMDDDO..',
+        '...OMMMMMDDDO...',
+        '....OMMMDDDO....',
+        '.....OMDDDO.....',
+        '......OOOO......',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+      ];
+      drawOutlinedGrid(ctx, rows, pal);
+    }
   }
 
   const url = c.toDataURL();
-  if (_iconCache.size < 600) _iconCache.set(entry.id, url);
+  if (_iconCache.size < 1200) _iconCache.set(entry.id, url);
   return url;
 }

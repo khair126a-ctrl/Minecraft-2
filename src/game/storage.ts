@@ -14,6 +14,7 @@ export interface PerformanceSettings {
   gamma: number; // 0.4..1.35 brightness/exposure multiplier (darker default)
   autoJump: boolean;
   showPovButton: boolean;
+  showEmoteButton: boolean;
   shaderPreset: string;
   texturePack: string;
   // Custom controls settings
@@ -77,6 +78,7 @@ export function getDefaultSettings(): PerformanceSettings {
     gamma: 0.76,
     autoJump: false,
     showPovButton: false,
+    showEmoteButton: true,
     shaderPreset: 'default',
     texturePack: 'classic_hd',
     controlScale: 1.0,
@@ -117,6 +119,10 @@ export function loadPerformanceSettings(): PerformanceSettings {
             typeof legacy.showPovButton === 'boolean'
               ? legacy.showPovButton
               : defaults.showPovButton,
+          showEmoteButton:
+            typeof legacy.showEmoteButton === 'boolean'
+              ? legacy.showEmoteButton
+              : defaults.showEmoteButton,
         };
         savePerformanceSettings(migrated);
         return migrated;
@@ -155,6 +161,10 @@ export function loadPerformanceSettings(): PerformanceSettings {
         typeof parsed.showPovButton === 'boolean'
           ? parsed.showPovButton
           : defaults.showPovButton,
+      showEmoteButton:
+        typeof parsed.showEmoteButton === 'boolean'
+          ? parsed.showEmoteButton
+          : defaults.showEmoteButton,
       shaderPreset:
         typeof parsed.shaderPreset === 'string' && parsed.shaderPreset.length > 0
           ? parsed.shaderPreset

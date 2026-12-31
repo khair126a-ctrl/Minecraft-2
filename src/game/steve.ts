@@ -1343,6 +1343,7 @@ export class SteveCharacterRig {
     this.bodyTiltGroup.position.set(0, 12 * PX, 0);
     this.bodyTiltGroup.rotation.set(this.swimTilt, 0, 0);
     this.upperBodyPivot.rotation.x = upperForwardLean;
+    this.upperBodyPivot.rotation.y = 0;
     this.upperBodyPivot.rotation.z = 0;
     this.upperBodyPivot.position.set(0, -this.crouchBlend * 0.65 * PX, crouchHipZ);
     this.headPivot.position.set(0, (12 - this.crouchBlend * 1.1) * PX, 0);

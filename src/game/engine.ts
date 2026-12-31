@@ -32,9 +32,11 @@ import {
 } from './storage';
 import { CHARACTER_SCALE, SteveCharacterRig } from './steve';
 import { loadActiveSkinModel, M2sSkinModelBundle } from './skinModelTypes';
+import { getCatalogIconDataUrl, getFullCatalog } from './catalog';
 import {
   createCrackTextures,
   createVoxelPbrAtlases,
+  getItemIconDataUrl,
   getTextureRevision,
   setActiveTexturePack,
   subscribeTextureReady,
@@ -2388,14 +2390,38 @@ export class VoxelGameEngine {
           cone.rotateY(Math.PI / 4);
           geo = cone;
         } else if (p.kind === 'item') {
-          geo = new THREE.BoxGeometry(0.32, 0.32, 0.08);
+          geo = new THREE.BoxGeometry(0.36, 0.36, 0.06);
         } else {
           geo = new THREE.BoxGeometry(0.42, 0.42, 0.42);
         }
+        let tex: THREE.Texture | null = null;
+        let iconUrl: string | null = null;
+        if (p.itemId) iconUrl = getItemIconDataUrl(p.itemId);
+        else if (p.blockId !== undefined) {
+          const drop = BLOCK_DEFS[p.blockId]?.dropItem;
+          if (drop) iconUrl = getItemIconDataUrl(drop);
+        } else if (p.catalogId) {
+          const entry = getFullCatalog().find((c) => c.id === p.catalogId);
+          if (entry) iconUrl = getCatalogIconDataUrl(entry);
+        }
+        if (iconUrl) {
+          const img = new Image();
+          tex = new THREE.Texture(img);
+          tex.magFilter = THREE.NearestFilter;
+          tex.minFilter = THREE.NearestFilter;
+          tex.colorSpace = THREE.SRGBColorSpace;
+          img.onload = () => {
+            if (tex) tex.needsUpdate = true;
+          };
+          img.src = iconUrl;
+        }
         const mat = new THREE.MeshStandardMaterial({
-          color: new THREE.Color(p.color || '#F2B138'),
-          roughness: 0.65,
-          metalness: 0.1,
+          color: tex ? 0xffffff : new THREE.Color(p.color || '#F2B138'),
+          map: tex ?? undefined,
+          transparent: Boolean(tex && p.kind === 'item'),
+          alphaTest: tex && p.kind === 'item' ? 0.1 : 0,
+          roughness: 0.72,
+          metalness: 0.06,
         });
         const mesh = new THREE.Mesh(geo, mat);
         const parent =
@@ -2409,6 +2435,7 @@ export class VoxelGameEngine {
     if (this.povMode === 'first') {
       this.povMode = 'third_front';
     }
+    this.emitHud();
     this.showToast(`Emote: ${emote.name}`, 2.0);
   }
 
@@ -2418,7 +2445,9 @@ export class VoxelGameEngine {
     for (const mesh of this.activeEmotePropMeshes.values()) {
       mesh.parent?.remove(mesh);
       mesh.geometry.dispose();
-      (mesh.material as THREE.Material).dispose();
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      mat.map?.dispose();
+      mat.dispose();
     }
     this.activeEmotePropMeshes.clear();
   }
