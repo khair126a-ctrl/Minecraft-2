@@ -888,7 +888,7 @@ class SoundEngine {
     }
   }
 
-  public playMobSound(kind: 'pig' | 'cow' | 'sheep'): void {
+  public playMobSound(kind: 'pig' | 'cow' | 'sheep' | 'zombie' | 'zombified_piglin'): void {
     try {
       const audio = this.ensureContext();
       if (!audio) return;
@@ -896,7 +896,47 @@ class SoundEngine {
       const now = ctx.currentTime;
       const p = this.pitchRand(0.11);
 
-      if (kind === 'pig') {
+      if (kind === 'zombie') {
+        const osc = ctx.createOscillator();
+        const filter = ctx.createBiquadFilter();
+        const gain = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(102 * p, now);
+        osc.frequency.exponentialRampToValueAtTime(74 * p, now + 0.48);
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(340 * p, now);
+        filter.Q.setValueAtTime(2.6, now);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.13, now + 0.05);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(out);
+        osc.start(now);
+        osc.stop(now + 0.55);
+        this.playFilteredNoise(ctx, out, this.pinkNoise, now, 0.25, 'bandpass', 420 * p, 2.0, 0.06);
+      } else if (kind === 'zombified_piglin') {
+        for (let i = 0; i < 2; i++) {
+          const t = now + i * 0.14;
+          const osc = ctx.createOscillator();
+          const filter = ctx.createBiquadFilter();
+          const gain = ctx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime((126 + i * 16) * p, t);
+          osc.frequency.exponentialRampToValueAtTime((92 - i * 8) * p, t + 0.12);
+          filter.type = 'bandpass';
+          filter.frequency.setValueAtTime(460 * p, t);
+          filter.Q.setValueAtTime(2.2, t);
+          gain.gain.setValueAtTime(0.0001, t);
+          gain.gain.linearRampToValueAtTime(0.12, t + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+          osc.connect(filter);
+          filter.connect(gain);
+          gain.connect(out);
+          osc.start(t);
+          osc.stop(t + 0.16);
+        }
+      } else if (kind === 'pig') {
         // Two nasal formant-filtered snorts/oinks
         for (let i = 0; i < 2; i++) {
           const t = now + i * 0.135;

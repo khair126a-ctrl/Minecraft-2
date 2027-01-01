@@ -59,6 +59,17 @@ export const SlotCell: React.FC<SlotCellProps> = ({
       ? 'rounded border-2 bg-[#2C313A] border-[#F2B138] scale-105 shadow-[0_0_0_2px_rgba(242,177,56,0.28)]'
       : 'rounded border-2 bg-[#1B1E24] border-[#3A404B] hover:border-[#6A7384]';
 
+  const rarityBorder =
+    def?.isModEntry && def.modRarity === 'legendary'
+      ? '#CA8A04'
+      : def?.isModEntry && def.modRarity === 'epic'
+        ? '#9333EA'
+        : def?.isModEntry && def.modRarity === 'rare'
+          ? '#0284C7'
+          : def?.isModEntry && def.modRarity === 'uncommon'
+            ? '#16A34A'
+            : undefined;
+
   return (
     <button
       type="button"
@@ -68,6 +79,7 @@ export const SlotCell: React.FC<SlotCellProps> = ({
         e.preventDefault();
         onContextMenu?.(e);
       }}
+      style={rarityBorder && !selected ? { boxShadow: `inset 0 0 0 1.5px ${rarityBorder}` } : undefined}
       title={titleOverride ?? (def ? `${def.name} — ${def.description}` : 'Empty slot')}
       className={`relative ${sizeClass} flex items-center justify-center transition-colors duration-75 cursor-pointer touch-manipulation ${styleClasses}`}
     >

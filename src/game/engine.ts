@@ -1456,7 +1456,10 @@ export class VoxelGameEngine {
       cooked_beef: { hunger: 8, heal: 4 },
       golden_apple: { hunger: 6, heal: 8 },
     };
-    const s = stats[held.itemId] ?? { hunger: 4, heal: 2 };
+    const s =
+      def.modHunger !== undefined || def.modHealth !== undefined
+        ? { hunger: def.modHunger ?? 4, heal: def.modHealth ?? 2 }
+        : (stats[held.itemId] ?? { hunger: 4, heal: 2 });
     this.hunger = Math.min(this.maxHunger, this.hunger + s.hunger);
     this.health = Math.min(this.maxHealth, this.health + s.heal);
     this.eatCooldown = 0.45;
@@ -3011,7 +3014,10 @@ export class VoxelGameEngine {
       this.updateCameraTransform(dt);
       this.syncBoneGizmo();
       this.updateDroppedItems(dt, elapsedSec);
-      this.entityManager.update(dt, this.world, this.playerPos);
+      const mobTick = this.entityManager.update(dt, this.world, this.playerPos);
+      if (mobTick.playerDamage > 0) {
+        this.applyPlayerDamage(mobTick.playerDamage, mobTick.attackerName || 'Nether Mob');
+      }
       const streamCx = bbsFreeCam ? Math.floor(this.camera.position.x / CHUNK_SIZE) : pcx;
       const streamCz = bbsFreeCam ? Math.floor(this.camera.position.z / CHUNK_SIZE) : pcz;
       this.updateChunkStreaming(streamCx, streamCz);
@@ -4069,16 +4075,19 @@ export class VoxelGameEngine {
     if (this.mouseLeftDown || this.touchMineDown) {
       if (this.hitSoundCooldown <= 0) {
         const itemId = heldItem?.itemId;
+        const itemDef = itemId ? ITEM_DEFS[itemId] : undefined;
         const dmg =
-          itemId === 'diamond_sword' ? 7 :
-          itemId === 'iron_sword' ? 6 :
-          itemId === 'stone_sword' ? 5 :
-          itemId === 'wood_sword' || itemId === 'gold_sword' ? 4 :
-          itemId === 'diamond_axe' ? 6 :
-          itemId === 'iron_axe' ? 5 :
-          itemId === 'stone_axe' ? 4 :
-          itemId === 'wood_axe' || itemId === 'gold_axe' ? 3 :
-          2;
+          itemDef?.modAttackDamage !== undefined && itemDef.modAttackDamage > 0
+            ? itemDef.modAttackDamage
+            : itemId === 'diamond_sword' ? 7 :
+              itemId === 'iron_sword' ? 6 :
+              itemId === 'stone_sword' ? 5 :
+              itemId === 'wood_sword' || itemId === 'gold_sword' ? 4 :
+              itemId === 'diamond_axe' ? 6 :
+              itemId === 'iron_axe' ? 5 :
+              itemId === 'stone_axe' ? 4 :
+              itemId === 'wood_axe' || itemId === 'gold_axe' ? 3 :
+              2;
         const poke = this.entityManager.pokeMobAtRay(_vEyeOrigin, _vRayDir, 4.2, dmg);
         if (poke.hit) {
           this.swingTimer = 0.85;
@@ -4096,6 +4105,14 @@ export class VoxelGameEngine {
           if (poke.leatherDropped > 0) {
             this.inventory.addItem('leather', poke.leatherDropped);
             drops.push(`+${poke.leatherDropped} Leather`);
+          }
+          if (poke.rottenFleshDropped && poke.rottenFleshDropped > 0) {
+            this.inventory.addItem('rotten_flesh', poke.rottenFleshDropped);
+            drops.push(`+${poke.rottenFleshDropped} Rotten Flesh`);
+          }
+          if (poke.goldNuggetDropped && poke.goldNuggetDropped > 0) {
+            this.inventory.addItem('gold_nugget', poke.goldNuggetDropped);
+            drops.push(`+${poke.goldNuggetDropped} Gold Nugget`);
           }
           if (poke.killed && poke.pos) {
             this.spawnBlockParticles(

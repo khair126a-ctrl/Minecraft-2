@@ -32,6 +32,7 @@ import { soundEngine } from './game/audio';
 import { BbsStudioSnapshot, RenderedVideoResult } from './game/bbsTypes';
 import { loadEmoteWheelSlots, M2eEmote } from './game/emoteTypes';
 import { VoxelGameEngine } from './game/engine';
+import { syncEnabledModsIntoGame } from './game/modStorage';
 import {
   deleteSavedWorld,
   listSavedWorlds,
@@ -247,6 +248,10 @@ function GameShell() {
     };
     window.addEventListener('click', onGlobalUiClick, { capture: true });
     return () => window.removeEventListener('click', onGlobalUiClick, { capture: true });
+  }, []);
+
+  useEffect(() => {
+    syncEnabledModsIntoGame();
   }, []);
 
   useEffect(() => {

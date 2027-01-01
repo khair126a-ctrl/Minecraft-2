@@ -146,6 +146,20 @@ export enum TileIndex {
   // Fire & Nether Portal Update Tiles (126..127)
   FIRE = 126,
   NETHER_PORTAL = 127,
+  // Anvil & New Blocks Update Tiles (128..140)
+  ANVIL_SIDE = 128,
+  ANVIL_TOP = 129,
+  RUBY_BLOCK = 130,
+  SAPPHIRE_BLOCK = 131,
+  NETHERITE_BLOCK = 132,
+  EMERALD_BRICKS = 133,
+  GILDED_BLACKSTONE = 134,
+  CRYING_OBSIDIAN = 135,
+  BASALT_BRICKS = 136,
+  ANCIENT_DEBRIS = 137,
+  CHISELED_QUARTZ = 138,
+  PRISMARINE_BRICKS = 139,
+  DARK_PRISMARINE = 140,
 }
 
 export type FaceDir = 'top' | 'bottom' | 'side';
@@ -332,6 +346,19 @@ export function getBlockTile(blockId: BlockId, face: FaceDir): TileIndex {
     case BlockId.SEA_LANTERN: return TileIndex.SEA_LANTERN;
     case BlockId.FIRE: return TileIndex.FIRE;
     case BlockId.NETHER_PORTAL: return TileIndex.NETHER_PORTAL;
+    case BlockId.ANVIL:
+      return face === 'top' || face === 'bottom' ? TileIndex.ANVIL_TOP : TileIndex.ANVIL_SIDE;
+    case BlockId.RUBY_BLOCK: return TileIndex.RUBY_BLOCK;
+    case BlockId.SAPPHIRE_BLOCK: return TileIndex.SAPPHIRE_BLOCK;
+    case BlockId.NETHERITE_BLOCK: return TileIndex.NETHERITE_BLOCK;
+    case BlockId.EMERALD_BRICKS: return TileIndex.EMERALD_BRICKS;
+    case BlockId.GILDED_BLACKSTONE: return TileIndex.GILDED_BLACKSTONE;
+    case BlockId.CRYING_OBSIDIAN: return TileIndex.CRYING_OBSIDIAN;
+    case BlockId.BASALT_BRICKS: return TileIndex.BASALT_BRICKS;
+    case BlockId.ANCIENT_DEBRIS: return TileIndex.ANCIENT_DEBRIS;
+    case BlockId.CHISELED_QUARTZ: return TileIndex.CHISELED_QUARTZ;
+    case BlockId.PRISMARINE_BRICKS: return TileIndex.PRISMARINE_BRICKS;
+    case BlockId.DARK_PRISMARINE: return TileIndex.DARK_PRISMARINE;
     default:
       return TileIndex.STONE;
   }
@@ -2569,6 +2596,171 @@ export function buildAtlasCanvas(): HTMLCanvasElement {
     return 'rgba(72, 16, 138, 0.86)';
   });
 
+  // Anvil Side — classic forged dark iron anvil silhouette
+  drawTilePixels(ctx, TileIndex.ANVIL_SIDE, (x, y) => {
+    const border = x === 0 || x === 15 || y === 0 || y === 15;
+    if (y >= 1 && y <= 5) {
+      if (x >= 1 && x <= 14) {
+        if (y === 1) return '#6B7280';
+        if (y === 5) return '#1F242B';
+        return (x + y) % 5 === 0 ? '#4B5563' : '#374151';
+      }
+      return '#111827';
+    }
+    if (y >= 6 && y <= 10) {
+      if (x >= 5 && x <= 10) return x === 5 || x === 10 ? '#1F2937' : '#2B313B';
+      return '#14181F';
+    }
+    if (y >= 11 && y <= 14 && x >= 2 && x <= 13) {
+      return y === 11 ? '#4B5563' : y === 14 ? '#111827' : '#2B313B';
+    }
+    return border ? '#111827' : '#1B2028';
+  });
+
+  // Anvil Top — forged iron face plate with worn hammer shine
+  drawTilePixels(ctx, TileIndex.ANVIL_TOP, (x, y) => {
+    if (x === 0 || x === 15 || y === 0 || y === 15) return '#1F242B';
+    if (x === 1 || y === 1 || x === 14 || y === 14) return '#374151';
+    if (y >= 4 && y <= 11 && x >= 3 && x <= 12) {
+      const h = hash2D(x, y, 71);
+      if (h > 0.82) return '#6B7280';
+      if (h < 0.16) return '#272E38';
+      return '#4B5563';
+    }
+    return '#303640';
+  });
+
+  // Ruby Block — faceted glowing crimson gem block
+  drawTilePixels(ctx, TileIndex.RUBY_BLOCK, (x, y) => {
+    if (x === 0 || x === 15 || y === 0 || y === 15) return '#7F1D1D';
+    if (x === 1 || y === 1 || x === 14 || y === 14) return '#BE123C';
+    if ((x === 2 && y >= 2 && y <= 12) || (y === 2 && x >= 2 && x <= 12)) return '#FB7185';
+    if (x >= 5 && x <= 8 && y >= 5 && y <= 8 && x + y <= 12) return '#FDA4AF';
+    const d = Math.abs(x - 7.5) + Math.abs(y - 7.5);
+    if (d < 4) return '#F43F5E';
+    return hash2D(x, y, 81) > 0.55 ? '#E11D48' : '#C81E3A';
+  });
+
+  // Sapphire Block — deep faceted royal blue crystal block
+  drawTilePixels(ctx, TileIndex.SAPPHIRE_BLOCK, (x, y) => {
+    if (x === 0 || x === 15 || y === 0 || y === 15) return '#1E3A8A';
+    if (x === 1 || y === 1 || x === 14 || y === 14) return '#1D4ED8';
+    if ((x === 2 && y >= 2 && y <= 12) || (y === 2 && x >= 2 && x <= 12)) return '#60A5FA';
+    if (x >= 5 && x <= 8 && y >= 5 && y <= 8 && x + y <= 12) return '#BFDBFE';
+    const d = Math.abs(x - 7.5) + Math.abs(y - 7.5);
+    if (d < 4) return '#3B82F6';
+    return hash2D(x, y, 82) > 0.55 ? '#2563EB' : '#1E40AF';
+  });
+
+  // Netherite Block — heavy dark stamped alloy plates
+  drawTilePixels(ctx, TileIndex.NETHERITE_BLOCK, (x, y) => {
+    const seam = x === 0 || y === 0 || x === 15 || y === 15;
+    if (seam) return '#272226';
+    if (x === 1 || y === 1) return '#5E5358';
+    if (x === 14 || y === 14) return '#322B2F';
+    const inner = x >= 4 && x <= 11 && y >= 4 && y <= 11;
+    if (inner && (x === 4 || x === 11 || y === 4 || y === 11)) return '#2E272B';
+    const h = hash2D(x, y, 83);
+    if (h > 0.8) return '#574C51';
+    if (h < 0.2) return '#352E32';
+    return '#443B3F';
+  });
+
+  // Emerald Bricks — gleaming cut emerald masonry
+  drawTilePixels(ctx, TileIndex.EMERALD_BRICKS, (x, y) => {
+    const row = Math.floor(y / 4);
+    const mortarY = y % 4 === 0;
+    const offset = row % 2 === 0 ? 0 : 4;
+    const mortarX = (x + offset) % 8 === 0;
+    if (mortarY || mortarX) return '#14532D';
+    if (y % 4 === 1) return '#4ADE80';
+    if (y % 4 === 3) return '#16A34A';
+    return hash2D(x, y, 84) > 0.6 ? '#22C55E' : '#19B854';
+  });
+
+  // Gilded Blackstone — volcanic charcoal rock inlaid with bright gold chunks
+  drawTilePixels(ctx, TileIndex.GILDED_BLACKSTONE, (x, y) => {
+    const h = hash2D(x, y, 85);
+    const g = hash2D(Math.floor(x / 2), Math.floor(y / 2), 185);
+    if (g > 0.78 && h > 0.25) {
+      if (h > 0.75) return '#FEF08A';
+      if (h > 0.5) return '#FACC15';
+      return '#CA8A04';
+    }
+    if (h > 0.78) return '#3F3A44';
+    if (h < 0.25) return '#18161C';
+    return '#27232B';
+  });
+
+  // Crying Obsidian — deep obsidian cracked with glowing magenta-violet tears
+  drawTilePixels(ctx, TileIndex.CRYING_OBSIDIAN, (x, y) => {
+    const h = hash2D(x, y, 86);
+    const tear =
+      (x === 3 && y >= 2 && y <= 11) ||
+      (x === 11 && y >= 5 && y <= 14) ||
+      (y === 6 && x >= 5 && x <= 9) ||
+      (x === 7 && y >= 1 && y <= 4) ||
+      (x === 8 && y >= 10 && y <= 13);
+    if (tear) return h > 0.45 ? '#C084FC' : '#9333EA';
+    if (h > 0.85) return '#581C87';
+    if (h > 0.6) return '#2E1847';
+    if (h < 0.25) return '#0F0A1A';
+    return '#1E122E';
+  });
+
+  // Basalt Bricks — crisp dark-slate Nether fortress bricks
+  drawTilePixels(ctx, TileIndex.BASALT_BRICKS, (x, y) => {
+    const row = Math.floor(y / 4);
+    const mortarY = y % 4 === 0;
+    const offset = row % 2 === 0 ? 0 : 4;
+    const mortarX = (x + offset) % 8 === 0;
+    if (mortarY || mortarX) return '#27272E';
+    if (y % 4 === 1) return '#6B6B76';
+    if (y % 4 === 3) return '#3F3F48';
+    return hash2D(x, y, 87) > 0.5 ? '#54545E' : '#4B4B55';
+  });
+
+  // Ancient Debris — dark bronze spiral plate buried in ash
+  drawTilePixels(ctx, TileIndex.ANCIENT_DEBRIS, (x, y) => {
+    const dist = Math.hypot(x - 7.5, y - 7.5);
+    const ring = Math.sin(dist * 1.45);
+    if (ring > 0.55) return '#A1725D';
+    if (ring > 0.1) return '#7C5343';
+    if (ring > -0.35) return '#583A2F';
+    return '#3B2822';
+  });
+
+  // Chiseled Quartz — carved ivory temple block with geometric inset
+  drawTilePixels(ctx, TileIndex.CHISELED_QUARTZ, (x, y) => {
+    if (x === 0 || x === 15 || y === 0 || y === 15) return '#C6BEB0';
+    if (x === 1 || y === 1) return '#FAF7F0';
+    const frame = x === 3 || x === 12 || y === 3 || y === 12;
+    const inner = x === 6 || x === 9 || y === 6 || y === 9;
+    if (frame && x >= 3 && x <= 12 && y >= 3 && y <= 12) return '#CFC7B9';
+    if (inner && x >= 6 && x <= 9 && y >= 6 && y <= 9) return '#DCD5C8';
+    return '#EFEAE0';
+  });
+
+  // Prismarine Bricks — bright oceanic turquoise brick masonry
+  drawTilePixels(ctx, TileIndex.PRISMARINE_BRICKS, (x, y) => {
+    const row = Math.floor(y / 4);
+    const mortarY = y % 4 === 0;
+    const offset = row % 2 === 0 ? 0 : 4;
+    const mortarX = (x + offset) % 8 === 0;
+    if (mortarY || mortarX) return '#286660';
+    if (y % 4 === 1) return '#72CBC0';
+    return hash2D(x, y, 88) > 0.5 ? '#4FAEA3' : '#40978E';
+  });
+
+  // Dark Prismarine — deep sea-green criss-cross monument tiles
+  drawTilePixels(ctx, TileIndex.DARK_PRISMARINE, (x, y) => {
+    const grid = x % 4 === 0 || y % 4 === 0;
+    if (grid) return '#1B3D38';
+    const diag = (x + y) % 8 === 0 || (x - y + 16) % 8 === 0;
+    if (diag) return '#3D786F';
+    return hash2D(x, y, 89) > 0.55 ? '#2E5E57' : '#264E48';
+  });
+
   return canvas;
 }
 
@@ -2584,6 +2776,29 @@ export function subscribeTextureReady(cb: () => void): () => void {
   return () => {
     textureReadySubscribers.delete(cb);
   };
+}
+
+const modIconRegistry = new Map<string, string>();
+
+export function setModIconDataUrl(itemId: string, dataUrl: string): void {
+  modIconRegistry.set(itemId, dataUrl);
+  iconCache.delete(itemId as ItemId);
+}
+
+export function clearModIconDataUrls(): void {
+  for (const k of modIconRegistry.keys()) {
+    iconCache.delete(k as ItemId);
+  }
+  modIconRegistry.clear();
+}
+
+export function getModIconDataUrl(itemId: string): string | null {
+  return modIconRegistry.get(itemId) ?? null;
+}
+
+export function notifyTextureSubscribers(): void {
+  textureRevisionCounter++;
+  textureReadySubscribers.forEach((cb) => cb());
 }
 
 function paintTileOrigin(tileIndex: TileIndex): [number, number] {
@@ -3664,6 +3879,9 @@ function drawPixelGrid(
 }
 
 export function getItemIconDataUrl(itemId: ItemId): string {
+  const modIcon = modIconRegistry.get(itemId);
+  if (modIcon) return modIcon;
+
   const existing = iconCache.get(itemId);
   if (existing) return existing;
 
@@ -3839,6 +4057,168 @@ export function getItemIconDataUrl(itemId: ItemId): string {
         ctx.fillStyle = '#FFE047';
         ctx.fillRect(24, 14, 4, 4);
         break;
+      case 'ruby':
+      case 'sapphire': {
+        const isRuby = itemId === 'ruby';
+        const dark = isRuby ? '#881337' : '#1E3A8A';
+        const mid = isRuby ? '#E11D48' : '#2563EB';
+        const hi = isRuby ? '#FDA4AF' : '#93C5FD';
+        ctx.fillStyle = dark;
+        ctx.fillRect(15, 9, 18, 30);
+        ctx.fillRect(11, 15, 26, 18);
+        ctx.fillStyle = mid;
+        ctx.fillRect(16, 12, 16, 24);
+        ctx.fillRect(13, 17, 22, 14);
+        ctx.fillStyle = hi;
+        ctx.fillRect(17, 14, 8, 8);
+        ctx.fillRect(22, 22, 5, 5);
+        break;
+      }
+      case 'battleaxe':
+        ctx.fillStyle = '#5C3A21';
+        for (let i = 0; i < 6; i++) ctx.fillRect(10 + i * 4, 34 - i * 4, 4, 4);
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(16, 10, 12, 18);
+        ctx.fillRect(22, 6, 16, 14);
+        ctx.fillStyle = '#E2E8F0';
+        ctx.fillRect(18, 12, 8, 12);
+        ctx.fillRect(24, 8, 12, 10);
+        break;
+      case 'warhammer':
+        ctx.fillStyle = '#5C3A21';
+        for (let i = 0; i < 6; i++) ctx.fillRect(10 + i * 4, 34 - i * 4, 4, 4);
+        ctx.fillStyle = '#78350F';
+        ctx.fillRect(16, 8, 22, 16);
+        ctx.fillStyle = '#F59E0B';
+        ctx.fillRect(18, 10, 18, 12);
+        ctx.fillStyle = '#FEF08A';
+        ctx.fillRect(19, 10, 14, 4);
+        break;
+      case 'katana':
+        ctx.fillStyle = '#1E293B';
+        ctx.fillRect(10, 32, 6, 6);
+        ctx.fillRect(13, 29, 6, 6);
+        ctx.fillStyle = '#F59E0B';
+        ctx.fillRect(15, 25, 10, 4);
+        ctx.fillStyle = '#CBD5E1';
+        ctx.fillRect(19, 21, 5, 5);
+        ctx.fillRect(23, 17, 5, 5);
+        ctx.fillRect(27, 13, 5, 5);
+        ctx.fillRect(31, 9, 5, 5);
+        ctx.fillStyle = '#F8FAFC';
+        ctx.fillRect(33, 6, 4, 4);
+        break;
+      case 'scythe':
+        ctx.fillStyle = '#4C1D95';
+        for (let i = 0; i < 7; i++) ctx.fillRect(10 + i * 4, 36 - i * 4, 4, 4);
+        ctx.fillStyle = '#7E22CE';
+        ctx.fillRect(14, 8, 24, 6);
+        ctx.fillRect(8, 12, 10, 6);
+        ctx.fillStyle = '#E9D5FF';
+        ctx.fillRect(16, 8, 18, 3);
+        break;
+      case 'trident':
+        ctx.fillStyle = '#0F766E';
+        for (let i = 0; i < 6; i++) ctx.fillRect(11 + i * 4, 34 - i * 4, 4, 4);
+        ctx.fillStyle = '#2DD4BF';
+        ctx.fillRect(22, 10, 16, 4);
+        ctx.fillRect(32, 6, 4, 18);
+        ctx.fillRect(24, 6, 4, 10);
+        ctx.fillRect(36, 12, 4, 10);
+        ctx.fillStyle = '#CCFBF1';
+        ctx.fillRect(32, 6, 2, 6);
+        break;
+      case 'golden_carrot':
+        ctx.fillStyle = '#16A34A';
+        ctx.fillRect(28, 8, 10, 6);
+        ctx.fillRect(30, 14, 6, 6);
+        ctx.fillStyle = '#CA8A04';
+        ctx.fillRect(12, 24, 10, 12);
+        ctx.fillRect(18, 18, 12, 12);
+        ctx.fillStyle = '#FACC15';
+        ctx.fillRect(14, 24, 6, 8);
+        ctx.fillRect(20, 19, 8, 8);
+        ctx.fillStyle = '#FEF9C3';
+        ctx.fillRect(22, 20, 4, 4);
+        break;
+      case 'berry_pie':
+        ctx.fillStyle = '#B45309';
+        ctx.fillRect(8, 22, 32, 14);
+        ctx.fillStyle = '#D97706';
+        ctx.fillRect(10, 18, 28, 8);
+        ctx.fillStyle = '#BE185D';
+        ctx.fillRect(12, 20, 24, 6);
+        ctx.fillStyle = '#F472B6';
+        ctx.fillRect(15, 21, 5, 3);
+        ctx.fillRect(26, 22, 5, 3);
+        ctx.fillStyle = '#FDE68A';
+        ctx.fillRect(12, 26, 24, 4);
+        break;
+      case 'honey_bottle':
+        ctx.fillStyle = '#92400E';
+        ctx.fillRect(18, 8, 12, 5);
+        ctx.fillStyle = '#E2E8F0';
+        ctx.fillRect(16, 13, 16, 4);
+        ctx.fillRect(13, 17, 22, 20);
+        ctx.fillStyle = '#F59E0B';
+        ctx.fillRect(15, 22, 18, 13);
+        ctx.fillStyle = '#FDE047';
+        ctx.fillRect(17, 23, 8, 4);
+        break;
+      case 'royal_crown':
+        ctx.fillStyle = '#CA8A04';
+        ctx.fillRect(8, 24, 32, 12);
+        ctx.fillStyle = '#FACC15';
+        ctx.fillRect(8, 14, 6, 18);
+        ctx.fillRect(21, 10, 6, 22);
+        ctx.fillRect(34, 14, 6, 18);
+        ctx.fillRect(10, 22, 28, 10);
+        ctx.fillStyle = '#E11D48';
+        ctx.fillRect(22, 24, 4, 6);
+        ctx.fillStyle = '#38BDF8';
+        ctx.fillRect(12, 26, 4, 4);
+        ctx.fillRect(32, 26, 4, 4);
+        break;
+      case 'anvil':
+        ctx.fillStyle = '#1F242B';
+        ctx.fillRect(6, 11, 36, 12);
+        ctx.fillStyle = '#4B5563';
+        ctx.fillRect(8, 13, 32, 4);
+        ctx.fillStyle = '#374151';
+        ctx.fillRect(8, 17, 32, 4);
+        ctx.fillStyle = '#272E38';
+        ctx.fillRect(18, 23, 12, 9);
+        ctx.fillStyle = '#1F242B';
+        ctx.fillRect(10, 32, 28, 7);
+        ctx.fillStyle = '#4B5563';
+        ctx.fillRect(12, 33, 24, 2);
+        break;
+      case 'netherite_ingot':
+      case 'netherite_scrap':
+        ctx.fillStyle = itemId === 'netherite_ingot' ? '#272226' : '#43281C';
+        ctx.fillRect(8, 18, 32, 14);
+        ctx.fillStyle = itemId === 'netherite_ingot' ? '#52484D' : '#8C5B46';
+        ctx.fillRect(10, 15, 28, 14);
+        ctx.fillStyle = itemId === 'netherite_ingot' ? '#786C72' : '#B57B63';
+        ctx.fillRect(12, 17, 16, 4);
+        break;
+      case 'gold_nugget':
+        ctx.fillStyle = '#CA8A04';
+        ctx.fillRect(16, 16, 16, 16);
+        ctx.fillStyle = '#FACC15';
+        ctx.fillRect(18, 14, 12, 14);
+        ctx.fillStyle = '#FEF08A';
+        ctx.fillRect(20, 16, 5, 5);
+        break;
+      case 'rotten_flesh':
+        ctx.fillStyle = '#6B3120';
+        ctx.fillRect(10, 14, 28, 20);
+        ctx.fillStyle = '#8C432D';
+        ctx.fillRect(12, 16, 20, 12);
+        ctx.fillStyle = '#4D7C0F';
+        ctx.fillRect(16, 22, 10, 6);
+        ctx.fillRect(26, 18, 6, 4);
+        break;
       default: {
         const def = ITEM_DEFS[itemId];
         if (def?.placeBlock !== undefined) {
@@ -3876,21 +4256,47 @@ export function getItemIconDataUrl(itemId: ItemId): string {
             ctx.fillStyle = col;
             ctx.fillRect(19, 9, 14, 14);
           } else if (def.armorSlot) {
-            ctx.fillStyle = col;
+            ctx.fillStyle = 'rgba(0,0,0,0.42)';
             if (def.armorSlot === 'helmet') {
+              ctx.fillRect(10, 11, 28, 25);
+              ctx.clearRect(19, 23, 10, 13);
+              ctx.fillStyle = col;
               ctx.fillRect(12, 13, 24, 10);
               ctx.fillRect(12, 23, 7, 11);
               ctx.fillRect(29, 23, 7, 11);
+              ctx.fillStyle = 'rgba(255,255,255,0.38)';
+              ctx.fillRect(15, 15, 10, 3);
             } else if (def.armorSlot === 'chestplate') {
-              ctx.fillRect(10, 11, 28, 12);
-              ctx.fillRect(15, 23, 18, 14);
+              ctx.fillRect(8, 9, 32, 15);
+              ctx.fillRect(13, 24, 22, 15);
+              ctx.fillStyle = col;
+              ctx.fillRect(10, 11, 28, 11);
+              ctx.fillRect(15, 22, 18, 15);
+              ctx.fillStyle = 'rgba(0,0,0,0.35)';
+              ctx.fillRect(20, 11, 8, 4);
+              ctx.fillStyle = 'rgba(255,255,255,0.35)';
+              ctx.fillRect(13, 14, 5, 5);
+              ctx.fillRect(17, 24, 6, 4);
             } else if (def.armorSlot === 'leggings') {
+              ctx.fillRect(11, 9, 26, 12);
+              ctx.fillRect(11, 21, 12, 18);
+              ctx.fillRect(25, 21, 12, 18);
+              ctx.fillStyle = col;
               ctx.fillRect(13, 11, 22, 9);
               ctx.fillRect(13, 20, 8, 17);
               ctx.fillRect(27, 20, 8, 17);
+              ctx.fillStyle = 'rgba(255,255,255,0.32)';
+              ctx.fillRect(15, 13, 6, 3);
+              ctx.fillRect(15, 22, 3, 10);
             } else {
+              ctx.fillRect(9, 19, 13, 19);
+              ctx.fillRect(26, 19, 13, 19);
+              ctx.fillStyle = col;
               ctx.fillRect(11, 21, 9, 15);
               ctx.fillRect(28, 21, 9, 15);
+              ctx.fillStyle = 'rgba(255,255,255,0.32)';
+              ctx.fillRect(12, 23, 3, 7);
+              ctx.fillRect(29, 23, 3, 7);
             }
           } else if (def.category === 'food') {
             ctx.fillStyle = col;

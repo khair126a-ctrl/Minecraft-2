@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { soundEngine } from './audio';
 import { BLOCK_DEFS, BlockId } from './types';
-import { CHUNK_SIZE, chunkKey, VoxelWorld, WATER_Y } from './world';
+import { CHUNK_SIZE, chunkKey, isInNetherCoords, VoxelWorld, WATER_Y } from './world';
 
-export type AnimalKind = 'pig' | 'cow' | 'sheep';
-export type MobAIState = 'idle' | 'wander' | 'flee';
+export type AnimalKind = 'pig' | 'cow' | 'sheep' | 'zombie' | 'zombified_piglin';
+export type MobAIState = 'idle' | 'wander' | 'flee' | 'chase';
 
 export interface AnimalMobEntity {
   id: string;
@@ -16,7 +16,10 @@ export interface AnimalMobEntity {
   root: THREE.Group;
   head: THREE.Group;
   legs: THREE.Mesh[];
+  arms?: THREE.Mesh[];
   woolGroup: THREE.Group | null;
+  aggro?: boolean;
+  attackCooldown?: number;
   sheared: boolean;
   regrowTimer: number;
   pos: THREE.Vector3;
@@ -504,7 +507,90 @@ function makeTexturedBoxGeo(
   return geo;
 }
 
-const MAX_ACTIVE_MOBS = 24;
+function buildZombieTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  // Fill rotting skin base
+  ctx.fillStyle = '#4B7A42';
+  ctx.fillRect(0, 0, 64, 64);
+  // Subtle blotches
+  for (let i = 0; i < 64; i++) {
+    ctx.fillStyle = i % 2 === 0 ? '#3E6837' : '#5E8E52';
+    ctx.fillRect((i * 11) % 60, (i * 7) % 60, 4, 4);
+  }
+  // Face front region (0..16, 0..16)
+  ctx.fillStyle = '#4F7E44';
+  ctx.fillRect(0, 0, 16, 16);
+  ctx.fillStyle = '#33522C';
+  ctx.fillRect(0, 0, 16, 4); // dark hair
+  ctx.fillStyle = '#182414';
+  ctx.fillRect(3, 6, 4, 2); // left eye
+  ctx.fillRect(9, 6, 4, 2); // right eye
+  ctx.fillStyle = '#2B4225';
+  ctx.fillRect(6, 9, 4, 2); // nose
+  ctx.fillStyle = '#1E2E1A';
+  ctx.fillRect(5, 12, 6, 2); // mouth
+  // Shirt region (16..32, 0..16)
+  ctx.fillStyle = '#1E758A';
+  ctx.fillRect(16, 0, 16, 16);
+  ctx.fillStyle = '#165A6A';
+  ctx.fillRect(18, 8, 5, 8);
+  ctx.fillRect(26, 2, 4, 6);
+  // Pants region (32..48, 0..16)
+  ctx.fillStyle = '#363C7A';
+  ctx.fillRect(32, 0, 16, 16);
+  ctx.fillStyle = '#282D5C';
+  ctx.fillRect(34, 10, 12, 6);
+  return createPixelTexture(canvas);
+}
+
+function buildZombifiedPiglinTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  // Rotten pink base
+  ctx.fillStyle = '#C98A95';
+  ctx.fillRect(0, 0, 64, 64);
+  for (let i = 0; i < 40; i++) {
+    ctx.fillStyle = i % 3 === 0 ? '#5C7B3A' : '#B57480';
+    ctx.fillRect((i * 13) % 60, (i * 9) % 60, 4, 3);
+  }
+  // Face front region (0..16, 0..16): half piglin pink, half rotting green/bone
+  ctx.fillStyle = '#D99BA6';
+  ctx.fillRect(0, 0, 10, 16);
+  ctx.fillStyle = '#6A8F3D';
+  ctx.fillRect(9, 0, 7, 16);
+  ctx.fillStyle = '#E6E0CE';
+  ctx.fillRect(11, 2, 3, 5); // exposed skull
+  ctx.fillStyle = '#1C1414';
+  ctx.fillRect(2, 5, 3, 2); // eye
+  ctx.fillStyle = '#FEF08A';
+  ctx.fillRect(10, 5, 2, 2); // eerie glowing eye
+  ctx.fillStyle = '#E8A5B2';
+  ctx.fillRect(4, 8, 8, 5); // snout
+  ctx.fillStyle = '#522E35';
+  ctx.fillRect(5, 10, 2, 2);
+  ctx.fillRect(9, 10, 2, 2);
+  // Tattered brown-gold rib torso (16..32, 0..16)
+  ctx.fillStyle = '#6B4833';
+  ctx.fillRect(16, 0, 16, 16);
+  ctx.fillStyle = '#DFD6C0';
+  ctx.fillRect(19, 3, 10, 2);
+  ctx.fillRect(19, 7, 10, 2);
+  ctx.fillStyle = '#5B7F38';
+  ctx.fillRect(26, 2, 5, 12);
+  // Loincloth / legs (32..48, 0..16)
+  ctx.fillStyle = '#4A3122';
+  ctx.fillRect(32, 0, 16, 16);
+  ctx.fillStyle = '#D97706';
+  ctx.fillRect(32, 0, 16, 3);
+  return createPixelTexture(canvas);
+}
+
+const MAX_ACTIVE_MOBS = 28;
 const _rayDelta = new THREE.Vector3();
 
 function seededHash(seed: number, a: number, b: number, c: number): number {
@@ -534,6 +620,8 @@ export class EntityManager {
     pig: [],
     cow: [],
     sheep: [],
+    zombie: [],
+    zombified_piglin: [],
   };
   private readonly spawnedChunkKeys = new Set<string>();
   private shadowsEnabled = false;
@@ -543,12 +631,19 @@ export class EntityManager {
   private readonly texPig: THREE.CanvasTexture;
   private readonly texCow: THREE.CanvasTexture;
   private readonly texSheep: THREE.CanvasTexture;
+  private readonly texZombie: THREE.CanvasTexture;
+  private readonly texPiglin: THREE.CanvasTexture;
   private readonly matPig: THREE.MeshStandardMaterial;
   private readonly matCow: THREE.MeshStandardMaterial;
   private readonly matSheep: THREE.MeshStandardMaterial;
+  private readonly matZombie: THREE.MeshStandardMaterial;
+  private readonly matPiglin: THREE.MeshStandardMaterial;
+  private readonly matGoldSword: THREE.MeshStandardMaterial;
   private readonly hurtMatPig: THREE.MeshStandardMaterial;
   private readonly hurtMatCow: THREE.MeshStandardMaterial;
   private readonly hurtMatSheep: THREE.MeshStandardMaterial;
+  private readonly hurtMatZombie: THREE.MeshStandardMaterial;
+  private readonly hurtMatPiglin: THREE.MeshStandardMaterial;
   private readonly geos: Record<AnimalKind, SpeciesGeometries>;
 
   constructor(scene: THREE.Scene) {
@@ -557,6 +652,8 @@ export class EntityManager {
     this.texPig = buildPigTexture();
     this.texCow = buildCowTexture();
     this.texSheep = buildSheepTexture();
+    this.texZombie = buildZombieTexture();
+    this.texPiglin = buildZombifiedPiglinTexture();
 
     this.matPig = new THREE.MeshStandardMaterial({
       map: this.texPig,
@@ -573,6 +670,21 @@ export class EntityManager {
       roughness: 0.9,
       metalness: 0.01,
     });
+    this.matZombie = new THREE.MeshStandardMaterial({
+      map: this.texZombie,
+      roughness: 0.88,
+      metalness: 0.02,
+    });
+    this.matPiglin = new THREE.MeshStandardMaterial({
+      map: this.texPiglin,
+      roughness: 0.85,
+      metalness: 0.04,
+    });
+    this.matGoldSword = new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#FACC15'),
+      metalness: 0.72,
+      roughness: 0.25,
+    });
 
     // Shared Minecraft-style red damage flash materials (zero per-mob allocations)
     const makeHurtMat = (map: THREE.CanvasTexture) =>
@@ -587,6 +699,8 @@ export class EntityManager {
     this.hurtMatPig = makeHurtMat(this.texPig);
     this.hurtMatCow = makeHurtMat(this.texCow);
     this.hurtMatSheep = makeHurtMat(this.texSheep);
+    this.hurtMatZombie = makeHurtMat(this.texZombie);
+    this.hurtMatPiglin = makeHurtMat(this.texPiglin);
 
     const pigBodyRect: TexRect = { x: 0, y: 0, w: 16, h: 16 };
     const pigSideHeadRect: TexRect = { x: 24, y: 0, w: 8, h: 8 };
@@ -772,6 +886,95 @@ export class EntityManager {
           ]),
         },
       },
+      zombie: {
+        parts: {
+          head: makeTexturedBoxGeo(0.46, 0.46, 0.46, [
+            { x: 0, y: 0, w: 16, h: 16 },
+            { x: 0, y: 0, w: 16, h: 16 },
+            { x: 0, y: 0, w: 16, h: 4 },
+            { x: 0, y: 12, w: 16, h: 4 },
+            { x: 0, y: 0, w: 16, h: 16 },
+            { x: 0, y: 0, w: 16, h: 16 },
+          ]),
+          body: makeTexturedBoxGeo(0.46, 0.68, 0.24, [
+            { x: 16, y: 0, w: 16, h: 16 },
+            { x: 16, y: 0, w: 16, h: 16 },
+            { x: 16, y: 0, w: 16, h: 4 },
+            { x: 16, y: 12, w: 16, h: 4 },
+            { x: 16, y: 0, w: 16, h: 16 },
+            { x: 16, y: 0, w: 16, h: 16 },
+          ]),
+          arm: makeTexturedBoxGeo(0.2, 0.64, 0.2, [
+            { x: 0, y: 16, w: 8, h: 16 },
+            { x: 0, y: 16, w: 8, h: 16 },
+            { x: 16, y: 0, w: 8, h: 8 },
+            { x: 0, y: 16, w: 8, h: 8 },
+            { x: 0, y: 16, w: 8, h: 16 },
+            { x: 0, y: 16, w: 8, h: 16 },
+          ]),
+          leg: makeTexturedBoxGeo(0.21, 0.68, 0.21, [
+            { x: 32, y: 0, w: 16, h: 16 },
+            { x: 32, y: 0, w: 16, h: 16 },
+            { x: 32, y: 0, w: 16, h: 4 },
+            { x: 32, y: 12, w: 16, h: 4 },
+            { x: 32, y: 0, w: 16, h: 16 },
+            { x: 32, y: 0, w: 16, h: 16 },
+          ]),
+        },
+      },
+      zombified_piglin: {
+        parts: {
+          head: makeTexturedBoxGeo(0.48, 0.46, 0.46, [
+            { x: 0, y: 0, w: 16, h: 16 },
+            { x: 0, y: 0, w: 16, h: 16 },
+            { x: 0, y: 0, w: 16, h: 4 },
+            { x: 0, y: 12, w: 16, h: 4 },
+            { x: 0, y: 0, w: 16, h: 16 },
+            { x: 0, y: 0, w: 16, h: 16 },
+          ]),
+          snout: makeTexturedBoxGeo(0.24, 0.16, 0.08, [
+            { x: 4, y: 8, w: 8, h: 5 },
+            { x: 4, y: 8, w: 8, h: 5 },
+            { x: 4, y: 8, w: 8, h: 2 },
+            { x: 4, y: 11, w: 8, h: 2 },
+            { x: 4, y: 8, w: 8, h: 5 },
+            { x: 4, y: 8, w: 8, h: 5 },
+          ]),
+          ear: makeTexturedBoxGeo(0.06, 0.24, 0.18, [
+            { x: 0, y: 16, w: 8, h: 8 },
+            { x: 0, y: 16, w: 8, h: 8 },
+            { x: 0, y: 16, w: 8, h: 8 },
+            { x: 0, y: 16, w: 8, h: 8 },
+            { x: 0, y: 16, w: 8, h: 8 },
+            { x: 0, y: 16, w: 8, h: 8 },
+          ]),
+          body: makeTexturedBoxGeo(0.46, 0.68, 0.24, [
+            { x: 16, y: 0, w: 16, h: 16 },
+            { x: 16, y: 0, w: 16, h: 16 },
+            { x: 16, y: 0, w: 16, h: 4 },
+            { x: 16, y: 12, w: 16, h: 4 },
+            { x: 16, y: 0, w: 16, h: 16 },
+            { x: 16, y: 0, w: 16, h: 16 },
+          ]),
+          arm: makeTexturedBoxGeo(0.2, 0.64, 0.2, [
+            { x: 0, y: 16, w: 8, h: 16 },
+            { x: 0, y: 16, w: 8, h: 16 },
+            { x: 16, y: 0, w: 8, h: 8 },
+            { x: 0, y: 16, w: 8, h: 8 },
+            { x: 0, y: 16, w: 8, h: 16 },
+            { x: 0, y: 16, w: 8, h: 16 },
+          ]),
+          leg: makeTexturedBoxGeo(0.21, 0.68, 0.21, [
+            { x: 32, y: 0, w: 16, h: 16 },
+            { x: 32, y: 0, w: 16, h: 16 },
+            { x: 32, y: 0, w: 16, h: 4 },
+            { x: 32, y: 12, w: 16, h: 4 },
+            { x: 32, y: 0, w: 16, h: 16 },
+            { x: 32, y: 0, w: 16, h: 16 },
+          ]),
+          swordBlade: new THREE.BoxGeometry(0.06, 0.54, 0.1),
+        },
+      },
     };
   }
 
@@ -793,6 +996,8 @@ export class EntityManager {
     for (const e of this.pool.pig) apply(e);
     for (const e of this.pool.cow) apply(e);
     for (const e of this.pool.sheep) apply(e);
+    for (const e of this.pool.zombie) apply(e);
+    for (const e of this.pool.zombified_piglin) apply(e);
   }
 
   private partMesh(
@@ -863,7 +1068,7 @@ export class EntityManager {
         root.add(leg);
         legs.push(leg);
       }
-    } else {
+    } else if (kind === 'sheep') {
       const g = this.geos.sheep.parts;
       root.add(this.partMesh(g.skinBody, this.matSheep, 0, 0.64, 0));
       woolGroup = new THREE.Group();
@@ -888,6 +1093,84 @@ export class EntityManager {
         root.add(leg);
         legs.push(leg);
       }
+    } else if (kind === 'zombie' || kind === 'zombified_piglin') {
+      const isPiglin = kind === 'zombified_piglin';
+      const g = this.geos[kind].parts;
+      const mat = isPiglin ? this.matPiglin : this.matZombie;
+
+      root.add(this.partMesh(g.body, mat, 0, 1.02, 0));
+
+      head.position.set(0, 1.38, 0);
+      head.add(this.partMesh(g.head, mat, 0, 0.23, 0));
+      if (isPiglin) {
+        head.add(this.partMesh(g.snout, mat, 0, 0.16, 0.25));
+        const leftEar = this.partMesh(g.ear, mat, -0.27, 0.28, 0);
+        leftEar.rotation.z = 0.25;
+        const rightEar = this.partMesh(g.ear, mat, 0.27, 0.28, 0);
+        rightEar.rotation.z = -0.25;
+        head.add(leftEar, rightEar);
+      }
+      root.add(head);
+
+      const leftArm = this.partMesh(g.arm, mat, -0.34, 1.24, 0.24);
+      leftArm.rotation.x = -Math.PI * 0.42;
+      const rightArm = this.partMesh(g.arm, mat, 0.34, 1.24, 0.24);
+      rightArm.rotation.x = -Math.PI * 0.42;
+      if (isPiglin && g.swordBlade) {
+        const sword = new THREE.Mesh(g.swordBlade, this.matGoldSword);
+        sword.position.set(0, -0.3, 0.22);
+        sword.rotation.x = Math.PI * 0.38;
+        sword.castShadow = this.shadowsEnabled;
+        sword.receiveShadow = this.shadowsEnabled;
+        rightArm.add(sword);
+      }
+      root.add(leftArm, rightArm);
+
+      const leftLeg = this.partMesh(g.leg, mat, -0.12, 0.34, 0);
+      const rightLeg = this.partMesh(g.leg, mat, 0.12, 0.34, 0);
+      root.add(leftLeg, rightLeg);
+      legs.push(leftLeg, rightLeg);
+
+      const meshes: THREE.Mesh[] = [];
+      root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.material !== this.matGoldSword) {
+          meshes.push(obj);
+        }
+      });
+      const maxHp = isPiglin ? 20 : 18;
+      return {
+        id: '',
+        type: 'mob',
+        kind,
+        active: false,
+        chunkKey: '',
+        spawnChunkKey: '',
+        root,
+        head,
+        legs,
+        arms: [leftArm, rightArm],
+        woolGroup: null,
+        aggro: kind === 'zombie',
+        attackCooldown: 0,
+        sheared: false,
+        regrowTimer: 0,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        yaw: 0,
+        targetYaw: 0,
+        aiState: 'wander',
+        stateTimer: 1,
+        fleeTimer: 0,
+        hurtTimer: 0,
+        hp: maxHp,
+        maxHp,
+        dying: false,
+        deathTimer: 0,
+        meshes,
+        isHurtMat: false,
+        walkPhase: 0,
+        soundCooldown: 6,
+      };
     }
 
     const meshes: THREE.Mesh[] = [];
@@ -936,7 +1219,11 @@ export class EntityManager {
         ? hurt ? this.hurtMatPig : this.matPig
         : mob.kind === 'cow'
           ? hurt ? this.hurtMatCow : this.matCow
-          : hurt ? this.hurtMatSheep : this.matSheep;
+          : mob.kind === 'zombie'
+            ? hurt ? this.hurtMatZombie : this.matZombie
+            : mob.kind === 'zombified_piglin'
+              ? hurt ? this.hurtMatPiglin : this.matPiglin
+              : hurt ? this.hurtMatSheep : this.matSheep;
     for (const m of mob.meshes) {
       m.material = mat;
     }
@@ -948,6 +1235,8 @@ export class EntityManager {
     entity.active = true;
     entity.sheared = false;
     entity.regrowTimer = 0;
+    entity.aggro = kind === 'zombie';
+    entity.attackCooldown = 0;
     entity.hp = entity.maxHp;
     entity.dying = false;
     entity.deathTimer = 0;
@@ -1042,34 +1331,40 @@ export class EntityManager {
 
     const centerX = cx * CHUNK_SIZE + 8;
     const centerZ = cz * CHUNK_SIZE + 8;
+    const inNether = isInNetherCoords(centerX, centerZ);
     const biome = world.getBiomeAt(centerX, centerZ);
     const spawnChanceHash = seededHash(world.seed, cx, cz, 101);
     const isNearOrigin = Math.abs(cx) <= 1 && Math.abs(cz) <= 1;
 
-    let spawnProbability = 0.24;
-    if (biome === 'Azure Plains' || biome === 'Oak Forest' || biome === 'Cherry Blossom' || biome === 'Jungle') {
-      spawnProbability = biome === 'Azure Plains' ? 0.42 : 0.36;
-    } else if (biome === 'Snowy Tundra') {
-      spawnProbability = 0.22;
-    } else if (biome === 'Herobrine' || biome === 'Desert' || biome === 'Mesa Canyon') {
-      spawnProbability = 0.12;
-    } else if (biome === 'Sandy Cove') {
-      spawnProbability = 0.16;
-    } else if (biome === 'Mountain') {
-      spawnProbability = 0.14;
-    }
-
-    if (isNearOrigin && (cx !== 0 || cz !== 0)) {
-      spawnProbability = Math.max(spawnProbability, 0.58);
+    let spawnProbability = inNether ? 0.68 : 0.24;
+    if (!inNether) {
+      if (biome === 'Azure Plains' || biome === 'Oak Forest' || biome === 'Cherry Blossom' || biome === 'Jungle') {
+        spawnProbability = biome === 'Azure Plains' ? 0.42 : 0.36;
+      } else if (biome === 'Snowy Tundra') {
+        spawnProbability = 0.22;
+      } else if (biome === 'Herobrine' || biome === 'Desert' || biome === 'Mesa Canyon') {
+        spawnProbability = 0.12;
+      } else if (biome === 'Sandy Cove') {
+        spawnProbability = 0.16;
+      } else if (biome === 'Mountain') {
+        spawnProbability = 0.14;
+      }
+      if (isNearOrigin && (cx !== 0 || cz !== 0)) {
+        spawnProbability = Math.max(spawnProbability, 0.58);
+      }
     }
 
     if (spawnChanceHash > spawnProbability) return;
 
     const herdRoll = seededHash(world.seed, cx, cz, 202);
-    const count = herdRoll > 0.58 ? 2 : 1;
+    const count = inNether ? (herdRoll > 0.35 ? 2 : 1) : herdRoll > 0.58 ? 2 : 1;
     const speciesRoll = seededHash(world.seed, cx, cz, 303);
-    const herdKind: AnimalKind =
-      biome === 'Sandy Cove' || biome === 'Desert' || biome === 'Mesa Canyon'
+    // In the Nether, ONLY Zombies and Zombified Piglins spawn — zero sheep, cows, or pigs!
+    const herdKind: AnimalKind = inNether
+      ? speciesRoll < 0.46
+        ? 'zombie'
+        : 'zombified_piglin'
+      : biome === 'Sandy Cove' || biome === 'Desert' || biome === 'Mesa Canyon'
         ? 'pig'
         : biome === 'Mountain' || biome === 'Snowy Tundra'
           ? speciesRoll < 0.72
@@ -1090,8 +1385,13 @@ export class EntityManager {
       const pos = this.findSpawnPositionInChunk(world, cx, cz, 400 + i * 20);
       if (!pos) continue;
 
-      const kind: AnimalKind =
-        i === 1 && seededHash(world.seed, cx, cz, 505) > 0.72
+      const kind: AnimalKind = inNether
+        ? i === 1 && seededHash(world.seed, cx, cz, 505) > 0.55
+          ? herdKind === 'zombie'
+            ? 'zombified_piglin'
+            : 'zombie'
+          : herdKind
+        : i === 1 && seededHash(world.seed, cx, cz, 505) > 0.72
           ? herdKind === 'sheep'
             ? 'cow'
             : 'sheep'
@@ -1139,6 +1439,8 @@ export class EntityManager {
     woolDropped: number;
     meatDropped: number;
     leatherDropped: number;
+    rottenFleshDropped?: number;
+    goldNuggetDropped?: number;
     kind?: AnimalKind;
     pos?: THREE.Vector3;
   } {
@@ -1147,11 +1449,12 @@ export class EntityManager {
 
     for (const mob of this.entities) {
       if (mob.dying) continue;
-      _rayDelta.set(mob.pos.x, mob.pos.y + 0.65, mob.pos.z).sub(origin);
+      const isHumanoid = mob.kind === 'zombie' || mob.kind === 'zombified_piglin';
+      _rayDelta.set(mob.pos.x, mob.pos.y + (isHumanoid ? 1.0 : 0.65), mob.pos.z).sub(origin);
       const proj = _rayDelta.dot(dir);
       if (proj < 0.2 || proj > bestDist) continue;
       const perpSq = _rayDelta.lengthSq() - proj * proj;
-      if (perpSq < 0.68) {
+      if (perpSq < (isHumanoid ? 0.92 : 0.68)) {
         bestDist = proj;
         closest = mob;
       }
@@ -1160,11 +1463,17 @@ export class EntityManager {
     if (!closest) {
       return { hit: false, killed: false, woolDropped: 0, meatDropped: 0, leatherDropped: 0 };
     }
+    const isNetherMob = closest.kind === 'zombie' || closest.kind === 'zombified_piglin';
     closest.vel.x = dir.x * 5.2;
     closest.vel.z = dir.z * 5.2;
     closest.vel.y = 4.4;
-    closest.aiState = 'flee';
-    closest.fleeTimer = 3.2;
+    if (isNetherMob) {
+      closest.aggro = true;
+      closest.aiState = 'chase';
+    } else {
+      closest.aiState = 'flee';
+      closest.fleeTimer = 3.2;
+    }
     closest.hurtTimer = 0.28;
     closest.stateTimer = 3.2;
     closest.targetYaw = Math.atan2(dir.x, dir.z);
@@ -1174,6 +1483,8 @@ export class EntityManager {
     let woolDropped = 0;
     let meatDropped = 0;
     let leatherDropped = 0;
+    let rottenFleshDropped = 0;
+    let goldNuggetDropped = 0;
     let killed = false;
 
     if (closest.hp <= 0) {
@@ -1181,13 +1492,20 @@ export class EntityManager {
       closest.dying = true;
       closest.deathTimer = 0.55;
       closest.hurtTimer = 0.55;
-      meatDropped = 1 + (Math.random() < 0.5 ? 1 : 0);
-      if (closest.kind === 'cow') {
-        leatherDropped = 1 + (Math.random() < 0.45 ? 1 : 0);
-      } else if (closest.kind === 'sheep' && !closest.sheared) {
-        closest.sheared = true;
-        if (closest.woolGroup) closest.woolGroup.visible = false;
-        woolDropped = 1;
+      if (closest.kind === 'zombie') {
+        rottenFleshDropped = 1 + (Math.random() < 0.6 ? 1 : 0);
+      } else if (closest.kind === 'zombified_piglin') {
+        rottenFleshDropped = 1;
+        goldNuggetDropped = 1 + Math.floor(Math.random() * 3);
+      } else {
+        meatDropped = 1 + (Math.random() < 0.5 ? 1 : 0);
+        if (closest.kind === 'cow') {
+          leatherDropped = 1 + (Math.random() < 0.45 ? 1 : 0);
+        } else if (closest.kind === 'sheep' && !closest.sheared) {
+          closest.sheared = true;
+          if (closest.woolGroup) closest.woolGroup.visible = false;
+          woolDropped = 1;
+        }
       }
     } else if (closest.kind === 'sheep' && !closest.sheared) {
       closest.sheared = true;
@@ -1203,13 +1521,21 @@ export class EntityManager {
       woolDropped,
       meatDropped,
       leatherDropped,
+      rottenFleshDropped,
+      goldNuggetDropped,
       kind: closest.kind,
       pos: closest.pos.clone(),
     };
   }
 
-  public update(dt: number, world: VoxelWorld, playerPos: THREE.Vector3): void {
+  public update(
+    dt: number,
+    world: VoxelWorld,
+    playerPos: THREE.Vector3
+  ): { playerDamage: number; attackerName: string } {
     const timeSec = performance.now() * 0.002;
+    let playerDamage = 0;
+    let attackerName = '';
 
     for (let i = this.entities.length - 1; i >= 0; i--) {
       const mob = this.entities[i];
@@ -1218,6 +1544,12 @@ export class EntityManager {
 
       // Despawn entity if it crossed into an unloaded chunk or beyond active world radius
       if (!world.hasChunk(curCx, curCz)) {
+        this.despawnAtIndex(i);
+        continue;
+      }
+      // Guarantee NO normal passive animals (pig/cow/sheep) ever exist in the Nether
+      const isPassive = mob.kind === 'pig' || mob.kind === 'cow' || mob.kind === 'sheep';
+      if (isPassive && isInNetherCoords(mob.pos.x, mob.pos.z)) {
         this.despawnAtIndex(i);
         continue;
       }
@@ -1279,8 +1611,43 @@ export class EntityManager {
         mob.root.scale.set(1, 1, 1);
       }
 
+      const isNetherMob = mob.kind === 'zombie' || mob.kind === 'zombified_piglin';
+      if (mob.attackCooldown && mob.attackCooldown > 0) {
+        mob.attackCooldown = Math.max(0, mob.attackCooldown - dt);
+      }
+
       // AI state machine
-      if (mob.aiState === 'flee') {
+      if (isNetherMob) {
+        const shouldChase =
+          mob.kind === 'zombie'
+            ? distSq < 16 * 16
+            : Boolean(mob.aggro) && distSq < 22 * 22;
+        if (shouldChase) {
+          mob.aiState = 'chase';
+          mob.targetYaw = Math.atan2(playerPos.x - mob.pos.x, playerPos.z - mob.pos.z);
+          if (distSq < 1.9 * 1.9 && (mob.attackCooldown ?? 0) <= 0) {
+            mob.attackCooldown = mob.kind === 'zombified_piglin' ? 0.95 : 1.15;
+            playerDamage += mob.kind === 'zombified_piglin' ? 4 : 3;
+            attackerName = mob.kind === 'zombified_piglin' ? 'Zombified Piglin' : 'Zombie';
+          }
+        } else if (mob.aiState === 'chase') {
+          mob.aiState = 'idle';
+          mob.stateTimer = 1.4;
+        } else if (mob.aiState === 'wander') {
+          mob.stateTimer -= dt;
+          if (mob.stateTimer <= 0) {
+            mob.aiState = 'idle';
+            mob.stateTimer = 1.4 + Math.random() * 2.5;
+          }
+        } else {
+          mob.stateTimer -= dt;
+          if (mob.stateTimer <= 0) {
+            mob.aiState = 'wander';
+            mob.stateTimer = 2.0 + Math.random() * 3.0;
+            mob.targetYaw = mob.yaw + (Math.random() - 0.5) * 2.4;
+          }
+        }
+      } else if (mob.aiState === 'flee') {
         mob.fleeTimer -= dt;
         if (mob.fleeTimer <= 0) {
           mob.aiState = 'idle';
@@ -1305,11 +1672,15 @@ export class EntityManager {
       let diff = mob.targetYaw - mob.yaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      mob.yaw += diff * Math.min(1, dt * (mob.aiState === 'flee' ? 8 : 4.5));
+      mob.yaw += diff * Math.min(1, dt * (mob.aiState === 'flee' || mob.aiState === 'chase' ? 8 : 4.5));
 
-      const isMoving = mob.aiState === 'wander' || mob.aiState === 'flee';
-      const baseSpeed = mob.kind === 'pig' ? 1.6 : 1.3;
-      const speed = mob.aiState === 'flee' ? baseSpeed * 1.9 : baseSpeed;
+      const isMoving =
+        mob.aiState === 'wander' ||
+        mob.aiState === 'flee' ||
+        (mob.aiState === 'chase' && distSq > 1.4 * 1.4);
+      const baseSpeed =
+        mob.kind === 'pig' ? 1.6 : mob.kind === 'zombified_piglin' ? 2.1 : mob.kind === 'zombie' ? 1.75 : 1.3;
+      const speed = mob.aiState === 'flee' ? baseSpeed * 1.9 : mob.aiState === 'chase' ? baseSpeed * 1.35 : baseSpeed;
 
       if (isMoving) {
         const vx = Math.sin(mob.yaw) * speed;
@@ -1390,16 +1761,21 @@ export class EntityManager {
       mob.root.position.copy(mob.pos);
       mob.root.rotation.y = mob.yaw;
 
-      // Leg & head animation
+      // Leg, arm & head animation
       if (isMoving) {
         const strideRate =
-          (mob.kind === 'pig' ? 9 : 7) * (mob.aiState === 'flee' ? 1.45 : 1);
+          (mob.kind === 'pig' ? 9 : 7) * (mob.aiState === 'flee' || mob.aiState === 'chase' ? 1.45 : 1);
         mob.walkPhase += dt * strideRate;
         const swing = Math.sin(mob.walkPhase) * 0.45;
         mob.legs[0].rotation.x = swing;
-        mob.legs[1].rotation.x = -swing;
-        mob.legs[2].rotation.x = -swing;
-        mob.legs[3].rotation.x = swing;
+        if (mob.legs[1]) mob.legs[1].rotation.x = -swing;
+        if (mob.legs[2]) mob.legs[2].rotation.x = -swing;
+        if (mob.legs[3]) mob.legs[3].rotation.x = swing;
+        if (mob.arms && mob.arms.length === 2) {
+          const lunge = mob.aiState === 'chase' ? Math.sin(mob.walkPhase * 1.5) * 0.16 : 0;
+          mob.arms[0].rotation.x = -Math.PI * 0.42 + lunge;
+          mob.arms[1].rotation.x = -Math.PI * 0.42 - lunge;
+        }
         mob.head.rotation.x = Math.sin(mob.walkPhase * 0.5) * 0.08;
       } else {
         for (const leg of mob.legs) {
@@ -1408,6 +1784,7 @@ export class EntityManager {
         mob.head.rotation.x = Math.sin(timeSec + mob.walkPhase) * 0.09;
       }
     }
+    return { playerDamage, attackerName };
   }
 
   private getLocalGroundY(
@@ -1431,6 +1808,8 @@ export class EntityManager {
     this.pool.pig.length = 0;
     this.pool.cow.length = 0;
     this.pool.sheep.length = 0;
+    this.pool.zombie.length = 0;
+    this.pool.zombified_piglin.length = 0;
     for (const species of Object.values(this.geos)) {
       for (const geo of Object.values(species.parts)) {
         geo.dispose();
@@ -1439,11 +1818,18 @@ export class EntityManager {
     this.matPig.dispose();
     this.matCow.dispose();
     this.matSheep.dispose();
+    this.matZombie.dispose();
+    this.matPiglin.dispose();
+    this.matGoldSword.dispose();
     this.hurtMatPig.dispose();
     this.hurtMatCow.dispose();
     this.hurtMatSheep.dispose();
+    this.hurtMatZombie.dispose();
+    this.hurtMatPiglin.dispose();
     this.texPig.dispose();
     this.texCow.dispose();
     this.texSheep.dispose();
+    this.texZombie.dispose();
+    this.texPiglin.dispose();
   }
 }

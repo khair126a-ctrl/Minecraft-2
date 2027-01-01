@@ -1,7 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { BookOpen, PackagePlus, Sparkles, X } from 'lucide-react';
-import { getEnabledModBlocks, getEnabledModItems } from '../game/modStorage';
-import { getItemIconDataUrl } from '../game/textures';
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { BookOpen, Sparkles, X } from 'lucide-react';
+import { getRegisteredModItemIds, MOD_RARITY_META, syncEnabledModsIntoGame } from '../game/modStorage';
+import {
+  getItemIconDataUrl,
+  getTextureRevision,
+  subscribeTextureReady,
+} from '../game/textures';
 import {
   ALL_ITEM_IDS,
   CRAFTING_RECIPES,
@@ -75,29 +79,39 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   onGiveItem,
   onClose,
 }) => {
+  const textureRev = useSyncExternalStore(subscribeTextureReady, getTextureRevision);
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
   const [splitTapMode, setSplitTapMode] = useState(false);
-  const [sidePanel, setSidePanel] = useState<'none' | 'recipes' | 'mods' | 'creative'>(() =>
+  const [sidePanel, setSidePanel] = useState<'none' | 'recipes' | 'creative'>(() =>
     hud.isCreative ? 'creative' : 'none'
   );
   const [creativeQuery, setCreativeQuery] = useState('');
+
+  useEffect(() => {
+    syncEnabledModsIntoGame();
+  }, []);
+
+  const allCreativeIds = useMemo(() => {
+    void textureRev;
+    const modIds = getRegisteredModItemIds();
+    return [...ALL_ITEM_IDS, ...modIds];
+  }, [textureRev]);
+
   const creativeItems = useMemo(() => {
     if (!hud.isCreative) return [];
     const q = creativeQuery.trim().toLowerCase();
-    return ALL_ITEM_IDS.filter((id) => {
-      if (!q) return true;
+    return allCreativeIds.filter((id) => {
       const def = ITEM_DEFS[id];
+      if (!def) return false;
+      if (!q) return true;
       return (
-        id.includes(q) ||
+        id.toLowerCase().includes(q) ||
         def.name.toLowerCase().includes(q) ||
-        def.category.toLowerCase().includes(q)
+        def.category.toLowerCase().includes(q) ||
+        (def.isModEntry && 'mod custom'.includes(q))
       );
     });
-  }, [hud.isCreative, creativeQuery]);
-
-  const modItems = useMemo(() => getEnabledModItems(), []);
-  const modBlocks = useMemo(() => getEnabledModBlocks(), []);
-  const hasMods = modItems.length > 0 || modBlocks.length > 0;
+  }, [hud.isCreative, creativeQuery, allCreativeIds]);
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
@@ -184,7 +198,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
           <div className="flex max-h-[240px] w-full flex-col bg-[#C6C6C6] text-[#1E1E1E] border-t-[3px] border-l-[3px] border-t-[#FFF] border-l-[#FFF] border-b-[3px] border-r-[3px] border-b-[#555] border-r-[#555] outline outline-2 outline-[#141414] p-2.5 @xl:max-h-[430px] @xl:w-72">
             <div className="mb-1.5 flex items-center justify-between border-b-2 border-[#555] pb-1">
               <span className="font-mono text-xs font-black">
-                Creative ({ALL_ITEM_IDS.length})
+                Creative ({allCreativeIds.length})
               </span>
               <button
                 type="button"
@@ -198,21 +212,23 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
               type="text"
               value={creativeQuery}
               onChange={(e) => setCreativeQuery(e.target.value)}
-              placeholder="Search items & blocks..."
+              placeholder="Search items, blocks & mods..."
               className="mb-1.5 w-full bg-[#8B8B8B] px-2 py-1 font-mono text-[11px] text-white placeholder-[#E5E5E5] select-text border-t border-l border-t-[#373737] border-l-[#373737] border-b border-r border-b-[#FFF] border-r-[#FFF] focus:outline-none"
             />
             <div className="flex-1 overflow-y-auto grid grid-cols-5 gap-1 pr-0.5 content-start">
               {creativeItems.map((id) => {
                 const def = ITEM_DEFS[id];
                 const icon = getItemIconDataUrl(id);
-                const qty = def.maxStack === 1 ? 1 : 64;
+                const qty = def.maxStack === 1 ? 1 : def.modKind === 'block' ? 64 : def.maxStack >= 16 ? 16 : def.maxStack;
+                const rarityBorder = def.isModEntry && def.modRarity ? MOD_RARITY_META[def.modRarity]?.border : undefined;
                 return (
                   <button
                     key={id}
                     type="button"
                     onClick={() => onGiveItem?.(id, qty)}
-                    title={`${def.name} (x${qty})`}
-                    className="flex aspect-square items-center justify-center bg-[#8B8B8B] hover:bg-[#A6A6A6] border-t border-l border-t-[#373737] border-l-[#373737] border-b border-r border-b-[#FFF] border-r-[#FFF] cursor-pointer"
+                    title={`${def.name}${def.isModEntry ? ` [Mod · ${def.modRarity ?? 'rare'}]` : ''} (x${qty})\n${def.description}`}
+                    style={rarityBorder ? { boxShadow: `inset 0 0 0 2px ${rarityBorder}` } : undefined}
+                    className="relative flex aspect-square items-center justify-center bg-[#8B8B8B] hover:bg-[#A6A6A6] border-t border-l border-t-[#373737] border-l-[#373737] border-b border-r border-b-[#FFF] border-r-[#FFF] cursor-pointer"
                   >
                     <img src={icon} alt={def.name} className="w-6 h-6 pixelated" />
                   </button>
@@ -227,91 +243,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
           </div>
         )}
 
-        {sidePanel === 'mods' && hasMods && (
-          <div className="flex max-h-[190px] w-full flex-col bg-[#C6C6C6] text-[#1E1E1E] border-t-[3px] border-l-[3px] border-t-[#FFF] border-l-[#FFF] border-b-[3px] border-r-[3px] border-b-[#555] border-r-[#555] outline outline-2 outline-[#141414] p-2.5 @xl:max-h-[420px] @xl:w-56">
-            <div className="mb-2 flex items-center justify-between border-b-2 border-[#555] pb-1">
-              <span className="font-mono text-xs font-black">Mod Items</span>
-              <button
-                type="button"
-                onClick={() => setSidePanel('none')}
-                className="cursor-pointer hover:opacity-70"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto space-y-1 pr-0.5">
-              {modItems.map(({ modName, item }) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onGiveItem?.(item.proxyItemId, 1)}
-                  className="w-full flex items-center gap-2 p-1.5 bg-[#9E9E9E] hover:bg-[#B2B2B2] border-t-2 border-l-2 border-t-[#FFF] border-l-[#FFF] border-b-2 border-r-2 border-b-[#555] border-r-[#555] text-left cursor-pointer"
-                >
-                  <div
-                    className="w-7 h-7 flex items-center justify-center border border-[#333] shrink-0"
-                    style={{ backgroundColor: item.textureDataUrl ? '#8B8B8B' : item.color }}
-                  >
-                    {item.textureDataUrl ? (
-                      <img
-                        src={item.textureDataUrl}
-                        alt=""
-                        className="w-6 h-6 object-contain pixelated"
-                      />
-                    ) : (
-                      <span className="font-mono text-[8px] font-bold text-white">
-                        {item.kind.slice(0, 3).toUpperCase()}
-                      </span>
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="font-mono text-[11px] font-bold text-[#141414] truncate">
-                      {item.name}
-                    </div>
-                    <div className="font-mono text-[9px] text-[#333] truncate">
-                      {modName} · DMG {item.damage}
-                    </div>
-                  </div>
-                </button>
-              ))}
-              {modBlocks.map(({ modName, block }) => (
-                <button
-                  key={block.id}
-                  type="button"
-                  onClick={() => {
-                    const proxyItem = Object.values(ITEM_DEFS).find(
-                      (d) => d.placeBlock === block.baseBlockId
-                    );
-                    if (proxyItem) onGiveItem?.(proxyItem.id, 16);
-                  }}
-                  className="w-full flex items-center gap-2 p-1.5 bg-[#9E9E9E] hover:bg-[#B2B2B2] border-t-2 border-l-2 border-t-[#FFF] border-l-[#FFF] border-b-2 border-r-2 border-b-[#555] border-r-[#555] text-left cursor-pointer"
-                >
-                  <div
-                    className="w-7 h-7 flex items-center justify-center border border-[#333] shrink-0"
-                    style={{ backgroundColor: block.textureDataUrl ? '#8B8B8B' : block.color }}
-                  >
-                    {block.textureDataUrl ? (
-                      <img
-                        src={block.textureDataUrl}
-                        alt=""
-                        className="w-6 h-6 object-cover pixelated"
-                      />
-                    ) : (
-                      <span className="font-mono text-[8px] font-bold text-white">BLK</span>
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="font-mono text-[11px] font-bold text-[#141414] truncate">
-                      {block.name}
-                    </div>
-                    <div className="font-mono text-[9px] text-[#333] truncate">
-                      {modName} · x16 Block
-                    </div>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+
 
         {/* Classic Minecraft Inventory Panel (#C6C6C6 beveled gray) */}
         <div
@@ -449,22 +381,6 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                   >
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>Creative</span>
-                  </button>
-                )}
-
-                {hasMods && (
-                  <button
-                    type="button"
-                    onClick={() => setSidePanel((p) => (p === 'mods' ? 'none' : 'mods'))}
-                    className={`inline-flex items-center gap-1 px-2 py-1 font-mono text-[10px] font-bold border-t-2 border-l-2 border-b-2 border-r-2 cursor-pointer ${
-                      sidePanel === 'mods'
-                        ? 'bg-[#5E9C3C] text-white border-t-[#8CD162] border-l-[#8CD162] border-b-[#2F5919] border-r-[#2F5919]'
-                        : 'bg-[#B4B4B4] hover:bg-[#D0D0D0] text-[#1E1E1E] border-t-[#FFF] border-l-[#FFF] border-b-[#555] border-r-[#555]'
-                    }`}
-                    title="Get Custom Mod Items"
-                  >
-                    <PackagePlus className="w-3.5 h-3.5" />
-                    <span>Mods</span>
                   </button>
                 )}
 

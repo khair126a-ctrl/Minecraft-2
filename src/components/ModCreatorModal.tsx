@@ -4,6 +4,7 @@ import {
   Box,
   Copy,
   Download,
+  Egg,
   Hammer,
   PackagePlus,
   Pencil,
@@ -21,25 +22,39 @@ import {
   CustomModBlock,
   CustomModItem,
   CustomModItemKind,
+  CustomModMob,
   CustomModRecipe,
+  downloadMobFile,
   downloadModPackFile,
   getProxyBlockForModBlock,
   getProxyItemForModKind,
   loadUserMods,
   makeModId,
+  MOD_BLOCK_TEMPLATES,
+  MOD_EFFECT_META,
+  MOD_ITEM_TEMPLATES,
+  MOD_MOB_TEMPLATES,
+  MOD_RARITY_META,
+  MOD_SPAWN_BIOME_OPTIONS,
+  ModEffect,
+  ModMobBehavior,
+  ModRarity,
+  ModStepSound,
+  parseMobFileJson,
   parseModPackJson,
   saveUserMods,
   UserMod,
 } from '../game/modStorage';
-import { ALL_ITEM_IDS, ArmorSlotKind, ITEM_DEFS, ItemId } from '../game/types';
+import { ALL_ITEM_IDS, ArmorSlotKind, ITEM_DEFS } from '../game/types';
 import { getItemIconDataUrl } from '../game/textures';
 import { ModPixelPainter } from './ModPixelPainter';
+import { MobModelEditorModal } from './MobModelEditorModal';
 
 interface ModCreatorModalProps {
   onClose: () => void;
 }
 
-type StudioTab = 'items' | 'blocks' | 'recipes' | 'settings';
+type StudioTab = 'items' | 'blocks' | 'mobs' | 'recipes' | 'settings';
 
 const ITEM_KINDS: Array<{ id: CustomModItemKind; label: string }> = [
   { id: 'sword', label: 'Sword' },
@@ -95,6 +110,9 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
   const [itemArmorSlot, setItemArmorSlot] = useState<ArmorSlotKind>('chestplate');
   const [itemDefense, setItemDefense] = useState(6);
   const [itemRangedPower, setItemRangedPower] = useState(12);
+  const [itemRarity, setItemRarity] = useState<ModRarity>('rare');
+  const [itemEffect, setItemEffect] = useState<ModEffect>('none');
+  const [itemStackSize, setItemStackSize] = useState(1);
   const [itemDesc, setItemDesc] = useState('');
 
   // Block form (create or edit)
@@ -105,6 +123,25 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
   const [blockSolid, setBlockSolid] = useState(true);
   const [blockGlowing, setBlockGlowing] = useState(false);
   const [blockHardness, setBlockHardness] = useState(2.5);
+  const [blockLightLevel, setBlockLightLevel] = useState(0);
+  const [blockStepSound, setBlockStepSound] = useState<ModStepSound>('stone');
+  const [blockFlammable, setBlockFlammable] = useState(false);
+  const [blockStackSize, setBlockStackSize] = useState(64);
+
+  // Mob form (create or edit)
+  const [editingMobId, setEditingMobId] = useState<string | null>(null);
+  const [mobName, setMobName] = useState('');
+  const [mobBehavior, setMobBehavior] = useState<ModMobBehavior>('passive');
+  const [mobMaxHp, setMobMaxHp] = useState(20);
+  const [mobAttack, setMobAttack] = useState(4);
+  const [mobSpeed, setMobSpeed] = useState(1.2);
+  const [mobScale, setMobScale] = useState(1.0);
+  const [mobDropRef, setMobDropRef] = useState('ruby');
+  const [mobColor, setMobColor] = useState('#E11D48');
+  const [mobTex, setMobTex] = useState('');
+  const [mobSpawnBiomes, setMobSpawnBiomes] = useState<string[]>(['Nether']);
+  const [mobSpawnChance, setMobSpawnChance] = useState(40);
+  const [mobEditorTarget, setMobEditorTarget] = useState<CustomModMob | null | 'new'>(null);
 
   // Recipe form (create or edit)
   const [editingRecipeId, setEditingRecipeId] = useState<string | null>(null);
@@ -115,6 +152,7 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
   const [recipeOutputCount, setRecipeOutputCount] = useState(1);
 
   const importRef = useRef<HTMLInputElement>(null);
+  const mobImportRef = useRef<HTMLInputElement>(null);
 
   const selectedMod = useMemo(
     () => mods.find((m) => m.id === selectedModId) ?? null,
@@ -218,6 +256,9 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
     setItemArmorSlot('chestplate');
     setItemDefense(6);
     setItemRangedPower(12);
+    setItemRarity('rare');
+    setItemEffect('none');
+    setItemStackSize(1);
     setItemDesc('');
   };
 
@@ -229,6 +270,25 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
     setBlockSolid(true);
     setBlockGlowing(false);
     setBlockHardness(2.5);
+    setBlockLightLevel(0);
+    setBlockStepSound('stone');
+    setBlockFlammable(false);
+    setBlockStackSize(64);
+  };
+
+  const resetMobForm = () => {
+    setEditingMobId(null);
+    setMobName('');
+    setMobBehavior('passive');
+    setMobMaxHp(20);
+    setMobAttack(4);
+    setMobSpeed(1.2);
+    setMobScale(1.0);
+    setMobDropRef('ruby');
+    setMobColor('#E11D48');
+    setMobTex('');
+    setMobSpawnBiomes(['Nether']);
+    setMobSpawnChance(40);
   };
 
   const resetRecipeForm = () => {
@@ -351,6 +411,9 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
       armorSlot: itemKind === 'armor' ? itemArmorSlot : undefined,
       defense: itemKind === 'armor' ? Math.max(1, Number(itemDefense) || 1) : undefined,
       rangedPower: itemKind === 'bow' ? Math.max(1, Number(itemRangedPower) || 1) : undefined,
+      rarity: itemRarity,
+      effect: itemEffect,
+      stackSize: Math.max(1, Math.min(64, Number(itemStackSize) || 1)),
       description: itemDesc.trim().slice(0, 120),
       proxyItemId: getProxyItemForModKind(itemKind, itemKind === 'armor' ? itemArmorSlot : undefined),
     };
@@ -360,7 +423,7 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
         ? m.items.map((it) => (it.id === editingItemId ? itemData : it))
         : [itemData, ...m.items],
     }));
-    flash(editingItemId ? `Updated "${itemData.name}"` : `Added item "${itemData.name}"`);
+    flash(editingItemId ? `Updated "${itemData.name}"` : `Added "${itemData.name}" to Creative Inventory`);
     resetItemForm();
   };
 
@@ -378,6 +441,9 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
     setItemArmorSlot(it.armorSlot ?? 'chestplate');
     setItemDefense(it.defense ?? 6);
     setItemRangedPower(it.rangedPower ?? 12);
+    setItemRarity(it.rarity ?? 'rare');
+    setItemEffect(it.effect ?? 'none');
+    setItemStackSize(it.stackSize ?? 1);
     setItemDesc(it.description ?? '');
   };
 
@@ -413,6 +479,10 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
       solid: blockSolid,
       glowing: blockGlowing,
       hardness: Math.max(0.2, Number(blockHardness) || 1),
+      lightLevel: blockGlowing ? Math.max(1, Math.min(15, Number(blockLightLevel) || 12)) : 0,
+      stepSound: blockStepSound,
+      flammable: blockFlammable,
+      stackSize: Math.max(1, Math.min(64, Number(blockStackSize) || 64)),
       baseBlockId: getProxyBlockForModBlock(blockSolid, blockGlowing),
     };
     updateSelectedMod((m) => ({
@@ -421,7 +491,7 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
         ? m.blocks.map((bl) => (bl.id === editingBlockId ? blockData : bl))
         : [blockData, ...m.blocks],
     }));
-    flash(editingBlockId ? `Updated "${blockData.name}"` : `Added block "${blockData.name}"`);
+    flash(editingBlockId ? `Updated "${blockData.name}"` : `Added "${blockData.name}" to Creative Inventory`);
     resetBlockForm();
   };
 
@@ -433,6 +503,100 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
     setBlockSolid(bl.solid);
     setBlockGlowing(bl.glowing);
     setBlockHardness(bl.hardness);
+    setBlockLightLevel(bl.lightLevel ?? 0);
+    setBlockStepSound(bl.stepSound ?? 'stone');
+    setBlockFlammable(Boolean(bl.flammable));
+    setBlockStackSize(bl.stackSize ?? 64);
+  };
+
+  const handleSaveMob = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedMod) return;
+    const trimmed = mobName.trim();
+    if (!trimmed) {
+      flash('Enter a mob name first.', 'err');
+      return;
+    }
+    const existingMob = editingMobId ? (selectedMod.mobs ?? []).find((x) => x.id === editingMobId) : undefined;
+    const mobData: CustomModMob = {
+      id: editingMobId ?? makeModId('mob'),
+      name: trimmed.slice(0, 32),
+      behavior: mobBehavior,
+      maxHp: Math.max(1, Math.min(500, Number(mobMaxHp) || 20)),
+      attackDamage: Math.max(0, Math.min(100, Number(mobAttack) || 0)),
+      speed: Math.max(0.2, Math.min(5, Number(mobSpeed) || 1.2)),
+      scale: Math.max(0.4, Math.min(4, Number(mobScale) || 1)),
+      dropItemRef: mobDropRef,
+      color: mobColor,
+      textureDataUrl: mobTex || undefined,
+      spawnBiomes: mobSpawnBiomes,
+      spawnChance: Math.max(1, Math.min(100, Number(mobSpawnChance) || 40)),
+      lootTable: existingMob?.lootTable,
+      modelParts: existingMob?.modelParts,
+    };
+    updateSelectedMod((m) => {
+      const list = m.mobs ?? [];
+      return {
+        ...m,
+        mobs: editingMobId
+          ? list.map((x) => (x.id === editingMobId ? mobData : x))
+          : [mobData, ...list],
+      };
+    });
+    flash(editingMobId ? `Updated "${mobData.name}"` : `Added "${mobData.name}" + Spawn Egg`);
+    resetMobForm();
+  };
+
+  const handleSaveMobFrom3D = (mobData: CustomModMob) => {
+    if (!selectedMod) return;
+    updateSelectedMod((m) => {
+      const list = m.mobs ?? [];
+      const exists = list.some((x) => x.id === mobData.id);
+      return {
+        ...m,
+        mobs: exists ? list.map((x) => (x.id === mobData.id ? mobData : x)) : [mobData, ...list],
+      };
+    });
+    setMobEditorTarget(null);
+    flash(`Saved 3D mob "${mobData.name}" + Spawn Egg`);
+  };
+
+  const handleImportMobFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selectedMod) return;
+    const text = await file.text();
+    const res = parseMobFileJson(text);
+    if (!res.ok) {
+      flash(res.error, 'err');
+      return;
+    }
+    updateSelectedMod((m) => ({
+      ...m,
+      mobs: [res.mob, ...(m.mobs ?? [])],
+    }));
+    flash(`Imported "${res.mob.name}" (.m2mob)`);
+  };
+
+  const startEditMob = (mb: CustomModMob) => {
+    setEditingMobId(mb.id);
+    setMobName(mb.name);
+    setMobBehavior(mb.behavior);
+    setMobMaxHp(mb.maxHp);
+    setMobAttack(mb.attackDamage);
+    setMobSpeed(mb.speed);
+    setMobScale(mb.scale);
+    setMobDropRef(mb.dropItemRef);
+    setMobColor(mb.color);
+    setMobTex(mb.textureDataUrl ?? '');
+    setMobSpawnBiomes(mb.spawnBiomes ?? ['Nether']);
+    setMobSpawnChance(mb.spawnChance ?? 40);
+  };
+
+  const deleteMob = (id: string) => {
+    updateSelectedMod((m) => ({ ...m, mobs: (m.mobs ?? []).filter((x) => x.id !== id) }));
+    if (editingMobId === id) resetMobForm();
+    flash('Entity deleted');
   };
 
   const duplicateBlock = (bl: CustomModBlock) => {
@@ -771,10 +935,11 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
             <>
               {/* Workspace Tabs */}
               <div className="px-5 py-2.5 bg-[#0F141F] border-b border-white/10 flex flex-wrap items-center justify-between gap-3 shrink-0">
-                <div className="flex items-center gap-1 p-0.5 rounded-md bg-[#0B0F17] border border-white/10">
+                <div className="flex items-center gap-1 p-0.5 rounded-md bg-[#0B0F17] border border-white/10 overflow-x-auto">
                   {([
                     { id: 'items', label: `Items (${selectedMod.items.length})`, Icon: Swords },
                     { id: 'blocks', label: `Blocks (${selectedMod.blocks.length})`, Icon: Box },
+                    { id: 'mobs', label: `Entities (${selectedMod.mobs?.length ?? 0})`, Icon: Egg },
                     { id: 'recipes', label: `Recipes (${selectedMod.recipes?.length ?? 0})`, Icon: Hammer },
                     { id: 'settings', label: 'Pack Settings', Icon: Settings2 },
                   ] as const).map(({ id, label, Icon }) => (
@@ -820,19 +985,45 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
                       onSubmit={handleSaveItem}
                       className="xl:col-span-6 bg-[#111622] border border-white/10 rounded-lg p-5 space-y-4"
                     >
-                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
                         <h2 className="text-sm font-semibold text-white">
                           {editingItemId ? 'Edit Item' : 'Create Custom Item'}
                         </h2>
-                        {editingItemId && (
-                          <button
-                            type="button"
-                            onClick={resetItemForm}
-                            className="text-xs text-slate-400 hover:text-white cursor-pointer"
-                          >
-                            Cancel Edit
-                          </button>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1">
+                          {!editingItemId && MOD_ITEM_TEMPLATES.map((tpl) => (
+                            <button
+                              key={tpl.name}
+                              type="button"
+                              onClick={() => {
+                                setItemName(tpl.name);
+                                setItemKind(tpl.kind);
+                                setItemColor(tpl.color);
+                                setItemDamage(tpl.damage);
+                                setItemDurability(tpl.durability);
+                                setItemSpeed(tpl.speedMultiplier);
+                                setItemHunger(tpl.hungerRestore);
+                                setItemHealth(tpl.healthRestore);
+                                setItemArmorSlot(tpl.armorSlot ?? 'chestplate');
+                                setItemDefense(tpl.defense ?? 6);
+                                setItemRarity(tpl.rarity ?? 'rare');
+                                setItemEffect(tpl.effect ?? 'none');
+                                setItemDesc(tpl.description);
+                              }}
+                              className="px-2 py-0.5 rounded text-[10px] font-medium bg-[#182030] hover:bg-[#232E44] text-slate-300 border border-white/10 cursor-pointer"
+                            >
+                              + {tpl.name}
+                            </button>
+                          ))}
+                          {editingItemId && (
+                            <button
+                              type="button"
+                              onClick={resetItemForm}
+                              className="text-xs text-slate-400 hover:text-white cursor-pointer"
+                            >
+                              Cancel Edit
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -983,6 +1174,45 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
                         )}
                       </div>
 
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className={labelCls}>Rarity</label>
+                          <select
+                            value={itemRarity}
+                            onChange={(e) => setItemRarity(e.target.value as ModRarity)}
+                            className={inputCls}
+                          >
+                            {(Object.keys(MOD_RARITY_META) as ModRarity[]).map((rk) => (
+                              <option key={rk} value={rk}>{MOD_RARITY_META[rk].label}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className={labelCls}>Effect / Enchantment</label>
+                          <select
+                            value={itemEffect}
+                            onChange={(e) => setItemEffect(e.target.value as ModEffect)}
+                            className={inputCls}
+                          >
+                            {(Object.keys(MOD_EFFECT_META) as ModEffect[]).map((ek) => (
+                              <option key={ek} value={ek}>{MOD_EFFECT_META[ek]}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className={labelCls}>Max Stack</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={64}
+                            value={itemStackSize}
+                            onChange={(e) => setItemStackSize(Number(e.target.value))}
+                            onKeyDown={stopKey}
+                            className={`${inputCls} font-mono tabular-nums`}
+                          />
+                        </div>
+                      </div>
+
                       <div>
                         <label className={labelCls}>Notes / Tooltip</label>
                         <input
@@ -995,12 +1225,31 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
                         />
                       </div>
 
+                      {/* Live In-Game Tooltip Preview */}
+                      <div className="flex items-center gap-3 p-3 rounded-md bg-[#0B0F17] border border-white/10">
+                        {itemTex ? (
+                          <img src={itemTex} alt="" className="w-10 h-10 rounded border border-white/15 pixelated shrink-0" />
+                        ) : (
+                          <div className="w-10 h-10 rounded border border-white/15 shrink-0" style={{ backgroundColor: itemColor }} />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold truncate" style={{ color: MOD_RARITY_META[itemRarity].color }}>
+                            {itemName.trim() || 'Untitled Item'}
+                            <span className="text-slate-500 font-normal ml-1.5">· {MOD_RARITY_META[itemRarity].label}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-400 truncate">
+                            {itemDesc.trim() || `Custom ${itemKind}`}
+                            {itemEffect !== 'none' ? ` · ${MOD_EFFECT_META[itemEffect]}` : ''}
+                          </div>
+                        </div>
+                      </div>
+
                       <div className="flex justify-end gap-2 pt-2 border-t border-white/10">
                         <button
                           type="submit"
                           className="px-4 py-2 rounded-md text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer"
                         >
-                          {editingItemId ? 'Save Changes' : 'Add Item to Mod'}
+                          {editingItemId ? 'Save Changes' : 'Add to Creative Inventory'}
                         </button>
                       </div>
                     </form>
@@ -1107,19 +1356,41 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
                       onSubmit={handleSaveBlock}
                       className="xl:col-span-6 bg-[#111622] border border-white/10 rounded-lg p-5 space-y-4"
                     >
-                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
                         <h2 className="text-sm font-semibold text-white">
                           {editingBlockId ? 'Edit Block' : 'Create Custom Block'}
                         </h2>
-                        {editingBlockId && (
-                          <button
-                            type="button"
-                            onClick={resetBlockForm}
-                            className="text-xs text-slate-400 hover:text-white cursor-pointer"
-                          >
-                            Cancel Edit
-                          </button>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1">
+                          {!editingBlockId && MOD_BLOCK_TEMPLATES.map((tpl) => (
+                            <button
+                              key={tpl.name}
+                              type="button"
+                              onClick={() => {
+                                setBlockName(tpl.name);
+                                setBlockColor(tpl.color);
+                                setBlockSolid(tpl.solid);
+                                setBlockGlowing(tpl.glowing);
+                                setBlockHardness(tpl.hardness);
+                                setBlockLightLevel(tpl.lightLevel ?? 0);
+                                setBlockStepSound(tpl.stepSound ?? 'stone');
+                                setBlockFlammable(Boolean(tpl.flammable));
+                                setBlockStackSize(tpl.stackSize ?? 64);
+                              }}
+                              className="px-2 py-0.5 rounded text-[10px] font-medium bg-[#182030] hover:bg-[#232E44] text-slate-300 border border-white/10 cursor-pointer"
+                            >
+                              + {tpl.name}
+                            </button>
+                          ))}
+                          {editingBlockId && (
+                            <button
+                              type="button"
+                              onClick={resetBlockForm}
+                              className="text-xs text-slate-400 hover:text-white cursor-pointer"
+                            >
+                              Cancel Edit
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1157,6 +1428,48 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
                         label="Block Face Texture (16×16)"
                       />
 
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className={labelCls}>Step Sound</label>
+                          <select
+                            value={blockStepSound}
+                            onChange={(e) => setBlockStepSound(e.target.value as ModStepSound)}
+                            className={inputCls}
+                          >
+                            <option value="stone">Stone</option>
+                            <option value="wood">Wood</option>
+                            <option value="grass">Grass</option>
+                            <option value="glass">Glass</option>
+                            <option value="metal">Metal</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className={labelCls}>Light Level (0–15)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={15}
+                            value={blockGlowing ? blockLightLevel || 12 : 0}
+                            disabled={!blockGlowing}
+                            onChange={(e) => setBlockLightLevel(Number(e.target.value))}
+                            onKeyDown={stopKey}
+                            className={`${inputCls} font-mono tabular-nums disabled:opacity-40`}
+                          />
+                        </div>
+                        <div>
+                          <label className={labelCls}>Stack Size</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={64}
+                            value={blockStackSize}
+                            onChange={(e) => setBlockStackSize(Number(e.target.value))}
+                            onKeyDown={stopKey}
+                            className={`${inputCls} font-mono tabular-nums`}
+                          />
+                        </div>
+                      </div>
+
                       <div className="flex flex-wrap gap-4 pt-1 text-xs text-slate-300">
                         <label className="inline-flex items-center gap-2 cursor-pointer">
                           <input
@@ -1171,10 +1484,22 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
                           <input
                             type="checkbox"
                             checked={blockGlowing}
-                            onChange={(e) => setBlockGlowing(e.target.checked)}
+                            onChange={(e) => {
+                              setBlockGlowing(e.target.checked);
+                              if (e.target.checked && blockLightLevel === 0) setBlockLightLevel(12);
+                            }}
                             className="accent-amber-400"
                           />
                           <span>Emits light</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={blockFlammable}
+                            onChange={(e) => setBlockFlammable(e.target.checked)}
+                            className="accent-amber-400"
+                          />
+                          <span>Flammable</span>
                         </label>
                       </div>
 
@@ -1183,7 +1508,7 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
                           type="submit"
                           className="px-4 py-2 rounded-md text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer"
                         >
-                          {editingBlockId ? 'Save Changes' : 'Add Block to Mod'}
+                          {editingBlockId ? 'Save Changes' : 'Add to Creative Inventory'}
                         </button>
                       </div>
                     </form>
@@ -1242,6 +1567,303 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
                                 onClick={() => deleteBlock(bl.id)}
                                 className="p-1.5 rounded text-rose-400 hover:text-rose-200 hover:bg-rose-500/20 cursor-pointer"
                                 title="Delete block"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {activeTab === 'mobs' && (
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+                    <form
+                      onSubmit={handleSaveMob}
+                      className="xl:col-span-6 bg-[#111622] border border-white/10 rounded-lg p-5 space-y-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
+                        <h2 className="text-sm font-semibold text-white">
+                          {editingMobId ? 'Edit Entity' : 'Create Custom Entity + Spawn Egg'}
+                        </h2>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            ref={mobImportRef}
+                            type="file"
+                            accept=".m2mob,.json"
+                            onChange={handleImportMobFile}
+                            className="hidden"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => mobImportRef.current?.click()}
+                            className="px-2 py-1 rounded text-[10px] font-medium bg-[#182030] hover:bg-[#232E44] text-slate-200 border border-white/10 flex items-center gap-1 cursor-pointer"
+                          >
+                            <Upload className="w-3 h-3" /> .m2mob
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setMobEditorTarget('new')}
+                            className="px-2.5 py-1 rounded text-[10px] font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 flex items-center gap-1 cursor-pointer"
+                          >
+                            <Box className="w-3 h-3" /> 3D Mob Editor
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1">
+                          {!editingMobId && MOD_MOB_TEMPLATES.map((tpl) => (
+                            <button
+                              key={tpl.name}
+                              type="button"
+                              onClick={() => {
+                                setMobName(tpl.name);
+                                setMobBehavior(tpl.behavior);
+                                setMobMaxHp(tpl.maxHp);
+                                setMobAttack(tpl.attackDamage);
+                                setMobSpeed(tpl.speed);
+                                setMobScale(tpl.scale);
+                                setMobDropRef(tpl.dropItemRef);
+                                setMobColor(tpl.color);
+                              }}
+                              className="px-2 py-0.5 rounded text-[10px] font-medium bg-[#182030] hover:bg-[#232E44] text-slate-300 border border-white/10 cursor-pointer"
+                            >
+                              + {tpl.name}
+                            </button>
+                          ))}
+                          {editingMobId && (
+                            <button
+                              type="button"
+                              onClick={resetMobForm}
+                              className="text-xs text-slate-400 hover:text-white cursor-pointer"
+                            >
+                              Cancel Edit
+                            </button>
+                          )}
+                        </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className={labelCls}>Entity Name *</label>
+                          <input
+                            type="text"
+                            value={mobName}
+                            onChange={(e) => setMobName(e.target.value)}
+                            onKeyDown={stopKey}
+                            placeholder="e.g. Frost Golem"
+                            className={inputCls}
+                          />
+                        </div>
+                        <div>
+                          <label className={labelCls}>Behavior</label>
+                          <select
+                            value={mobBehavior}
+                            onChange={(e) => setMobBehavior(e.target.value as ModMobBehavior)}
+                            className={inputCls}
+                          >
+                            <option value="passive">Passive (Friendly)</option>
+                            <option value="neutral">Neutral</option>
+                            <option value="hostile">Hostile (Attacks Player)</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <ModPixelPainter
+                        value={mobTex}
+                        baseColor={mobColor}
+                        onChange={setMobTex}
+                        onColorPick={setMobColor}
+                        label="Spawn Egg / Icon (16×16)"
+                      />
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div>
+                          <label className={labelCls}>Max HP</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={500}
+                            value={mobMaxHp}
+                            onChange={(e) => setMobMaxHp(Number(e.target.value))}
+                            onKeyDown={stopKey}
+                            className={`${inputCls} font-mono tabular-nums`}
+                          />
+                        </div>
+                        <div>
+                          <label className={labelCls}>Damage</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={mobAttack}
+                            onChange={(e) => setMobAttack(Number(e.target.value))}
+                            onKeyDown={stopKey}
+                            className={`${inputCls} font-mono tabular-nums`}
+                          />
+                        </div>
+                        <div>
+                          <label className={labelCls}>Speed</label>
+                          <input
+                            type="number"
+                            step={0.1}
+                            min={0.2}
+                            max={5}
+                            value={mobSpeed}
+                            onChange={(e) => setMobSpeed(Number(e.target.value))}
+                            onKeyDown={stopKey}
+                            className={`${inputCls} font-mono tabular-nums`}
+                          />
+                        </div>
+                        <div>
+                          <label className={labelCls}>Scale</label>
+                          <input
+                            type="number"
+                            step={0.1}
+                            min={0.4}
+                            max={4}
+                            value={mobScale}
+                            onChange={(e) => setMobScale(Number(e.target.value))}
+                            onKeyDown={stopKey}
+                            className={`${inputCls} font-mono tabular-nums`}
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className={labelCls}>Drops on Defeat</label>
+                        <select
+                          value={mobDropRef}
+                          onChange={(e) => setMobDropRef(e.target.value)}
+                          className={inputCls}
+                        >
+                          {recipeCatalog.map((c) => (
+                            <option key={c.ref} value={c.ref}>
+                              {c.custom ? `[Mod] ${c.name}` : c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="space-y-2 pt-1">
+                        <div className="flex items-center justify-between">
+                          <label className={labelCls}>Spawn Biomes</label>
+                          <span className="text-[11px] font-mono text-amber-300">{mobSpawnChance}% chance</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={1}
+                          max={100}
+                          value={mobSpawnChance}
+                          onChange={(e) => setMobSpawnChance(Number(e.target.value))}
+                          className="w-full accent-amber-400"
+                        />
+                        <div className="flex flex-wrap gap-1">
+                          {MOD_SPAWN_BIOME_OPTIONS.map((biome) => {
+                            const on = mobSpawnBiomes.includes(biome);
+                            return (
+                              <button
+                                key={biome}
+                                type="button"
+                                onClick={() =>
+                                  setMobSpawnBiomes((prev) =>
+                                    prev.includes(biome) ? prev.filter((x) => x !== biome) : [...prev, biome]
+                                  )
+                                }
+                                className={`px-2 py-0.5 rounded text-[10px] border cursor-pointer ${
+                                  on
+                                    ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+                                    : 'bg-[#182030] border-white/10 text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                {biome}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end gap-2 pt-2 border-t border-white/10">
+                        <button
+                          type="button"
+                          onClick={() => setMobEditorTarget('new')}
+                          className="px-3 py-2 rounded-md text-xs font-medium bg-[#182030] hover:bg-[#243048] text-sky-300 border border-sky-400/30 cursor-pointer flex items-center gap-1"
+                        >
+                          <Box className="w-3.5 h-3.5" /> Design in 3D
+                        </button>
+                        <button
+                          type="submit"
+                          className="px-4 py-2 rounded-md text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer"
+                        >
+                          {editingMobId ? 'Save Entity' : 'Add Entity + Egg'}
+                        </button>
+                      </div>
+                    </form>
+
+                    <div className="xl:col-span-6 bg-[#111622] border border-white/10 rounded-lg divide-y divide-white/5">
+                      {(selectedMod.mobs ?? []).length === 0 ? (
+                        <div className="p-8 text-center text-xs text-slate-500">
+                          No custom entities yet. Each entity automatically adds its Spawn Egg to Creative Inventory.
+                        </div>
+                      ) : (
+                        (selectedMod.mobs ?? []).map((mb) => (
+                          <div
+                            key={mb.id}
+                            className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-white/[0.03]"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              {mb.textureDataUrl ? (
+                                <img
+                                  src={mb.textureDataUrl}
+                                  alt={mb.name}
+                                  className="w-9 h-9 rounded border border-white/15 bg-[#0B0F17] pixelated shrink-0"
+                                />
+                              ) : (
+                                <div
+                                  className="w-9 h-9 rounded border border-white/15 flex items-center justify-center shrink-0"
+                                  style={{ backgroundColor: `${mb.color}33` }}
+                                >
+                                  <Egg className="w-4 h-4" style={{ color: mb.color }} />
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-white truncate">{mb.name}</div>
+                                <div className="text-[11px] text-slate-400 tabular-nums capitalize">
+                                  {mb.behavior} · HP {mb.maxHp} · DMG {mb.attackDamage} · {(mb.modelParts?.length ?? 0)} parts
+                                  {mb.spawnBiomes?.length ? ` · ${mb.spawnBiomes.slice(0, 2).join(', ')}` : ''}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setMobEditorTarget(mb)}
+                                className="px-2 py-1 rounded text-[10px] font-semibold bg-sky-500/20 hover:bg-sky-500/35 text-sky-200 border border-sky-400/30 cursor-pointer flex items-center gap-1"
+                                title="Edit 3D model"
+                              >
+                                <Box className="w-3 h-3" /> 3D
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => downloadMobFile(mb)}
+                                className="p-1.5 rounded text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                                title="Export .m2mob"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => startEditMob(mb)}
+                                className="p-1.5 rounded text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                                title="Edit entity"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteMob(mb.id)}
+                                className="p-1.5 rounded text-rose-400 hover:text-rose-200 hover:bg-rose-500/20 cursor-pointer"
+                                title="Delete entity"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -1579,6 +2201,15 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
         >
           {toast.msg}
         </div>
+      )}
+
+      {mobEditorTarget && (
+        <MobModelEditorModal
+          initialMob={mobEditorTarget === 'new' ? null : mobEditorTarget}
+          availableItems={recipeCatalog.map((c) => ({ ref: c.ref, name: c.custom ? `[Mod] ${c.name}` : c.name }))}
+          onSave={handleSaveMobFrom3D}
+          onClose={() => setMobEditorTarget(null)}
+        />
       )}
     </div>
   );

@@ -4,6 +4,7 @@ import {
   ATLAS_TILES_PER_ROW,
   getBlockTile,
   getItemPixelSprite,
+  getModIconDataUrl,
   ItemPixelSprite,
   TileIndex,
 } from './textures';
@@ -318,6 +319,43 @@ export function buildHeldItemMesh(
 
   const itemId: ItemId = slot.itemId;
   const def = ITEM_DEFS[itemId];
+
+  // Real custom painted 3D held mesh for user-created Mod items, Mod blocks, and Mod spawn eggs!
+  if (def?.isModEntry) {
+    const customUrl = getModIconDataUrl(itemId);
+    const img = customUrl ? new Image() : null;
+    let tex: THREE.Texture | null = null;
+    if (img && customUrl) {
+      tex = new THREE.Texture(img);
+      tex.magFilter = THREE.NearestFilter;
+      tex.minFilter = THREE.NearestFilter;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      img.onload = () => {
+        if (tex) tex.needsUpdate = true;
+      };
+      img.src = customUrl;
+    }
+    const isBlock = def.modKind === 'block';
+    const geo = isBlock
+      ? new THREE.BoxGeometry(0.28, 0.28, 0.28)
+      : new THREE.BoxGeometry(0.32, 0.32, 0.03);
+    const mat = new THREE.MeshStandardMaterial({
+      color: tex ? 0xffffff : new THREE.Color(def.accentColor || '#38BDF8'),
+      map: tex ?? undefined,
+      transparent: !isBlock && Boolean(tex),
+      alphaTest: !isBlock && tex ? 0.1 : 0,
+      emissive: def.modGlowing ? new THREE.Color(def.accentColor || '#FACC15') : new THREE.Color(0x000000),
+      emissiveIntensity: def.modGlowing ? 0.35 : 0,
+      roughness: isBlock ? 0.78 : 0.45,
+      metalness: isBlock ? 0.05 : 0.15,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    group.add(mesh);
+    if (!isBlock) {
+      group.rotation.set(0.08, -0.55, 0.05);
+    }
+    return group;
+  }
 
   // Extruded 3D pixel-art sprite for Tools, Bed icon-in-hand, Torch, Stick, Diamond, Coal, Raw Iron, and Armor
   const sprite = getItemPixelSprite(itemId);

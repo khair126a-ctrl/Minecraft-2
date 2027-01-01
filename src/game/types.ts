@@ -112,6 +112,19 @@ export enum BlockId {
   // Fire & Nether Portal Update Blocks
   FIRE = 105,
   NETHER_PORTAL = 106,
+  // Anvil & New Blocks Update
+  ANVIL = 107,
+  RUBY_BLOCK = 108,
+  SAPPHIRE_BLOCK = 109,
+  NETHERITE_BLOCK = 110,
+  EMERALD_BRICKS = 111,
+  GILDED_BLACKSTONE = 112,
+  CRYING_OBSIDIAN = 113,
+  BASALT_BRICKS = 114,
+  ANCIENT_DEBRIS = 115,
+  CHISELED_QUARTZ = 116,
+  PRISMARINE_BRICKS = 117,
+  DARK_PRISMARINE = 118,
 }
 
 export type BiomeType =
@@ -424,7 +437,73 @@ export type ItemId =
   // Fire & Nether Portal Update Items
   | 'flint_and_steel'
   | 'fire'
-  | 'nether_portal';
+  | 'nether_portal'
+  // New Gem Sets, Weapons, Foods & Relics
+  | 'ruby'
+  | 'ruby_sword'
+  | 'ruby_pickaxe'
+  | 'ruby_axe'
+  | 'ruby_shovel'
+  | 'ruby_helmet'
+  | 'ruby_chestplate'
+  | 'ruby_leggings'
+  | 'ruby_boots'
+  | 'sapphire'
+  | 'sapphire_sword'
+  | 'sapphire_pickaxe'
+  | 'battleaxe'
+  | 'warhammer'
+  | 'katana'
+  | 'scythe'
+  | 'trident'
+  | 'golden_carrot'
+  | 'berry_pie'
+  | 'honey_bottle'
+  | 'royal_crown'
+  // Anvil & New Blocks
+  | 'anvil'
+  | 'ruby_block'
+  | 'sapphire_block'
+  | 'netherite_block'
+  | 'emerald_bricks'
+  | 'gilded_blackstone'
+  | 'crying_obsidian'
+  | 'basalt_bricks'
+  | 'ancient_debris'
+  | 'chiseled_quartz'
+  | 'prismarine_bricks'
+  | 'dark_prismarine'
+  // New Materials & Drops
+  | 'netherite_scrap'
+  | 'netherite_ingot'
+  | 'rotten_flesh'
+  | 'gold_nugget'
+  // Full New Armor Sets
+  | 'emerald_helmet'
+  | 'emerald_chestplate'
+  | 'emerald_leggings'
+  | 'emerald_boots'
+  | 'sapphire_helmet'
+  | 'sapphire_chestplate'
+  | 'sapphire_leggings'
+  | 'sapphire_boots'
+  | 'amethyst_helmet'
+  | 'amethyst_chestplate'
+  | 'amethyst_leggings'
+  | 'amethyst_boots'
+  | 'obsidian_helmet'
+  | 'obsidian_chestplate'
+  | 'obsidian_leggings'
+  | 'obsidian_boots'
+  | 'netherite_helmet'
+  | 'netherite_chestplate'
+  | 'netherite_leggings'
+  | 'netherite_boots'
+  | 'chainmail_helmet'
+  | 'chainmail_chestplate'
+  | 'chainmail_leggings'
+  | 'chainmail_boots'
+  | (string & {});
 
 export type ToolKind = 'axe' | 'pickaxe' | 'shovel' | 'sword' | 'none';
 
@@ -455,6 +534,14 @@ export interface ItemDefinition {
   armorPoints?: number;
   accentColor: string;
   description: string;
+  isModEntry?: boolean;
+  modRarity?: 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+  modEffect?: string;
+  modKind?: string;
+  modAttackDamage?: number;
+  modHunger?: number;
+  modHealth?: number;
+  modGlowing?: boolean;
 }
 
 export interface InventorySlot {
@@ -1183,6 +1270,19 @@ export const BLOCK_DEFS: Record<BlockId, BlockDefinition> = {
   [BlockId.SEA_LANTERN]: { id: BlockId.SEA_LANTERN, name: 'Sea Lantern', solid: true, transparent: false, liquid: false, hardness: 0.6, preferredTool: 'pickaxe', dropItem: 'sea_lantern', dropCount: 1, particleColor: '#B8F0E8', emissive: true },
   [BlockId.FIRE]: { id: BlockId.FIRE, name: 'Fire', solid: false, transparent: true, liquid: false, hardness: 0.05, preferredTool: 'none', dropItem: null, dropCount: 0, particleColor: '#FF7B1F', emissive: true },
   [BlockId.NETHER_PORTAL]: { id: BlockId.NETHER_PORTAL, name: 'Nether Portal', solid: false, transparent: true, liquid: false, hardness: 99, preferredTool: 'none', dropItem: null, dropCount: 0, particleColor: '#A855F7', emissive: true },
+  // Anvil & New Blocks Update
+  [BlockId.ANVIL]: { id: BlockId.ANVIL, name: 'Anvil', solid: true, transparent: false, liquid: false, hardness: 3.4, preferredTool: 'pickaxe', dropItem: 'anvil', dropCount: 1, particleColor: '#3A3F47' },
+  [BlockId.RUBY_BLOCK]: { id: BlockId.RUBY_BLOCK, name: 'Block of Ruby', solid: true, transparent: false, liquid: false, hardness: 3.2, preferredTool: 'pickaxe', dropItem: 'ruby_block', dropCount: 1, particleColor: '#E11D48' },
+  [BlockId.SAPPHIRE_BLOCK]: { id: BlockId.SAPPHIRE_BLOCK, name: 'Block of Sapphire', solid: true, transparent: false, liquid: false, hardness: 3.2, preferredTool: 'pickaxe', dropItem: 'sapphire_block', dropCount: 1, particleColor: '#2563EB' },
+  [BlockId.NETHERITE_BLOCK]: { id: BlockId.NETHERITE_BLOCK, name: 'Block of Netherite', solid: true, transparent: false, liquid: false, hardness: 6.5, preferredTool: 'pickaxe', dropItem: 'netherite_block', dropCount: 1, particleColor: '#443B3F' },
+  [BlockId.EMERALD_BRICKS]: { id: BlockId.EMERALD_BRICKS, name: 'Emerald Bricks', solid: true, transparent: false, liquid: false, hardness: 2.8, preferredTool: 'pickaxe', dropItem: 'emerald_bricks', dropCount: 1, particleColor: '#22C55E' },
+  [BlockId.GILDED_BLACKSTONE]: { id: BlockId.GILDED_BLACKSTONE, name: 'Gilded Blackstone', solid: true, transparent: false, liquid: false, hardness: 2.4, preferredTool: 'pickaxe', dropItem: 'gilded_blackstone', dropCount: 1, particleColor: '#EAB308' },
+  [BlockId.CRYING_OBSIDIAN]: { id: BlockId.CRYING_OBSIDIAN, name: 'Crying Obsidian', solid: true, transparent: false, liquid: false, hardness: 5.5, preferredTool: 'pickaxe', dropItem: 'crying_obsidian', dropCount: 1, particleColor: '#8B5CF6', emissive: true },
+  [BlockId.BASALT_BRICKS]: { id: BlockId.BASALT_BRICKS, name: 'Basalt Bricks', solid: true, transparent: false, liquid: false, hardness: 2.0, preferredTool: 'pickaxe', dropItem: 'basalt_bricks', dropCount: 1, particleColor: '#5B5B66' },
+  [BlockId.ANCIENT_DEBRIS]: { id: BlockId.ANCIENT_DEBRIS, name: 'Ancient Debris', solid: true, transparent: false, liquid: false, hardness: 5.2, preferredTool: 'pickaxe', dropItem: 'netherite_scrap', dropCount: 1, particleColor: '#6E4C3E' },
+  [BlockId.CHISELED_QUARTZ]: { id: BlockId.CHISELED_QUARTZ, name: 'Chiseled Quartz', solid: true, transparent: false, liquid: false, hardness: 1.4, preferredTool: 'pickaxe', dropItem: 'chiseled_quartz', dropCount: 1, particleColor: '#ECE6DC' },
+  [BlockId.PRISMARINE_BRICKS]: { id: BlockId.PRISMARINE_BRICKS, name: 'Prismarine Bricks', solid: true, transparent: false, liquid: false, hardness: 1.9, preferredTool: 'pickaxe', dropItem: 'prismarine_bricks', dropCount: 1, particleColor: '#4BA49B' },
+  [BlockId.DARK_PRISMARINE]: { id: BlockId.DARK_PRISMARINE, name: 'Dark Prismarine', solid: true, transparent: false, liquid: false, hardness: 2.1, preferredTool: 'pickaxe', dropItem: 'dark_prismarine', dropCount: 1, particleColor: '#2E5953' },
 };
 
 export const ITEM_DEFS: Record<ItemId, ItemDefinition> = {
@@ -1837,6 +1937,71 @@ export const ITEM_DEFS: Record<ItemId, ItemDefinition> = {
   flint_and_steel: { id: 'flint_and_steel', name: 'Flint and Steel', category: 'tool', maxStack: 1, accentColor: '#C4C8D0', description: 'Lights fire and ignites Obsidian Nether Portals.' },
   fire: { id: 'fire', name: 'Fire', category: 'block', maxStack: 64, placeBlock: BlockId.FIRE, accentColor: '#FF7B1F', description: 'Blazing flame.' },
   nether_portal: { id: 'nether_portal', name: 'Nether Portal', category: 'block', maxStack: 64, placeBlock: BlockId.NETHER_PORTAL, accentColor: '#A855F7', description: 'Swirling violet gateway to the Nether.' },
+  // New Gem Sets, Weapons, Foods & Relics
+  ruby: { id: 'ruby', name: 'Ruby', category: 'material', maxStack: 64, accentColor: '#E11D48', description: 'Fiery crimson gemstone forged in deep peaks.' },
+  ruby_sword: { id: 'ruby_sword', name: 'Ruby Sword', category: 'tool', maxStack: 1, toolKind: 'sword', toolTier: 5, speedMultiplier: 9.5, modAttackDamage: 11, accentColor: '#F43F5E', description: 'Blazing crimson blade (+11 DMG).' },
+  ruby_pickaxe: { id: 'ruby_pickaxe', name: 'Ruby Pickaxe', category: 'tool', maxStack: 1, toolKind: 'pickaxe', toolTier: 5, speedMultiplier: 10.5, accentColor: '#F43F5E', description: 'Cuts through stone and obsidian effortlessly.' },
+  ruby_axe: { id: 'ruby_axe', name: 'Ruby Axe', category: 'tool', maxStack: 1, toolKind: 'axe', toolTier: 5, speedMultiplier: 10.0, accentColor: '#F43F5E', description: 'Heavy crimson woodcutter axe.' },
+  ruby_shovel: { id: 'ruby_shovel', name: 'Ruby Shovel', category: 'tool', maxStack: 1, toolKind: 'shovel', toolTier: 5, speedMultiplier: 10.0, accentColor: '#F43F5E', description: 'Swift crimson digger shovel.' },
+  ruby_helmet: { id: 'ruby_helmet', name: 'Ruby Helmet', category: 'armor', maxStack: 1, armorSlot: 'helmet', armorPoints: 4, accentColor: '#E11D48', description: 'Fiery gem helm (+4 Defense).' },
+  ruby_chestplate: { id: 'ruby_chestplate', name: 'Ruby Chestplate', category: 'armor', maxStack: 1, armorSlot: 'chestplate', armorPoints: 9, accentColor: '#E11D48', description: 'Reinforced ruby plate (+9 Defense).' },
+  ruby_leggings: { id: 'ruby_leggings', name: 'Ruby Leggings', category: 'armor', maxStack: 1, armorSlot: 'leggings', armorPoints: 7, accentColor: '#E11D48', description: 'Forged ruby greaves (+7 Defense).' },
+  ruby_boots: { id: 'ruby_boots', name: 'Ruby Boots', category: 'armor', maxStack: 1, armorSlot: 'boots', armorPoints: 4, accentColor: '#E11D48', description: 'Swift ruby boots (+4 Defense).' },
+  sapphire: { id: 'sapphire', name: 'Sapphire', category: 'material', maxStack: 64, accentColor: '#2563EB', description: 'Radiant deep-ocean blue crystal.' },
+  sapphire_sword: { id: 'sapphire_sword', name: 'Sapphire Blade', category: 'tool', maxStack: 1, toolKind: 'sword', toolTier: 5, speedMultiplier: 9.0, modAttackDamage: 10, accentColor: '#3B82F6', description: 'Tidal crystal sword (+10 DMG).' },
+  sapphire_pickaxe: { id: 'sapphire_pickaxe', name: 'Sapphire Pickaxe', category: 'tool', maxStack: 1, toolKind: 'pickaxe', toolTier: 5, speedMultiplier: 10.0, accentColor: '#3B82F6', description: 'Glacial mining pickaxe.' },
+  battleaxe: { id: 'battleaxe', name: 'Battleaxe', category: 'tool', maxStack: 1, toolKind: 'axe', toolTier: 4, speedMultiplier: 7.5, modAttackDamage: 12, accentColor: '#CBD5E1', description: 'Twin-bladed cleaver (+12 DMG).' },
+  warhammer: { id: 'warhammer', name: 'Warhammer', category: 'tool', maxStack: 1, toolKind: 'pickaxe', toolTier: 4, speedMultiplier: 6.5, modAttackDamage: 13, accentColor: '#F59E0B', description: 'Heavy crushing mallet (+13 DMG).' },
+  katana: { id: 'katana', name: 'Katana', category: 'tool', maxStack: 1, toolKind: 'sword', toolTier: 4, speedMultiplier: 11.0, modAttackDamage: 9, accentColor: '#E2E8F0', description: 'Razor-fast curved blade (+9 DMG).' },
+  scythe: { id: 'scythe', name: 'War Scythe', category: 'tool', maxStack: 1, toolKind: 'sword', toolTier: 4, speedMultiplier: 8.5, modAttackDamage: 10, accentColor: '#A855F7', description: 'Long sweeping reaper blade (+10 DMG).' },
+  trident: { id: 'trident', name: 'Ocean Trident', category: 'tool', maxStack: 1, toolKind: 'sword', toolTier: 5, speedMultiplier: 9.0, modAttackDamage: 11, accentColor: '#14B8A6', description: 'Pronged sea-king spear (+11 DMG).' },
+  golden_carrot: { id: 'golden_carrot', name: 'Golden Carrot', category: 'food', maxStack: 64, modHunger: 8, modHealth: 4, accentColor: '#FACC15', description: 'Gilded feast root (+8 Hunger, +4 HP).' },
+  berry_pie: { id: 'berry_pie', name: 'Berry Pie', category: 'food', maxStack: 64, modHunger: 7, modHealth: 3, accentColor: '#EC4899', description: 'Warm forest berry pastry (+7 Hunger).' },
+  honey_bottle: { id: 'honey_bottle', name: 'Honey Bottle', category: 'food', maxStack: 16, modHunger: 6, modHealth: 5, accentColor: '#F59E0B', description: 'Sweet golden nectar (+6 Hunger, +5 HP).' },
+  royal_crown: { id: 'royal_crown', name: 'Crown of Kings', category: 'armor', maxStack: 1, armorSlot: 'helmet', armorPoints: 6, accentColor: '#FACC15', description: 'Jeweled monarch crown (+6 Defense).' },
+  // Anvil & New Blocks
+  anvil: { id: 'anvil', name: 'Anvil', category: 'block', maxStack: 16, placeBlock: BlockId.ANVIL, accentColor: '#4B5563', description: 'Heavy iron smithing anvil for repairing and forging gear.' },
+  ruby_block: { id: 'ruby_block', name: 'Block of Ruby', category: 'block', maxStack: 64, placeBlock: BlockId.RUBY_BLOCK, accentColor: '#E11D48', description: 'Faceted solid block forged from nine rubies.' },
+  sapphire_block: { id: 'sapphire_block', name: 'Block of Sapphire', category: 'block', maxStack: 64, placeBlock: BlockId.SAPPHIRE_BLOCK, accentColor: '#2563EB', description: 'Deep ocean-blue crystal storage block.' },
+  netherite_block: { id: 'netherite_block', name: 'Block of Netherite', category: 'block', maxStack: 64, placeBlock: BlockId.NETHERITE_BLOCK, accentColor: '#443B3F', description: 'Ultra-dense dark alloy block from the Nether.' },
+  emerald_bricks: { id: 'emerald_bricks', name: 'Emerald Bricks', category: 'block', maxStack: 64, placeBlock: BlockId.EMERALD_BRICKS, accentColor: '#22C55E', description: 'Cut gemstone masonry for royal vaults.' },
+  gilded_blackstone: { id: 'gilded_blackstone', name: 'Gilded Blackstone', category: 'block', maxStack: 64, placeBlock: BlockId.GILDED_BLACKSTONE, accentColor: '#EAB308', description: 'Dark volcanic stone veined with glowing gold.' },
+  crying_obsidian: { id: 'crying_obsidian', name: 'Crying Obsidian', category: 'block', maxStack: 64, placeBlock: BlockId.CRYING_OBSIDIAN, accentColor: '#8B5CF6', description: 'Ancient obsidian weeping luminous violet tears.' },
+  basalt_bricks: { id: 'basalt_bricks', name: 'Basalt Bricks', category: 'block', maxStack: 64, placeBlock: BlockId.BASALT_BRICKS, accentColor: '#5B5B66', description: 'Refined dark fortress bricks.' },
+  ancient_debris: { id: 'ancient_debris', name: 'Ancient Debris', category: 'block', maxStack: 64, placeBlock: BlockId.ANCIENT_DEBRIS, accentColor: '#6E4C3E', description: 'Rare Nether remnant smelted into Netherite Scrap.' },
+  chiseled_quartz: { id: 'chiseled_quartz', name: 'Chiseled Quartz', category: 'block', maxStack: 64, placeBlock: BlockId.CHISELED_QUARTZ, accentColor: '#ECE6DC', description: 'Carved ivory quartz pillar block.' },
+  prismarine_bricks: { id: 'prismarine_bricks', name: 'Prismarine Bricks', category: 'block', maxStack: 64, placeBlock: BlockId.PRISMARINE_BRICKS, accentColor: '#4BA49B', description: 'Ocean monument cut sea-stone bricks.' },
+  dark_prismarine: { id: 'dark_prismarine', name: 'Dark Prismarine', category: 'block', maxStack: 64, placeBlock: BlockId.DARK_PRISMARINE, accentColor: '#2E5953', description: 'Deep teal tiled monument stone.' },
+  // New Materials & Nether Mob Drops
+  netherite_scrap: { id: 'netherite_scrap', name: 'Netherite Scrap', category: 'material', maxStack: 64, accentColor: '#7C5343', description: 'Smelted fragment of Ancient Debris.' },
+  netherite_ingot: { id: 'netherite_ingot', name: 'Netherite Ingot', category: 'material', maxStack: 64, accentColor: '#4A4145', description: 'Ultimate alloy forged from Scrap and Gold.' },
+  rotten_flesh: { id: 'rotten_flesh', name: 'Rotten Flesh', category: 'food', maxStack: 64, modHunger: 2, modHealth: 0, accentColor: '#7F3F2B', description: 'Dropped by zombies and zombified piglins.' },
+  gold_nugget: { id: 'gold_nugget', name: 'Gold Nugget', category: 'material', maxStack: 64, accentColor: '#FACC15', description: 'Tiny gleaming gold chunk dropped by zombified piglins.' },
+  // Full New Armor Sets (Emerald, Sapphire, Amethyst, Obsidian, Netherite, Chainmail)
+  emerald_helmet: { id: 'emerald_helmet', name: 'Emerald Helmet', category: 'armor', maxStack: 1, armorSlot: 'helmet', armorPoints: 4, accentColor: '#22C55E', description: 'Gleaming emerald helm (+4 Defense).' },
+  emerald_chestplate: { id: 'emerald_chestplate', name: 'Emerald Chestplate', category: 'armor', maxStack: 1, armorSlot: 'chestplate', armorPoints: 8, accentColor: '#22C55E', description: 'Reinforced emerald cuirass (+8 Defense).' },
+  emerald_leggings: { id: 'emerald_leggings', name: 'Emerald Leggings', category: 'armor', maxStack: 1, armorSlot: 'leggings', armorPoints: 6, accentColor: '#22C55E', description: 'Cut emerald greaves (+6 Defense).' },
+  emerald_boots: { id: 'emerald_boots', name: 'Emerald Boots', category: 'armor', maxStack: 1, armorSlot: 'boots', armorPoints: 3, accentColor: '#22C55E', description: 'Sturdy emerald boots (+3 Defense).' },
+  sapphire_helmet: { id: 'sapphire_helmet', name: 'Sapphire Helmet', category: 'armor', maxStack: 1, armorSlot: 'helmet', armorPoints: 4, accentColor: '#3B82F6', description: 'Tidal sapphire helm (+4 Defense).' },
+  sapphire_chestplate: { id: 'sapphire_chestplate', name: 'Sapphire Chestplate', category: 'armor', maxStack: 1, armorSlot: 'chestplate', armorPoints: 8, accentColor: '#3B82F6', description: 'Deep-sea sapphire plate (+8 Defense).' },
+  sapphire_leggings: { id: 'sapphire_leggings', name: 'Sapphire Leggings', category: 'armor', maxStack: 1, armorSlot: 'leggings', armorPoints: 6, accentColor: '#3B82F6', description: 'Glacial sapphire greaves (+6 Defense).' },
+  sapphire_boots: { id: 'sapphire_boots', name: 'Sapphire Boots', category: 'armor', maxStack: 1, armorSlot: 'boots', armorPoints: 3, accentColor: '#3B82F6', description: 'Swift sapphire boots (+3 Defense).' },
+  amethyst_helmet: { id: 'amethyst_helmet', name: 'Amethyst Helmet', category: 'armor', maxStack: 1, armorSlot: 'helmet', armorPoints: 3, accentColor: '#A855F7', description: 'Resonant crystal helm (+3 Defense).' },
+  amethyst_chestplate: { id: 'amethyst_chestplate', name: 'Amethyst Chestplate', category: 'armor', maxStack: 1, armorSlot: 'chestplate', armorPoints: 7, accentColor: '#A855F7', description: 'Violet shard chestplate (+7 Defense).' },
+  amethyst_leggings: { id: 'amethyst_leggings', name: 'Amethyst Leggings', category: 'armor', maxStack: 1, armorSlot: 'leggings', armorPoints: 5, accentColor: '#A855F7', description: 'Crystal-woven greaves (+5 Defense).' },
+  amethyst_boots: { id: 'amethyst_boots', name: 'Amethyst Boots', category: 'armor', maxStack: 1, armorSlot: 'boots', armorPoints: 3, accentColor: '#A855F7', description: 'Echoing amethyst boots (+3 Defense).' },
+  obsidian_helmet: { id: 'obsidian_helmet', name: 'Obsidian Helmet', category: 'armor', maxStack: 1, armorSlot: 'helmet', armorPoints: 4, accentColor: '#3B2358', description: 'Volcanic glass helm (+4 Defense).' },
+  obsidian_chestplate: { id: 'obsidian_chestplate', name: 'Obsidian Chestplate', category: 'armor', maxStack: 1, armorSlot: 'chestplate', armorPoints: 9, accentColor: '#3B2358', description: 'Heavy obsidian plate (+9 Defense).' },
+  obsidian_leggings: { id: 'obsidian_leggings', name: 'Obsidian Leggings', category: 'armor', maxStack: 1, armorSlot: 'leggings', armorPoints: 7, accentColor: '#3B2358', description: 'Forged volcanic greaves (+7 Defense).' },
+  obsidian_boots: { id: 'obsidian_boots', name: 'Obsidian Boots', category: 'armor', maxStack: 1, armorSlot: 'boots', armorPoints: 4, accentColor: '#3B2358', description: 'Heatproof obsidian boots (+4 Defense).' },
+  netherite_helmet: { id: 'netherite_helmet', name: 'Netherite Helmet', category: 'armor', maxStack: 1, armorSlot: 'helmet', armorPoints: 4, accentColor: '#52484D', description: 'Unbreakable dark-alloy helm (+4 Defense).' },
+  netherite_chestplate: { id: 'netherite_chestplate', name: 'Netherite Chestplate', category: 'armor', maxStack: 1, armorSlot: 'chestplate', armorPoints: 10, accentColor: '#52484D', description: 'Supreme Netherite plate (+10 Defense).' },
+  netherite_leggings: { id: 'netherite_leggings', name: 'Netherite Leggings', category: 'armor', maxStack: 1, armorSlot: 'leggings', armorPoints: 8, accentColor: '#52484D', description: 'Masterwork alloy greaves (+8 Defense).' },
+  netherite_boots: { id: 'netherite_boots', name: 'Netherite Boots', category: 'armor', maxStack: 1, armorSlot: 'boots', armorPoints: 4, accentColor: '#52484D', description: 'Knockback-resistant boots (+4 Defense).' },
+  chainmail_helmet: { id: 'chainmail_helmet', name: 'Chainmail Helmet', category: 'armor', maxStack: 1, armorSlot: 'helmet', armorPoints: 2, accentColor: '#9CA3AF', description: 'Linked iron coif (+2 Defense).' },
+  chainmail_chestplate: { id: 'chainmail_chestplate', name: 'Chainmail Chestplate', category: 'armor', maxStack: 1, armorSlot: 'chestplate', armorPoints: 5, accentColor: '#9CA3AF', description: 'Flexible iron mail shirt (+5 Defense).' },
+  chainmail_leggings: { id: 'chainmail_leggings', name: 'Chainmail Leggings', category: 'armor', maxStack: 1, armorSlot: 'leggings', armorPoints: 4, accentColor: '#9CA3AF', description: 'Woven chainmail leggings (+4 Defense).' },
+  chainmail_boots: { id: 'chainmail_boots', name: 'Chainmail Boots', category: 'armor', maxStack: 1, armorSlot: 'boots', armorPoints: 1, accentColor: '#9CA3AF', description: 'Light riveted mail boots (+1 Defense).' },
 };
 
 export const ALL_ITEM_IDS = Object.keys(ITEM_DEFS) as ItemId[];
@@ -2232,6 +2397,51 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'flint_from_gravel', name: 'Flint', output: { itemId: 'flint', count: 1 }, shapeless: true, requiresTable: false, pattern: ['gravel'], hint: '1 Gravel' },
   { id: 'flint_and_steel_craft', name: 'Flint and Steel', output: { itemId: 'flint_and_steel', count: 1 }, shapeless: true, requiresTable: false, pattern: ['iron_ingot', 'flint'], hint: 'Iron Ingot + Flint' },
   { id: 'obsidian_craft', name: 'Obsidian (x2)', output: { itemId: 'obsidian', count: 2 }, shapeless: true, requiresTable: false, pattern: ['basalt', 'magma_block'], hint: 'Basalt + Magma Block' },
+  { id: 'ruby_sword_craft', name: 'Ruby Sword', output: { itemId: 'ruby_sword', count: 1 }, shapeless: false, requiresTable: true, pattern: [null,'ruby',null,null,'ruby',null,null,'stick',null], hint: 'Table: 2 Rubies + 1 Stick' },
+  { id: 'ruby_pickaxe_craft', name: 'Ruby Pickaxe', output: { itemId: 'ruby_pickaxe', count: 1 }, shapeless: false, requiresTable: true, pattern: ['ruby','ruby','ruby',null,'stick',null,null,'stick',null], hint: 'Table: 3 Rubies + 2 Sticks' },
+  { id: 'sapphire_sword_craft', name: 'Sapphire Blade', output: { itemId: 'sapphire_sword', count: 1 }, shapeless: false, requiresTable: true, pattern: [null,'sapphire',null,null,'sapphire',null,null,'stick',null], hint: 'Table: 2 Sapphires + 1 Stick' },
+  { id: 'golden_carrot_craft', name: 'Golden Carrot', output: { itemId: 'golden_carrot', count: 1 }, shapeless: true, requiresTable: false, pattern: ['carrot', 'gold_ingot'], hint: 'Carrot + Gold Ingot' },
+  { id: 'battleaxe_craft', name: 'Battleaxe', output: { itemId: 'battleaxe', count: 1 }, shapeless: false, requiresTable: true, pattern: ['iron_ingot','iron_ingot','iron_ingot','iron_ingot','stick','iron_ingot',null,'stick',null], hint: 'Table: 5 Iron + 2 Sticks' },
+  { id: 'royal_crown_craft', name: 'Crown of Kings', output: { itemId: 'royal_crown', count: 1 }, shapeless: false, requiresTable: true, pattern: ['ruby','gold_ingot','ruby','gold_ingot','diamond','gold_ingot',null,null,null], hint: 'Table: Rubies, Gold & Diamond' },
+  // Anvil, Blocks & Netherite Recipes
+  { id: 'anvil_craft', name: 'Anvil', output: { itemId: 'anvil', count: 1 }, shapeless: false, requiresTable: true, pattern: ['iron_block','iron_block','iron_block',null,'iron_ingot',null,'iron_ingot','iron_ingot','iron_ingot'], hint: 'Table: 3 Iron Blocks + 4 Iron Ingots' },
+  { id: 'ruby_block_craft', name: 'Block of Ruby', output: { itemId: 'ruby_block', count: 1 }, shapeless: false, requiresTable: true, pattern: ['ruby','ruby','ruby','ruby','ruby','ruby','ruby','ruby','ruby'], hint: 'Table: 9 Rubies' },
+  { id: 'sapphire_block_craft', name: 'Block of Sapphire', output: { itemId: 'sapphire_block', count: 1 }, shapeless: false, requiresTable: true, pattern: ['sapphire','sapphire','sapphire','sapphire','sapphire','sapphire','sapphire','sapphire','sapphire'], hint: 'Table: 9 Sapphires' },
+  { id: 'netherite_ingot_craft', name: 'Netherite Ingot', output: { itemId: 'netherite_ingot', count: 1 }, shapeless: true, requiresTable: true, pattern: ['netherite_scrap','netherite_scrap','netherite_scrap','netherite_scrap','gold_ingot','gold_ingot','gold_ingot','gold_ingot',null], hint: 'Table: 4 Scrap + 4 Gold' },
+  { id: 'netherite_block_craft', name: 'Block of Netherite', output: { itemId: 'netherite_block', count: 1 }, shapeless: false, requiresTable: true, pattern: ['netherite_ingot','netherite_ingot','netherite_ingot','netherite_ingot','netherite_ingot','netherite_ingot','netherite_ingot','netherite_ingot','netherite_ingot'], hint: 'Table: 9 Netherite Ingots' },
+  { id: 'emerald_bricks_craft', name: 'Emerald Bricks (x4)', output: { itemId: 'emerald_bricks', count: 4 }, shapeless: false, requiresTable: false, pattern: ['emerald_block','emerald_block','emerald_block','emerald_block'], hint: '2x2 Emerald Blocks' },
+  { id: 'basalt_bricks_craft', name: 'Basalt Bricks (x4)', output: { itemId: 'basalt_bricks', count: 4 }, shapeless: false, requiresTable: false, pattern: ['basalt','basalt','basalt','basalt'], hint: '2x2 Basalt' },
+  { id: 'chiseled_quartz_craft', name: 'Chiseled Quartz (x4)', output: { itemId: 'chiseled_quartz', count: 4 }, shapeless: false, requiresTable: false, pattern: ['quartz_block','quartz_block','quartz_block','quartz_block'], hint: '2x2 Quartz Blocks' },
+  { id: 'prismarine_bricks_craft', name: 'Prismarine Bricks (x4)', output: { itemId: 'prismarine_bricks', count: 4 }, shapeless: false, requiresTable: false, pattern: ['prismarine','prismarine','prismarine','prismarine'], hint: '2x2 Prismarine' },
+  { id: 'dark_prismarine_craft', name: 'Dark Prismarine (x4)', output: { itemId: 'dark_prismarine', count: 4 }, shapeless: true, requiresTable: false, pattern: ['prismarine','coal'], hint: 'Prismarine + Coal' },
+  { id: 'crying_obsidian_craft', name: 'Crying Obsidian', output: { itemId: 'crying_obsidian', count: 1 }, shapeless: true, requiresTable: false, pattern: ['obsidian','amethyst_shard'], hint: 'Obsidian + Amethyst Shard' },
+  { id: 'gilded_blackstone_craft', name: 'Gilded Blackstone', output: { itemId: 'gilded_blackstone', count: 1 }, shapeless: true, requiresTable: false, pattern: ['basalt','gold_nugget'], hint: 'Basalt + Gold Nugget' },
+  { id: 'gold_ingot_from_nuggets', name: 'Gold Ingot', output: { itemId: 'gold_ingot', count: 1 }, shapeless: false, requiresTable: true, pattern: ['gold_nugget','gold_nugget','gold_nugget','gold_nugget','gold_nugget','gold_nugget','gold_nugget','gold_nugget','gold_nugget'], hint: 'Table: 9 Gold Nuggets' },
+  // New Armor Set Recipes
+  { id: 'emerald_helmet_craft', name: 'Emerald Helmet', output: { itemId: 'emerald_helmet', count: 1 }, shapeless: false, requiresTable: true, pattern: ['emerald','emerald','emerald','emerald',null,'emerald',null,null,null], hint: 'Table: 5 Emeralds' },
+  { id: 'emerald_chestplate_craft', name: 'Emerald Chestplate', output: { itemId: 'emerald_chestplate', count: 1 }, shapeless: false, requiresTable: true, pattern: ['emerald',null,'emerald','emerald','emerald','emerald','emerald','emerald','emerald'], hint: 'Table: 8 Emeralds' },
+  { id: 'emerald_leggings_craft', name: 'Emerald Leggings', output: { itemId: 'emerald_leggings', count: 1 }, shapeless: false, requiresTable: true, pattern: ['emerald','emerald','emerald','emerald',null,'emerald','emerald',null,'emerald'], hint: 'Table: 7 Emeralds' },
+  { id: 'emerald_boots_craft', name: 'Emerald Boots', output: { itemId: 'emerald_boots', count: 1 }, shapeless: false, requiresTable: true, pattern: ['emerald',null,'emerald','emerald',null,'emerald',null,null,null], hint: 'Table: 4 Emeralds' },
+  { id: 'sapphire_helmet_craft', name: 'Sapphire Helmet', output: { itemId: 'sapphire_helmet', count: 1 }, shapeless: false, requiresTable: true, pattern: ['sapphire','sapphire','sapphire','sapphire',null,'sapphire',null,null,null], hint: 'Table: 5 Sapphires' },
+  { id: 'sapphire_chestplate_craft', name: 'Sapphire Chestplate', output: { itemId: 'sapphire_chestplate', count: 1 }, shapeless: false, requiresTable: true, pattern: ['sapphire',null,'sapphire','sapphire','sapphire','sapphire','sapphire','sapphire','sapphire'], hint: 'Table: 8 Sapphires' },
+  { id: 'sapphire_leggings_craft', name: 'Sapphire Leggings', output: { itemId: 'sapphire_leggings', count: 1 }, shapeless: false, requiresTable: true, pattern: ['sapphire','sapphire','sapphire','sapphire',null,'sapphire','sapphire',null,'sapphire'], hint: 'Table: 7 Sapphires' },
+  { id: 'sapphire_boots_craft', name: 'Sapphire Boots', output: { itemId: 'sapphire_boots', count: 1 }, shapeless: false, requiresTable: true, pattern: ['sapphire',null,'sapphire','sapphire',null,'sapphire',null,null,null], hint: 'Table: 4 Sapphires' },
+  { id: 'amethyst_helmet_craft', name: 'Amethyst Helmet', output: { itemId: 'amethyst_helmet', count: 1 }, shapeless: false, requiresTable: true, pattern: ['amethyst_shard','amethyst_shard','amethyst_shard','amethyst_shard',null,'amethyst_shard',null,null,null], hint: 'Table: 5 Amethyst Shards' },
+  { id: 'amethyst_chestplate_craft', name: 'Amethyst Chestplate', output: { itemId: 'amethyst_chestplate', count: 1 }, shapeless: false, requiresTable: true, pattern: ['amethyst_shard',null,'amethyst_shard','amethyst_shard','amethyst_shard','amethyst_shard','amethyst_shard','amethyst_shard','amethyst_shard'], hint: 'Table: 8 Amethyst Shards' },
+  { id: 'amethyst_leggings_craft', name: 'Amethyst Leggings', output: { itemId: 'amethyst_leggings', count: 1 }, shapeless: false, requiresTable: true, pattern: ['amethyst_shard','amethyst_shard','amethyst_shard','amethyst_shard',null,'amethyst_shard','amethyst_shard',null,'amethyst_shard'], hint: 'Table: 7 Amethyst Shards' },
+  { id: 'amethyst_boots_craft', name: 'Amethyst Boots', output: { itemId: 'amethyst_boots', count: 1 }, shapeless: false, requiresTable: true, pattern: ['amethyst_shard',null,'amethyst_shard','amethyst_shard',null,'amethyst_shard',null,null,null], hint: 'Table: 4 Amethyst Shards' },
+  { id: 'obsidian_helmet_craft', name: 'Obsidian Helmet', output: { itemId: 'obsidian_helmet', count: 1 }, shapeless: false, requiresTable: true, pattern: ['obsidian','obsidian','obsidian','obsidian',null,'obsidian',null,null,null], hint: 'Table: 5 Obsidian' },
+  { id: 'obsidian_chestplate_craft', name: 'Obsidian Chestplate', output: { itemId: 'obsidian_chestplate', count: 1 }, shapeless: false, requiresTable: true, pattern: ['obsidian',null,'obsidian','obsidian','obsidian','obsidian','obsidian','obsidian','obsidian'], hint: 'Table: 8 Obsidian' },
+  { id: 'obsidian_leggings_craft', name: 'Obsidian Leggings', output: { itemId: 'obsidian_leggings', count: 1 }, shapeless: false, requiresTable: true, pattern: ['obsidian','obsidian','obsidian','obsidian',null,'obsidian','obsidian',null,'obsidian'], hint: 'Table: 7 Obsidian' },
+  { id: 'obsidian_boots_craft', name: 'Obsidian Boots', output: { itemId: 'obsidian_boots', count: 1 }, shapeless: false, requiresTable: true, pattern: ['obsidian',null,'obsidian','obsidian',null,'obsidian',null,null,null], hint: 'Table: 4 Obsidian' },
+  { id: 'netherite_helmet_craft', name: 'Netherite Helmet', output: { itemId: 'netherite_helmet', count: 1 }, shapeless: true, requiresTable: true, pattern: ['diamond_helmet','netherite_ingot'], hint: 'Diamond Helmet + Netherite Ingot' },
+  { id: 'netherite_chestplate_craft', name: 'Netherite Chestplate', output: { itemId: 'netherite_chestplate', count: 1 }, shapeless: true, requiresTable: true, pattern: ['diamond_chestplate','netherite_ingot'], hint: 'Diamond Chestplate + Netherite Ingot' },
+  { id: 'netherite_leggings_craft', name: 'Netherite Leggings', output: { itemId: 'netherite_leggings', count: 1 }, shapeless: true, requiresTable: true, pattern: ['diamond_leggings','netherite_ingot'], hint: 'Diamond Leggings + Netherite Ingot' },
+  { id: 'netherite_boots_craft', name: 'Netherite Boots', output: { itemId: 'netherite_boots', count: 1 }, shapeless: true, requiresTable: true, pattern: ['diamond_boots','netherite_ingot'], hint: 'Diamond Boots + Netherite Ingot' },
+  { id: 'chainmail_chestplate_craft', name: 'Chainmail Chestplate', output: { itemId: 'chainmail_chestplate', count: 1 }, shapeless: false, requiresTable: true, pattern: ['iron_bars',null,'iron_bars','iron_bars','iron_bars','iron_bars','iron_bars','iron_bars','iron_bars'], hint: 'Table: 8 Iron Bars' },
+  { id: 'chainmail_helmet_craft', name: 'Chainmail Helmet', output: { itemId: 'chainmail_helmet', count: 1 }, shapeless: false, requiresTable: true, pattern: ['iron_bars','iron_bars','iron_bars','iron_bars',null,'iron_bars',null,null,null], hint: 'Table: 5 Iron Bars' },
+  { id: 'chainmail_leggings_craft', name: 'Chainmail Leggings', output: { itemId: 'chainmail_leggings', count: 1 }, shapeless: false, requiresTable: true, pattern: ['iron_bars','iron_bars','iron_bars','iron_bars',null,'iron_bars','iron_bars',null,'iron_bars'], hint: 'Table: 7 Iron Bars' },
+  { id: 'chainmail_boots_craft', name: 'Chainmail Boots', output: { itemId: 'chainmail_boots', count: 1 }, shapeless: false, requiresTable: true, pattern: ['iron_bars',null,'iron_bars','iron_bars',null,'iron_bars',null,null,null], hint: 'Table: 4 Iron Bars' },
 ];
 
 export const SHELTER_BLOCK_IDS = new Set<BlockId>([
@@ -2285,4 +2495,15 @@ export const SHELTER_BLOCK_IDS = new Set<BlockId>([
   BlockId.SNOW,
   BlockId.BLUE_LEAVES,
   BlockId.MEADOW_GRASS,
+  BlockId.ANVIL,
+  BlockId.RUBY_BLOCK,
+  BlockId.SAPPHIRE_BLOCK,
+  BlockId.NETHERITE_BLOCK,
+  BlockId.EMERALD_BRICKS,
+  BlockId.GILDED_BLACKSTONE,
+  BlockId.CRYING_OBSIDIAN,
+  BlockId.BASALT_BRICKS,
+  BlockId.CHISELED_QUARTZ,
+  BlockId.PRISMARINE_BRICKS,
+  BlockId.DARK_PRISMARINE,
 ]);

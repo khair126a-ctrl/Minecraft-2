@@ -1,4 +1,16 @@
-import { ArmorSlotKind, BlockId, ItemId } from './types';
+import {
+  clearModIconDataUrls,
+  notifyTextureSubscribers,
+  setModIconDataUrl,
+} from './textures';
+import {
+  ArmorSlotKind,
+  BlockId,
+  ITEM_DEFS,
+  ItemDefinition,
+  ItemId,
+  ToolKind,
+} from './types';
 
 export type CustomModItemKind =
   | 'sword'
@@ -10,6 +22,22 @@ export type CustomModItemKind =
   | 'food'
   | 'item';
 
+export type ModRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+
+export type ModEffect =
+  | 'none'
+  | 'fire_aspect'
+  | 'glow'
+  | 'knockback'
+  | 'haste'
+  | 'speed'
+  | 'jump_boost'
+  | 'regen';
+
+export type ModStepSound = 'stone' | 'wood' | 'grass' | 'glass' | 'metal';
+
+export type ModMobBehavior = 'passive' | 'neutral' | 'hostile';
+
 export interface CustomModBlock {
   id: string;
   name: string;
@@ -18,7 +46,11 @@ export interface CustomModBlock {
   solid: boolean;
   glowing: boolean;
   hardness: number;
-  baseBlockId: BlockId; // underlying block behavior/proxy for placement in voxel world
+  lightLevel?: number;
+  flammable?: boolean;
+  stepSound?: ModStepSound;
+  stackSize?: number;
+  baseBlockId: BlockId; // underlying voxel collision/lighting proxy
 }
 
 export interface CustomModItem {
@@ -35,8 +67,51 @@ export interface CustomModItem {
   armorSlot?: ArmorSlotKind;
   defense?: number;
   rangedPower?: number;
+  rarity?: ModRarity;
+  effect?: ModEffect;
+  stackSize?: number;
   description: string;
-  proxyItemId: ItemId; // real item slot backing in inventory/world
+  proxyItemId: ItemId; // legacy reference kept for backward compatibility
+}
+
+export interface CustomMobPart {
+  id: string;
+  name: string;
+  size: [number, number, number];
+  pos: [number, number, number];
+  rot: [number, number, number];
+  color: string;
+  glow?: boolean;
+}
+
+export interface CustomMobLootEntry {
+  itemRef: string;
+  chance: number; // 1..100
+  min: number;
+  max: number;
+}
+
+export interface CustomModMob {
+  id: string;
+  name: string;
+  behavior: ModMobBehavior;
+  maxHp: number;
+  attackDamage: number;
+  speed: number;
+  scale: number;
+  dropItemRef: string;
+  color: string;
+  textureDataUrl?: string;
+  spawnBiomes?: string[];
+  spawnChance?: number; // 1..100
+  lootTable?: CustomMobLootEntry[];
+  modelParts?: CustomMobPart[];
+}
+
+export interface M2mobFile {
+  format: 'm2mob';
+  version: 1;
+  mob: CustomModMob;
 }
 
 export interface CustomModRecipe {
@@ -61,6 +136,7 @@ export interface UserMod {
   updatedAt: number;
   blocks: CustomModBlock[];
   items: CustomModItem[];
+  mobs?: CustomModMob[];
   recipes?: CustomModRecipe[];
 }
 
@@ -70,7 +146,30 @@ export interface M2modPackFile {
   mod: UserMod;
 }
 
+export const MOD_RARITY_META: Record<ModRarity, { label: string; color: string; border: string }> = {
+  common: { label: 'Common', color: '#CBD5E1', border: '#64748B' },
+  uncommon: { label: 'Uncommon', color: '#4ADE80', border: '#16A34A' },
+  rare: { label: 'Rare', color: '#38BDF8', border: '#0284C7' },
+  epic: { label: 'Epic', color: '#C084FC', border: '#9333EA' },
+  legendary: { label: 'Legendary', color: '#FACC15', border: '#CA8A04' },
+};
+
+export const MOD_EFFECT_META: Record<ModEffect, string> = {
+  none: 'None',
+  fire_aspect: 'Fire Aspect',
+  glow: 'Enchanted Glow',
+  knockback: 'Knockback',
+  haste: 'Mining Haste',
+  speed: 'Swiftness',
+  jump_boost: 'Jump Boost',
+  regen: 'Regeneration',
+};
+
 const MODS_KEY = 'minecraft2_user_mods_v1';
+
+export const getModItemRuntimeId = (id: string): ItemId => `mod_item_${id}`;
+export const getModBlockRuntimeId = (id: string): ItemId => `mod_block_${id}`;
+export const getModEggRuntimeId = (id: string): ItemId => `mod_egg_${id}`;
 
 export function makeModId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -93,6 +192,7 @@ function normalizeMod(raw: unknown): UserMod | null {
     updatedAt: typeof m.updatedAt === 'number' ? m.updatedAt : now,
     blocks: Array.isArray(m.blocks) ? m.blocks : [],
     items: Array.isArray(m.items) ? m.items : [],
+    mobs: Array.isArray(m.mobs) ? m.mobs : [],
     recipes: Array.isArray(m.recipes) ? m.recipes : [],
   };
 }
@@ -112,6 +212,7 @@ export function loadUserMods(): UserMod[] {
 export function saveUserMods(mods: UserMod[]): boolean {
   try {
     localStorage.setItem(MODS_KEY, JSON.stringify(mods));
+    syncEnabledModsIntoGame(mods);
     window.dispatchEvent(new CustomEvent('minecraft2-mods-updated'));
     return true;
   } catch {
@@ -151,6 +252,230 @@ export function getProxyBlockForModBlock(solid: boolean, glowing: boolean): Bloc
   if (glowing) return BlockId.GLOWSTONE;
   if (!solid) return BlockId.BLUE_FLOWER;
   return BlockId.AMETHYST_BLOCK;
+}
+
+/** Generate a crisp 16×16 pixel-art fallback icon when a mod entry has no custom painted texture yet. */
+export function buildFallbackModIcon(kind: string, hexColor: string): string {
+  if (typeof document === 'undefined') return '';
+  const canvas = document.createElement('canvas');
+  canvas.width = 16;
+  canvas.height = 16;
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+  const c = hexColor || '#38BDF8';
+
+  if (kind === 'block') {
+    for (let y = 1; y < 15; y++) {
+      for (let x = 1; x < 15; x++) {
+        const edge = x === 1 || y === 1 || x === 14 || y === 14;
+        ctx.fillStyle = edge ? 'rgba(0,0,0,0.45)' : c;
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.fillRect(2, 2, 11, 2);
+    ctx.fillRect(2, 2, 2, 11);
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(3, 12, 11, 2);
+    return canvas.toDataURL('image/png');
+  }
+
+  if (kind === 'egg') {
+    ctx.fillStyle = '#E2E8F0';
+    ctx.fillRect(5, 2, 6, 12);
+    ctx.fillRect(4, 4, 8, 9);
+    ctx.fillRect(3, 6, 10, 6);
+    ctx.fillStyle = c;
+    ctx.fillRect(5, 5, 2, 2);
+    ctx.fillRect(9, 7, 2, 3);
+    ctx.fillRect(6, 10, 2, 2);
+    return canvas.toDataURL('image/png');
+  }
+
+  if (kind === 'sword') {
+    ctx.fillStyle = '#6B4423';
+    ctx.fillRect(2, 12, 2, 2);
+    ctx.fillRect(3, 11, 2, 2);
+    ctx.fillStyle = '#D97706';
+    ctx.fillRect(4, 9, 4, 1);
+    ctx.fillRect(6, 9, 1, 4);
+    ctx.fillStyle = c;
+    for (let i = 0; i < 7; i++) {
+      ctx.fillRect(6 + i, 9 - i, 2, 2);
+    }
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(12, 2, 2, 2);
+    return canvas.toDataURL('image/png');
+  }
+
+  if (kind === 'pickaxe') {
+    ctx.fillStyle = '#784F2A';
+    for (let i = 0; i < 9; i++) ctx.fillRect(3 + i, 12 - i, 1, 2);
+    ctx.fillStyle = c;
+    ctx.fillRect(4, 2, 9, 2);
+    ctx.fillRect(11, 3, 2, 8);
+    ctx.fillRect(3, 3, 2, 2);
+    return canvas.toDataURL('image/png');
+  }
+
+  if (kind === 'axe') {
+    ctx.fillStyle = '#784F2A';
+    for (let i = 0; i < 9; i++) ctx.fillRect(3 + i, 12 - i, 1, 2);
+    ctx.fillStyle = c;
+    ctx.fillRect(6, 2, 6, 5);
+    ctx.fillRect(8, 7, 4, 2);
+    return canvas.toDataURL('image/png');
+  }
+
+  if (kind === 'armor') {
+    ctx.fillStyle = c;
+    ctx.fillRect(2, 3, 12, 4);
+    ctx.fillRect(4, 7, 8, 6);
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.fillRect(4, 4, 3, 2);
+    return canvas.toDataURL('image/png');
+  }
+
+  // Gem / food / generic item diamond
+  ctx.fillStyle = c;
+  ctx.fillRect(5, 3, 6, 10);
+  ctx.fillRect(3, 5, 10, 6);
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  ctx.fillRect(5, 5, 3, 3);
+  return canvas.toDataURL('image/png');
+}
+
+const registeredModIds = new Set<string>();
+
+/** Register ALL enabled mod items, mod blocks, and mod spawn eggs directly into ITEM_DEFS + texture registry. */
+export function syncEnabledModsIntoGame(modsInput?: UserMod[]): ItemId[] {
+  // Remove previously registered mod entries cleanly
+  for (const prevId of registeredModIds) {
+    delete (ITEM_DEFS as Record<string, ItemDefinition>)[prevId];
+  }
+  registeredModIds.clear();
+  clearModIconDataUrls();
+
+  const mods = (modsInput ?? loadUserMods()).filter((m) => m.enabled);
+  const addedIds: ItemId[] = [];
+
+  for (const mod of mods) {
+    for (const item of mod.items) {
+      const runtimeId = getModItemRuntimeId(item.id);
+      const isTool =
+        item.kind === 'sword' ||
+        item.kind === 'pickaxe' ||
+        item.kind === 'axe' ||
+        item.kind === 'shovel' ||
+        item.kind === 'bow';
+      const toolKind: ToolKind | undefined =
+        item.kind === 'sword' || item.kind === 'bow'
+          ? 'sword'
+          : item.kind === 'pickaxe'
+            ? 'pickaxe'
+            : item.kind === 'axe'
+              ? 'axe'
+              : item.kind === 'shovel'
+                ? 'shovel'
+                : undefined;
+      const category: ItemDefinition['category'] =
+        item.kind === 'armor'
+          ? 'armor'
+          : item.kind === 'food'
+            ? 'food'
+            : isTool
+              ? 'tool'
+              : 'material';
+      const maxStack =
+        item.stackSize ?? (isTool || item.kind === 'armor' ? 1 : 64);
+
+      const effectLabel =
+        item.effect && item.effect !== 'none'
+          ? ` · ${MOD_EFFECT_META[item.effect]}`
+          : '';
+      const def: ItemDefinition = {
+        id: runtimeId,
+        name: item.name,
+        category,
+        maxStack: Math.max(1, Math.min(64, maxStack)),
+        toolKind,
+        toolTier: isTool ? 5 : undefined,
+        speedMultiplier: isTool ? Math.max(1, item.speedMultiplier * 5) : undefined,
+        armorSlot: item.kind === 'armor' ? item.armorSlot ?? 'chestplate' : undefined,
+        armorPoints: item.kind === 'armor' ? item.defense ?? 6 : undefined,
+        accentColor: item.color,
+        description: `${item.description || `${mod.name} custom ${item.kind}`}${effectLabel}`,
+        isModEntry: true,
+        modRarity: item.rarity ?? 'rare',
+        modEffect: item.effect ?? 'none',
+        modKind: item.kind,
+        modAttackDamage: item.kind === 'bow' ? item.rangedPower ?? 12 : item.damage,
+        modHunger: item.kind === 'food' ? item.hungerRestore : undefined,
+        modHealth: item.kind === 'food' ? item.healthRestore : undefined,
+        modGlowing: item.effect === 'glow' || item.effect === 'fire_aspect',
+      };
+      (ITEM_DEFS as Record<string, ItemDefinition>)[runtimeId] = def;
+      registeredModIds.add(runtimeId);
+      setModIconDataUrl(
+        runtimeId,
+        item.textureDataUrl || buildFallbackModIcon(item.kind, item.color)
+      );
+      addedIds.push(runtimeId);
+    }
+
+    for (const block of mod.blocks) {
+      const runtimeId = getModBlockRuntimeId(block.id);
+      const def: ItemDefinition = {
+        id: runtimeId,
+        name: block.name,
+        category: 'block',
+        maxStack: Math.max(1, Math.min(64, block.stackSize ?? 64)),
+        placeBlock: block.baseBlockId,
+        accentColor: block.color,
+        description: `${mod.name} custom block${block.glowing ? ' · Emits Light' : ''}`,
+        isModEntry: true,
+        modRarity: block.glowing ? 'uncommon' : 'common',
+        modKind: 'block',
+        modGlowing: block.glowing,
+      };
+      (ITEM_DEFS as Record<string, ItemDefinition>)[runtimeId] = def;
+      registeredModIds.add(runtimeId);
+      setModIconDataUrl(
+        runtimeId,
+        block.textureDataUrl || buildFallbackModIcon('block', block.color)
+      );
+      addedIds.push(runtimeId);
+    }
+
+    for (const mob of mod.mobs ?? []) {
+      const runtimeId = getModEggRuntimeId(mob.id);
+      const def: ItemDefinition = {
+        id: runtimeId,
+        name: `${mob.name} Egg`,
+        category: 'material',
+        maxStack: 16,
+        accentColor: mob.color,
+        description: `Spawns ${mob.name} (${mob.behavior} · ${mob.maxHp} HP) from ${mod.name}`,
+        isModEntry: true,
+        modRarity: mob.behavior === 'hostile' ? 'epic' : 'uncommon',
+        modKind: 'egg',
+      };
+      (ITEM_DEFS as Record<string, ItemDefinition>)[runtimeId] = def;
+      registeredModIds.add(runtimeId);
+      setModIconDataUrl(
+        runtimeId,
+        mob.textureDataUrl || buildFallbackModIcon('egg', mob.color)
+      );
+      addedIds.push(runtimeId);
+    }
+  }
+
+  notifyTextureSubscribers();
+  return addedIds;
+}
+
+export function getRegisteredModItemIds(): ItemId[] {
+  return Array.from(registeredModIds) as ItemId[];
 }
 
 export function downscaleTextureDataUrl(file: File, maxSize = 64): Promise<string> {
@@ -194,7 +519,6 @@ export function parseModPackJson(text: string): { ok: true; mod: UserMod } | { o
     const rawMod = parsed?.format === 'm2mod' && parsed?.mod ? parsed.mod : parsed;
     const mod = normalizeMod(rawMod);
     if (!mod) return { ok: false, error: 'Invalid .m2mod file: mod name or structure missing.' };
-    // Assign a fresh ID on import so importing never overwrites an existing pack accidentally
     const fresh: UserMod = {
       ...mod,
       id: makeModId('mod'),
@@ -240,3 +564,331 @@ export function getEnabledModBlocks(): Array<{ modName: string; block: CustomMod
   }
   return out;
 }
+
+export const MOD_ITEM_TEMPLATES: Array<Omit<CustomModItem, 'id' | 'proxyItemId'>> = [
+  {
+    name: 'Inferno Blade',
+    kind: 'sword',
+    color: '#F97316',
+    damage: 16,
+    durability: 1200,
+    speedMultiplier: 2.2,
+    hungerRestore: 0,
+    healthRestore: 0,
+    rarity: 'legendary',
+    effect: 'fire_aspect',
+    description: 'Sets foes ablaze with fiery strikes.',
+  },
+  {
+    name: 'Crystal Chestplate',
+    kind: 'armor',
+    color: '#38BDF8',
+    damage: 0,
+    durability: 1500,
+    speedMultiplier: 1,
+    hungerRestore: 0,
+    healthRestore: 0,
+    armorSlot: 'chestplate',
+    defense: 11,
+    rarity: 'epic',
+    effect: 'glow',
+    description: 'Shimmering crystalline battle armor.',
+  },
+  {
+    name: 'Sunberry',
+    kind: 'food',
+    color: '#FACC15',
+    damage: 0,
+    durability: 1,
+    speedMultiplier: 1,
+    hungerRestore: 10,
+    healthRestore: 8,
+    rarity: 'rare',
+    effect: 'regen',
+    description: 'Glowing golden fruit that restores health fast.',
+  },
+  {
+    name: 'Storm Pickaxe',
+    kind: 'pickaxe',
+    color: '#6366F1',
+    damage: 6,
+    durability: 1800,
+    speedMultiplier: 3.0,
+    hungerRestore: 0,
+    healthRestore: 0,
+    rarity: 'epic',
+    effect: 'haste',
+    description: 'Electrified mining pickaxe.',
+  },
+];
+
+export const MOD_BLOCK_TEMPLATES: Array<Omit<CustomModBlock, 'id' | 'baseBlockId'>> = [
+  {
+    name: 'Starlight Ore',
+    color: '#A855F7',
+    solid: true,
+    glowing: true,
+    hardness: 3.5,
+    lightLevel: 12,
+    stepSound: 'glass',
+    flammable: false,
+    stackSize: 64,
+  },
+  {
+    name: 'Jade Brick',
+    color: '#10B981',
+    solid: true,
+    glowing: false,
+    hardness: 2.2,
+    lightLevel: 0,
+    stepSound: 'stone',
+    flammable: false,
+    stackSize: 64,
+  },
+];
+
+export const MOD_SPAWN_BIOME_OPTIONS = [
+  'Nether',
+  'Azure Plains',
+  'Oak Forest',
+  'Cherry Blossom',
+  'Desert',
+  'Snowy Tundra',
+  'Mountain',
+  'Jungle',
+  'Swamp',
+  'Mesa Canyon',
+  'Deep Ocean',
+] as const;
+
+export const cloneMobParts = (parts: CustomMobPart[]): CustomMobPart[] =>
+  parts.map((p) => ({
+    ...p,
+    id: makeModId('part'),
+    size: [...p.size] as [number, number, number],
+    pos: [...p.pos] as [number, number, number],
+    rot: [...p.rot] as [number, number, number],
+  }));
+
+export const MOB_MODEL_PRESETS: Record<
+  'zombie' | 'zombified_piglin' | 'iron_golem' | 'slime' | 'crawler' | 'dragon',
+  {
+    label: string;
+    behavior: ModMobBehavior;
+    maxHp: number;
+    attackDamage: number;
+    speed: number;
+    color: string;
+    spawnBiomes: string[];
+    dropItemRef: string;
+    parts: CustomMobPart[];
+  }
+> = {
+  zombie: {
+    label: 'Zombie',
+    behavior: 'hostile',
+    maxHp: 20,
+    attackDamage: 4,
+    speed: 1.7,
+    color: '#4F7E44',
+    spawnBiomes: ['Nether'],
+    dropItemRef: 'rotten_flesh',
+    parts: [
+      { id: 'z_head', name: 'Head', size: [0.46, 0.46, 0.46], pos: [0, 1.62, 0], rot: [0, 0, 0], color: '#4F7E44' },
+      { id: 'z_body', name: 'Torso', size: [0.46, 0.68, 0.24], pos: [0, 1.04, 0], rot: [0, 0, 0], color: '#1E758A' },
+      { id: 'z_arm_l', name: 'Left Arm', size: [0.2, 0.62, 0.2], pos: [-0.34, 1.24, 0.24], rot: [-1.35, 0, 0], color: '#4F7E44' },
+      { id: 'z_arm_r', name: 'Right Arm', size: [0.2, 0.62, 0.2], pos: [0.34, 1.24, 0.24], rot: [-1.35, 0, 0], color: '#4F7E44' },
+      { id: 'z_leg_l', name: 'Left Leg', size: [0.21, 0.68, 0.21], pos: [-0.12, 0.34, 0], rot: [0, 0, 0], color: '#363C7A' },
+      { id: 'z_leg_r', name: 'Right Leg', size: [0.21, 0.68, 0.21], pos: [0.12, 0.34, 0], rot: [0, 0, 0], color: '#363C7A' },
+    ],
+  },
+  zombified_piglin: {
+    label: 'Zombified Piglin',
+    behavior: 'neutral',
+    maxHp: 22,
+    attackDamage: 5,
+    speed: 2.0,
+    color: '#C98A95',
+    spawnBiomes: ['Nether'],
+    dropItemRef: 'gold_nugget',
+    parts: [
+      { id: 'p_head', name: 'Head', size: [0.48, 0.46, 0.46], pos: [0, 1.62, 0], rot: [0, 0, 0], color: '#C98A95' },
+      { id: 'p_snout', name: 'Snout', size: [0.24, 0.16, 0.08], pos: [0, 1.54, 0.25], rot: [0, 0, 0], color: '#E8A5B2' },
+      { id: 'p_ear_l', name: 'Left Ear', size: [0.06, 0.24, 0.18], pos: [-0.28, 1.66, 0], rot: [0, 0, 0.25], color: '#6A8F3D' },
+      { id: 'p_ear_r', name: 'Right Ear', size: [0.06, 0.24, 0.18], pos: [0.28, 1.66, 0], rot: [0, 0, -0.25], color: '#C98A95' },
+      { id: 'p_body', name: 'Torso', size: [0.46, 0.68, 0.24], pos: [0, 1.04, 0], rot: [0, 0, 0], color: '#6B4833' },
+      { id: 'p_arm_l', name: 'Left Arm', size: [0.2, 0.62, 0.2], pos: [-0.34, 1.24, 0.22], rot: [-1.25, 0, 0], color: '#6A8F3D' },
+      { id: 'p_arm_r', name: 'Right Arm', size: [0.2, 0.62, 0.2], pos: [0.34, 1.24, 0.22], rot: [-1.25, 0, 0], color: '#C98A95' },
+      { id: 'p_sword', name: 'Golden Sword', size: [0.07, 0.68, 0.12], pos: [0.34, 1.38, 0.68], rot: [0.25, 0, 0], color: '#FACC15', glow: true },
+      { id: 'p_leg_l', name: 'Left Leg', size: [0.21, 0.68, 0.21], pos: [-0.12, 0.34, 0], rot: [0, 0, 0], color: '#4A3122' },
+      { id: 'p_leg_r', name: 'Right Leg', size: [0.21, 0.68, 0.21], pos: [0.12, 0.34, 0], rot: [0, 0, 0], color: '#4A3122' },
+    ],
+  },
+  iron_golem: {
+    label: 'Iron Golem',
+    behavior: 'neutral',
+    maxHp: 80,
+    attackDamage: 12,
+    speed: 1.0,
+    color: '#CBD5E1',
+    spawnBiomes: ['Azure Plains', 'Oak Forest'],
+    dropItemRef: 'iron_ingot',
+    parts: [
+      { id: 'g_head', name: 'Head', size: [0.46, 0.56, 0.44], pos: [0, 2.08, 0.08], rot: [0, 0, 0], color: '#E2E8F0' },
+      { id: 'g_nose', name: 'Nose', size: [0.12, 0.22, 0.14], pos: [0, 1.98, 0.34], rot: [0, 0, 0], color: '#94A3B8' },
+      { id: 'g_chest', name: 'Chest', size: [0.98, 0.72, 0.52], pos: [0, 1.44, 0], rot: [0, 0, 0], color: '#CBD5E1' },
+      { id: 'g_waist', name: 'Waist', size: [0.54, 0.36, 0.32], pos: [0, 0.9, 0], rot: [0, 0, 0], color: '#94A3B8' },
+      { id: 'g_arm_l', name: 'Left Arm', size: [0.24, 1.32, 0.28], pos: [-0.62, 1.12, 0], rot: [0, 0, 0.08], color: '#CBD5E1' },
+      { id: 'g_arm_r', name: 'Right Arm', size: [0.24, 1.32, 0.28], pos: [0.62, 1.12, 0], rot: [0, 0, -0.08], color: '#CBD5E1' },
+      { id: 'g_leg_l', name: 'Left Leg', size: [0.28, 0.74, 0.28], pos: [-0.22, 0.37, 0], rot: [0, 0, 0], color: '#94A3B8' },
+      { id: 'g_leg_r', name: 'Right Leg', size: [0.28, 0.74, 0.28], pos: [0.22, 0.37, 0], rot: [0, 0, 0], color: '#94A3B8' },
+    ],
+  },
+  slime: {
+    label: 'Ruby Slime',
+    behavior: 'hostile',
+    maxHp: 24,
+    attackDamage: 5,
+    speed: 1.4,
+    color: '#E11D48',
+    spawnBiomes: ['Swamp', 'Nether'],
+    dropItemRef: 'ruby',
+    parts: [
+      { id: 's_core', name: 'Inner Core', size: [0.58, 0.58, 0.58], pos: [0, 0.5, 0], rot: [0, 0, 0], color: '#FB7185', glow: true },
+      { id: 's_outer', name: 'Gel Body', size: [0.92, 0.88, 0.92], pos: [0, 0.44, 0], rot: [0, 0, 0], color: '#BE123C' },
+      { id: 's_eye_l', name: 'Left Eye', size: [0.16, 0.16, 0.08], pos: [-0.22, 0.58, 0.46], rot: [0, 0, 0], color: '#111827' },
+      { id: 's_eye_r', name: 'Right Eye', size: [0.16, 0.16, 0.08], pos: [0.22, 0.58, 0.46], rot: [0, 0, 0], color: '#111827' },
+    ],
+  },
+  crawler: {
+    label: 'Shadow Crawler',
+    behavior: 'hostile',
+    maxHp: 28,
+    attackDamage: 6,
+    speed: 2.3,
+    color: '#7C3AED',
+    spawnBiomes: ['Nether', 'Mountain'],
+    dropItemRef: 'crying_obsidian',
+    parts: [
+      { id: 'c_head', name: 'Head', size: [0.5, 0.42, 0.48], pos: [0, 0.62, 0.5], rot: [0, 0, 0], color: '#5B21B6' },
+      { id: 'c_eye_l', name: 'Eye L', size: [0.12, 0.1, 0.06], pos: [-0.14, 0.66, 0.74], rot: [0, 0, 0], color: '#FACC15', glow: true },
+      { id: 'c_eye_r', name: 'Eye R', size: [0.12, 0.1, 0.06], pos: [0.14, 0.66, 0.74], rot: [0, 0, 0], color: '#FACC15', glow: true },
+      { id: 'c_body', name: 'Shell', size: [0.68, 0.42, 0.86], pos: [0, 0.58, -0.08], rot: [0, 0, 0], color: '#3B0764' },
+      { id: 'c_leg1', name: 'Leg FL', size: [0.65, 0.12, 0.14], pos: [-0.54, 0.36, 0.24], rot: [0, 0.3, 0.6], color: '#7C3AED' },
+      { id: 'c_leg2', name: 'Leg FR', size: [0.65, 0.12, 0.14], pos: [0.54, 0.36, 0.24], rot: [0, -0.3, -0.6], color: '#7C3AED' },
+      { id: 'c_leg3', name: 'Leg BL', size: [0.65, 0.12, 0.14], pos: [-0.54, 0.36, -0.32], rot: [0, -0.3, 0.6], color: '#7C3AED' },
+      { id: 'c_leg4', name: 'Leg BR', size: [0.65, 0.12, 0.14], pos: [0.54, 0.36, -0.32], rot: [0, 0.3, -0.6], color: '#7C3AED' },
+    ],
+  },
+  dragon: {
+    label: 'Winged Drake',
+    behavior: 'hostile',
+    maxHp: 120,
+    attackDamage: 14,
+    speed: 2.5,
+    color: '#1E293B',
+    spawnBiomes: ['Nether', 'Mountain'],
+    dropItemRef: 'netherite_scrap',
+    parts: [
+      { id: 'd_body', name: 'Body', size: [0.76, 0.62, 1.38], pos: [0, 1.15, 0], rot: [0, 0, 0], color: '#1E293B' },
+      { id: 'd_neck', name: 'Neck', size: [0.34, 0.36, 0.66], pos: [0, 1.48, 0.88], rot: [-0.35, 0, 0], color: '#334155' },
+      { id: 'd_head', name: 'Head', size: [0.46, 0.4, 0.56], pos: [0, 1.68, 1.34], rot: [0, 0, 0], color: '#0F172A' },
+      { id: 'd_horn_l', name: 'Horn L', size: [0.09, 0.32, 0.09], pos: [-0.16, 1.98, 1.18], rot: [-0.5, 0, 0.2], color: '#FACC15' },
+      { id: 'd_horn_r', name: 'Horn R', size: [0.09, 0.32, 0.09], pos: [0.16, 1.98, 1.18], rot: [-0.5, 0, -0.2], color: '#FACC15' },
+      { id: 'd_wing_l', name: 'Wing L', size: [1.55, 0.08, 0.82], pos: [-1.1, 1.48, 0.08], rot: [0, 0.15, 0.32], color: '#7E22CE', glow: true },
+      { id: 'd_wing_r', name: 'Wing R', size: [1.55, 0.08, 0.82], pos: [1.1, 1.48, 0.08], rot: [0, -0.15, -0.32], color: '#7E22CE', glow: true },
+      { id: 'd_tail', name: 'Tail', size: [0.24, 0.24, 1.15], pos: [0, 1.05, -1.16], rot: [-0.18, 0, 0], color: '#334155' },
+      { id: 'd_leg_l', name: 'Leg L', size: [0.24, 0.84, 0.24], pos: [-0.28, 0.42, 0.22], rot: [0, 0, 0], color: '#0F172A' },
+      { id: 'd_leg_r', name: 'Leg R', size: [0.24, 0.84, 0.24], pos: [0.28, 0.42, 0.22], rot: [0, 0, 0], color: '#0F172A' },
+    ],
+  },
+};
+
+export function serializeMobFile(mob: CustomModMob): string {
+  const payload: M2mobFile = { format: 'm2mob', version: 1, mob };
+  return JSON.stringify(payload, null, 2);
+}
+
+export function parseMobFileJson(text: string): { ok: true; mob: CustomModMob } | { ok: false; error: string } {
+  try {
+    const parsed = JSON.parse(text);
+    const raw = parsed?.format === 'm2mob' && parsed?.mob ? parsed.mob : parsed;
+    if (!raw || typeof raw.name !== 'string' || !raw.name.trim()) {
+      return { ok: false, error: 'Invalid .m2mob file: mob name missing.' };
+    }
+    const mob: CustomModMob = {
+      id: makeModId('mob'),
+      name: raw.name.slice(0, 32),
+      behavior: raw.behavior === 'hostile' || raw.behavior === 'neutral' ? raw.behavior : 'passive',
+      maxHp: Math.max(1, Math.min(500, Number(raw.maxHp) || 20)),
+      attackDamage: Math.max(0, Math.min(100, Number(raw.attackDamage) || 0)),
+      speed: Math.max(0.2, Math.min(5, Number(raw.speed) || 1.2)),
+      scale: Math.max(0.4, Math.min(4, Number(raw.scale) || 1)),
+      dropItemRef: typeof raw.dropItemRef === 'string' && raw.dropItemRef ? raw.dropItemRef : 'ruby',
+      color: typeof raw.color === 'string' ? raw.color : '#E11D48',
+      textureDataUrl: typeof raw.textureDataUrl === 'string' ? raw.textureDataUrl : undefined,
+      spawnBiomes: Array.isArray(raw.spawnBiomes) ? raw.spawnBiomes.filter((b: unknown) => typeof b === 'string') : ['Azure Plains'],
+      spawnChance: Math.max(1, Math.min(100, Number(raw.spawnChance) || 35)),
+      lootTable: Array.isArray(raw.lootTable) ? raw.lootTable : [],
+      modelParts: Array.isArray(raw.modelParts) ? raw.modelParts : cloneMobParts(MOB_MODEL_PRESETS.zombie.parts),
+    };
+    return { ok: true, mob };
+  } catch {
+    return { ok: false, error: 'Could not read .m2mob file. Invalid JSON.' };
+  }
+}
+
+export function downloadMobFile(mob: CustomModMob): void {
+  const safeName = mob.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'custom-mob';
+  const blob = new Blob([serializeMobFile(mob)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${safeName}.m2mob`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export const MOD_MOB_TEMPLATES: Array<Omit<CustomModMob, 'id'>> = [
+  {
+    name: 'Ruby Slime',
+    behavior: 'hostile',
+    maxHp: 24,
+    attackDamage: 5,
+    speed: 1.2,
+    scale: 1.0,
+    dropItemRef: 'ruby',
+    color: '#E11D48',
+    spawnBiomes: ['Nether', 'Swamp'],
+    spawnChance: 40,
+    modelParts: MOB_MODEL_PRESETS.slime.parts,
+  },
+  {
+    name: 'Nether Guard',
+    behavior: 'neutral',
+    maxHp: 32,
+    attackDamage: 6,
+    speed: 1.9,
+    scale: 1.05,
+    dropItemRef: 'gold_nugget',
+    color: '#C98A95',
+    spawnBiomes: ['Nether'],
+    spawnChance: 45,
+    modelParts: MOB_MODEL_PRESETS.zombified_piglin.parts,
+  },
+  {
+    name: 'Winged Drake',
+    behavior: 'hostile',
+    maxHp: 120,
+    attackDamage: 14,
+    speed: 2.5,
+    scale: 1.2,
+    dropItemRef: 'netherite_scrap',
+    color: '#7E22CE',
+    spawnBiomes: ['Nether', 'Mountain'],
+    spawnChance: 15,
+    modelParts: MOB_MODEL_PRESETS.dragon.parts,
+  },
+];
