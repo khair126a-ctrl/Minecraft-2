@@ -1883,6 +1883,7 @@ export class EntityManager {
     if (dimCfg && dimCfg.mobPool === 'none') return;
     const useNetherMobs = inNether || dimCfg?.mobPool === 'nether';
     const biome = customDim;
+    if (biome === 'Only Plains') return;
     const spawnChanceHash = seededHash(world.seed, cx, cz, 101);
     const isNearOrigin = Math.abs(cx) <= 1 && Math.abs(cz) <= 1;
 

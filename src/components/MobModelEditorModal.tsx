@@ -496,9 +496,9 @@ export const MobModelEditorModal: React.FC<MobModelEditorModalProps> = ({
     modelParts: parts,
   });
 
-  const handleExport = () => {
-    downloadMobFile(buildMobPayload());
-    showNotice('Exported .m2mob file');
+  const handleExport = async () => {
+    const res = await downloadMobFile(buildMobPayload());
+    showNotice(res.message);
   };
 
   const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {

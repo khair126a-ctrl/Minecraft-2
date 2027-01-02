@@ -31,6 +31,7 @@ type MaterialClass =
   | 'emissive_warm'
   | 'emissive_red'
   | 'emissive_crystal'
+  | 'emissive_neon'
   | 'detail_prop'
   | 'flora';
 
@@ -532,6 +533,63 @@ function getTileSpec(tile: TileIndex): TileMaterialSpec {
         contrast: 1.15,
         smoothUpscale: false,
       };
+    // Builder & Functional Blocks (155..170)
+    case TileIndex.BOUNCE_PAD_TOP:
+    case TileIndex.BOUNCE_PAD_SIDE:
+    case TileIndex.SPEED_PATH_TOP:
+    case TileIndex.SPEED_PATH_SIDE:
+    case TileIndex.NEON_LAMP_CYAN:
+    case TileIndex.NEON_LAMP_MAGENTA:
+      return {
+        cls: 'emissive_neon' as MaterialClass,
+        roughness: 95,
+        normalStrength: 1.1,
+        saturation: 1.28,
+        contrast: 1.18,
+        smoothUpscale: false,
+      };
+    case TileIndex.CONCRETE_WHITE:
+    case TileIndex.CONCRETE_RED:
+    case TileIndex.CONCRETE_BLUE:
+    case TileIndex.CONCRETE_YELLOW:
+    case TileIndex.CONCRETE_GREEN:
+    case TileIndex.CONCRETE_BLACK:
+      return {
+        cls: 'stone',
+        roughness: 232,
+        normalStrength: 0.45,
+        saturation: 1.18,
+        contrast: 1.08,
+        smoothUpscale: false,
+      };
+    case TileIndex.POLISHED_DEEPSLATE:
+      return {
+        cls: 'brick',
+        roughness: 140,
+        normalStrength: 1.45,
+        saturation: 1.1,
+        contrast: 1.18,
+        smoothUpscale: false,
+      };
+    case TileIndex.CALCITE:
+    case TileIndex.TUFF:
+      return {
+        cls: 'stone',
+        roughness: 215,
+        normalStrength: 1.25,
+        saturation: 1.08,
+        contrast: 1.14,
+        smoothUpscale: false,
+      };
+    case TileIndex.COPPER_GRATE:
+      return {
+        cls: 'metal',
+        roughness: 105,
+        normalStrength: 1.55,
+        saturation: 1.22,
+        contrast: 1.2,
+        smoothUpscale: false,
+      };
 
     default:
       return DEFAULT_SPEC;
@@ -618,7 +676,7 @@ export function buildPbrAtlasesFromBase(
   const heightField = new Float32Array(PBR_TILE_PX * PBR_TILE_PX);
 
   const maxTilesInAtlas = Math.floor(baseW / TILE_PX) * Math.floor(baseCanvas.height / TILE_PX) - 1;
-  const maxTile = Math.max(TileIndex.PISTON_TOP, Math.min(255, maxTilesInAtlas));
+  const maxTile = Math.max(TileIndex.NEON_LAMP_MAGENTA, Math.min(255, maxTilesInAtlas));
   for (let tileIdx = 0; tileIdx <= maxTile; tileIdx++) {
     const col = tileIdx % ATLAS_TILES_PER_ROW;
     const row = Math.floor(tileIdx / ATLAS_TILES_PER_ROW);
@@ -871,6 +929,23 @@ export function buildPbrAtlasesFromBase(
               shade = hFine * 10;
               heightDelta = 0.4 + hFine * 0.15;
               roughVal = tileIdx === TileIndex.LANTERN ? 74 : 210;
+            }
+            break;
+          }
+          case 'emissive_neon': {
+            const maxC = Math.max(r, g, b);
+            const minC = Math.min(r, g, b);
+            if (maxC - minC > 48 && lum0 > 0.35) {
+              shade = 6 + hFine * 6;
+              heightDelta = 0.78 + hFine * 0.12;
+              roughVal = 82;
+              er = clampByte(r * 0.85);
+              eg = clampByte(g * 0.85);
+              eb = clampByte(b * 0.85);
+            } else {
+              shade = hFine * 10;
+              heightDelta = 0.45 + hFine * 0.12;
+              roughVal = 175;
             }
             break;
           }

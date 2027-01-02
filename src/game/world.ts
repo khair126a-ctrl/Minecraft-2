@@ -285,6 +285,7 @@ const BIOME_NAMES: readonly BiomeType[] = [
   'Shattered Cliffs',    // 65
   'Granite Highlands',   // 66
   'Skyline Ridge',       // 67
+  'Only Plains',         // 68
 ];
 
 const OCEAN_BIOME_SET = new Set([15, 59, 60, 61, 62, 63, 64]);
@@ -786,10 +787,30 @@ export class VoxelWorld {
     const weird = stretch(this.nHeight.fbm(wx * BIOME_SCALE + 41.2, wz * BIOME_SCALE + 5.8, 2), 2.35);
     const variant = stretch(this.nTree.fbm(wx * 0.00016 + 7.9, wz * 0.00016 - 13.4, 2), 2.3);
 
-    // Pick among all 68 biomes cleanly across vast macro regions
+    // Pick among all 69 biomes cleanly across vast macro regions
     let biome = 0;
     const distFromSpawn = Math.hypot(x - 8, z - 8);
-    if (distFromSpawn > 180 && oceanField > 0.59) {
+    // Dedicated deterministic macro-region for "Only Plains" (biome 68):
+    // Guaranteed 5,200–8,800 blocks wide with organically warped edges, kept clear of spawn.
+    const ONLY_PLAINS_CELL = 14000;
+    const opCellX = Math.floor(x / ONLY_PLAINS_CELL);
+    const opCellZ = Math.floor(z / ONLY_PLAINS_CELL);
+    const opCenterX =
+      opCellX * ONLY_PLAINS_CELL +
+      7000 +
+      (this.nBiome.hash(opCellX * 97 + 13, opCellZ * 53 - 7) - 0.5) * 2000;
+    const opCenterZ =
+      opCellZ * ONLY_PLAINS_CELL +
+      7000 +
+      (this.nBiome.hash(opCellX * 41 - 19, opCellZ * 83 + 23) - 0.5) * 2000;
+    const opBaseR = 2900 + this.nBiome.hash(opCellX * 73 + 5, opCellZ * 101 - 11) * 1100;
+    const opRx = opBaseR * (0.92 + 0.16 * this.nBiome.hash(opCellX * 31 + 17, opCellZ * 61 - 3));
+    const opRz = opBaseR * (0.92 + 0.16 * this.nBiome.hash(opCellX * 59 - 29, opCellZ * 23 + 11));
+    const opWarp = (this.nBiome.fbm(x * 0.00045 + 13.7, z * 0.00045 - 9.2, 2) - 0.5) * 0.14;
+    const opNormDist = Math.hypot((x - opCenterX) / opRx, (z - opCenterZ) / opRz) + opWarp;
+    if (distFromSpawn > 1000 && opNormDist <= 1.0) {
+      biome = 68; // Only Plains
+    } else if (distFromSpawn > 180 && oceanField > 0.59) {
       if (temp < 0.24) biome = 61;      // Frozen Ocean
       else if (temp > 0.78) biome = variant < 0.34 ? 59 : variant < 0.67 ? 60 : 62; // Coral Atoll / Tropical Lagoon / Warm Ocean
       else if (humid > 0.66) biome = 64; // Prismarine Reef
@@ -901,6 +922,12 @@ export class VoxelWorld {
       rawHeight = 15.8 + baseHills * 9.8 + megaRange * 7.5 + detail * 0.9;
     } else if (biome === 11 || biome === 28 || biome === 29) {
       rawHeight = 13.8 + baseHills * 4.6 + detail * 0.45;
+    } else if (biome === 68) {
+      // Only Plains: smooth gentle rolling hills — not too flat and not too wild, always above WATER_Y
+      const rollLarge = this.nHeight.fbm(x * 0.0075 + 3.1, z * 0.0075 - 5.4, 3);
+      const rollMed = this.nHeight.fbm(x * 0.022 - 7.3, z * 0.022 + 2.8, 2);
+      const rollFine = this.nHeight.fbm(x * 0.052, z * 0.052, 2);
+      rawHeight = 14.2 + rollLarge * 10.5 + rollMed * 4.2 + rollFine * 1.1;
     } else if (biome === 54 || biome === 56) {
       rawHeight = 16.5 + baseHills * 10.5 + megaRange * 9.0 + detail * 0.6;
     }
@@ -1038,20 +1065,36 @@ export class VoxelWorld {
     let minH = surfaceY;
     let maxH = surfaceY;
     let hasBadSlopeBiome = false;
+    let touchesOnlyPlains = biome === 68;
     for (const sp of samples) {
       if (sp.surfaceY < minH) minH = sp.surfaceY;
       if (sp.surfaceY > maxH) maxH = sp.surfaceY;
       if (PEAK_BIOME_SET.has(sp.biome) || OCEAN_BIOME_SET.has(sp.biome) || VOLCANIC_BIOME_SET.has(sp.biome)) {
         hasBadSlopeBiome = true;
       }
+      if (sp.biome === 68) touchesOnlyPlains = true;
     }
     const slope = maxH - minH;
+
+    // Also reject if the settlement outer footprint (radius ~36) touches Only Plains
+    if (!touchesOnlyPlains) {
+      const outerR = 36;
+      if (
+        this.sampleRawClimate(centerX - outerR, centerZ).biome === 68 ||
+        this.sampleRawClimate(centerX + outerR, centerZ).biome === 68 ||
+        this.sampleRawClimate(centerX, centerZ - outerR).biome === 68 ||
+        this.sampleRawClimate(centerX, centerZ + outerR).biome === 68
+      ) {
+        touchesOnlyPlains = true;
+      }
+    }
 
     // Pick a level elevation high enough that surrounding hills won't bury the village
     const baseY = Math.max(WATER_Y + 1, Math.min(WORLD_Y - 26, maxH));
     if (
-      !isOriginRegion &&
-      (surfaceY < WATER_Y || surfaceY >= WORLD_Y - 24 || VOLCANIC_BIOME_SET.has(biome) || OCEAN_BIOME_SET.has(biome))
+      touchesOnlyPlains ||
+      (!isOriginRegion &&
+        (surfaceY < WATER_Y || surfaceY >= WORLD_Y - 24 || VOLCANIC_BIOME_SET.has(biome) || OCEAN_BIOME_SET.has(biome)))
     ) {
       return null;
     }
@@ -1586,6 +1629,14 @@ export class VoxelWorld {
             } else {
               block = this.pickUndergroundBlock(x, y, z, biome);
             }
+          } else if (biome === 68) {
+            if (y === surfaceY) {
+              block = BlockId.GRASS;
+            } else if (y >= surfaceY - 3) {
+              block = BlockId.DIRT;
+            } else {
+              block = this.pickUndergroundBlock(x, y, z, biome);
+            }
           } else {
             if (y === surfaceY) {
               block = surfaceY <= WATER_Y + 1 ? BlockId.SAND : BlockId.GRASS;
@@ -1653,7 +1704,7 @@ export class VoxelWorld {
           continue;
         }
 
-        if (surfaceY < WATER_Y) {
+        if (biome !== 68 && surfaceY < WATER_Y) {
           for (let y = surfaceY + 1; y <= WATER_Y; y++) {
             if ((biome === 7 || biome === 61 || biome === 21 || biome === 22) && y === WATER_Y) {
               data[this.localIdx(lx, y, lz)] = BlockId.ICE;
@@ -1731,7 +1782,7 @@ export class VoxelWorld {
 
         const density = this.nTree.value2D(tx * 0.17, tz * 0.17);
         const { biome, surfaceY } = this.getColumnProfile(tx, tz);
-        if (surfaceY >= WORLD_Y - 22) continue;
+        if (biome === 68 || surfaceY >= WORLD_Y - 22) continue;
 
         // Ice Spikes (21): towering glacier ice spires
         if (biome === 21) {
@@ -2118,7 +2169,8 @@ export class VoxelWorld {
 
     // 5. Ruined Portals in Overworld (obsidian + crying obsidian arch + magma + loot chest)
     const rpRoll = this.nTree.hash(cx * 71 + 17, cz * 43 - 19);
-    if (!stampedSettlement && (Math.abs(cx) > 1 || Math.abs(cz) > 1) && rpRoll > 0.972) {
+    const chunkCenterBiome = this.sampleRawClimate(startX + 8, startZ + 8).biome;
+    if (!stampedSettlement && chunkCenterBiome !== 68 && (Math.abs(cx) > 1 || Math.abs(cz) > 1) && rpRoll > 0.972) {
       const rx = 6;
       const rz = 7;
       let groundY = -1;
@@ -2998,6 +3050,7 @@ export class VoxelWorld {
     const centerX = startX + 8;
     const centerZ = startZ + 8;
     const { biome, surfaceY } = this.getColumnProfile(centerX, centerZ);
+    if (biome === 68) return;
     const isSwamp = biome === 5;
     if ((!isSwamp && surfaceY <= WATER_Y) || surfaceY >= WORLD_Y - 22) return;
 

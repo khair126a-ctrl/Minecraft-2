@@ -8,6 +8,7 @@ import {
   BuilderClipboard,
   BuilderGizmoMode,
   BuilderGizmoTarget,
+  BuilderInputMode,
   BuilderPaletteEntry,
   BuilderSnapshot,
   BuilderTool,
@@ -58,6 +59,7 @@ export class BuilderController {
 
   public open = false;
   public freeCam = true;
+  public inputMode: BuilderInputMode = 'look';
   public flySpeed = 14;
   public tool: BuilderTool = 'brush';
   public brushShape: BrushShape = 'sphere';
@@ -90,6 +92,8 @@ export class BuilderController {
 
   private undoStack: BuilderChange[][] = [];
   private redoStack: BuilderChange[][] = [];
+  private activeStrokeBatch: Map<string, BuilderChange> | null = null;
+  private lastStrokePosKey = '';
   private toast: string | null = null;
   private toastTimer = 0;
 
@@ -354,6 +358,117 @@ export class BuilderController {
       }
     }
     return null;
+  }
+
+  public raycastFromClient(clientX: number, clientY: number): Vec3Int | null {
+    const rect = this.host.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+    const origin = this.host.camera.position;
+    _tmpVec.set(ndcX, ndcY, 0.5).unproject(this.host.camera).sub(origin).normalize();
+    const dx = _tmpVec.x;
+    const dy = _tmpVec.y;
+    const dz = _tmpVec.z;
+    const step = 0.28;
+    const maxY = this.host.getWorldYMax();
+    for (let t = 0.6; t <= MAX_RAY_DIST; t += step) {
+      const bx = Math.floor(origin.x + dx * t);
+      const by = Math.floor(origin.y + dy * t);
+      const bz = Math.floor(origin.z + dz * t);
+      if (by < 0 || by >= maxY) continue;
+      const b = this.host.getBlock(bx, by, bz);
+      if (b !== BlockId.AIR && b !== BlockId.WATER) {
+        return { x: bx, y: by, z: bz };
+      }
+    }
+    return null;
+  }
+
+  public beginStroke(): void {
+    this.activeStrokeBatch = new Map<string, BuilderChange>();
+    this.lastStrokePosKey = '';
+  }
+
+  public strokeAtClient(clientX: number, clientY: number): boolean {
+    if (!this.open || this.isGizmoActive()) return false;
+    const hit = this.raycastFromClient(clientX, clientY);
+    if (!hit) return false;
+    this.hitPos = hit;
+    const posKey = `${hit.x},${hit.y},${hit.z}`;
+    if (posKey === this.lastStrokePosKey) return false;
+    this.lastStrokePosKey = posKey;
+
+    if (!this.activeStrokeBatch) {
+      this.activeStrokeBatch = new Map<string, BuilderChange>();
+    }
+    const batch = this.activeStrokeBatch;
+    const beforeSize = batch.size;
+
+    if (this.tool === 'brush') {
+      this.fillBrushIntoBatch(batch, hit.x, hit.y, hit.z, false);
+    } else if (this.tool === 'paint') {
+      this.fillPaintIntoBatch(batch, hit.x, hit.y, hit.z);
+    } else if (this.tool === 'smooth') {
+      this.fillSmoothIntoBatch(batch, hit.x, hit.y, hit.z);
+    } else if (this.tool === 'raise') {
+      this.fillRaiseLowerIntoBatch(batch, hit.x, hit.y, hit.z, this.brushStrength);
+    } else if (this.tool === 'lower') {
+      this.fillRaiseLowerIntoBatch(batch, hit.x, hit.y, hit.z, -this.brushStrength);
+    } else if (this.tool === 'line') {
+      if (!this.lineA) {
+        this.lineA = hit;
+        this.showToast(`Line A set (${hit.x}, ${hit.y}, ${hit.z})`);
+      } else {
+        this.lineB = hit;
+        this.commitLine();
+      }
+      this.lastStrokePosKey = posKey;
+      return true;
+    } else if (this.tool === 'select') {
+      if (!this.pos1) {
+        this.pos1 = hit;
+        this.showToast(`Pos1 set (${hit.x}, ${hit.y}, ${hit.z})`);
+      } else {
+        this.pos2 = hit;
+        this.showToast(`Pos2 set (${hit.x}, ${hit.y}, ${hit.z})`);
+      }
+      this.syncGizmoAttachment();
+      this.emit();
+      return true;
+    } else if (this.tool === 'paste') {
+      if (this.clipboard) {
+        this.pasteAnchor = hit;
+        this.stampPaste();
+      }
+      return true;
+    }
+
+    if (batch.size > beforeSize) {
+      let idx = 0;
+      for (const c of batch.values()) {
+        if (idx++ < beforeSize) continue;
+        if (c.y < 0 || c.y >= this.host.getWorldYMax()) continue;
+        this.host.setBlock(c.x, c.y, c.z, c.newId, true);
+        this.host.setModBlock(c.x, c.y, c.z, c.newMod);
+      }
+      this.host.flushDirtyChunks();
+    }
+    return true;
+  }
+
+  public endStroke(): void {
+    const batch = this.activeStrokeBatch;
+    this.activeStrokeBatch = null;
+    this.lastStrokePosKey = '';
+    if (batch && batch.size > 0) {
+      const changes = Array.from(batch.values());
+      this.undoStack.push(changes);
+      if (this.undoStack.length > MAX_UNDO) this.undoStack.shift();
+      this.redoStack = [];
+      this.showToast(`Stroke: ${changes.length} blocks (Undo to erase)`, 1.8);
+      this.emit();
+    }
   }
 
   public getActiveCursorBlock(): Vec3Int {
@@ -872,9 +987,14 @@ export class BuilderController {
     return !hollow || d >= r - 0.65;
   }
 
-  public applyBrushAt(cx: number, cy: number, cz: number, erase = false): void {
+  private fillBrushIntoBatch(
+    batch: Map<string, BuilderChange>,
+    cx: number,
+    cy: number,
+    cz: number,
+    erase = false
+  ): void {
     const r = Math.max(1, Math.min(12, Math.round(this.brushRadius)));
-    const batch = new Map<string, BuilderChange>();
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
         for (let dz = -r; dz <= r; dz++) {
@@ -899,13 +1019,22 @@ export class BuilderController {
         }
       }
     }
+  }
+
+  public applyBrushAt(cx: number, cy: number, cz: number, erase = false): void {
+    const batch = new Map<string, BuilderChange>();
+    this.fillBrushIntoBatch(batch, cx, cy, cz, erase);
     const count = this.applyChanges(Array.from(batch.values()));
     this.showToast(erase ? `Erased ${count} blocks` : `Built ${count} blocks`);
   }
 
-  public applyPaintAt(cx: number, cy: number, cz: number): void {
+  private fillPaintIntoBatch(
+    batch: Map<string, BuilderChange>,
+    cx: number,
+    cy: number,
+    cz: number
+  ): void {
     const r = Math.max(1, Math.min(12, Math.round(this.brushRadius)));
-    const batch = new Map<string, BuilderChange>();
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
         for (let dz = -r; dz <= r; dz++) {
@@ -930,6 +1059,11 @@ export class BuilderController {
         }
       }
     }
+  }
+
+  public applyPaintAt(cx: number, cy: number, cz: number): void {
+    const batch = new Map<string, BuilderChange>();
+    this.fillPaintIntoBatch(batch, cx, cy, cz);
     const count = this.applyChanges(Array.from(batch.values()));
     this.showToast(`Painted ${count} blocks`);
   }
@@ -944,7 +1078,12 @@ export class BuilderController {
     return hintY;
   }
 
-  public applySmoothAt(cx: number, cy: number, cz: number): void {
+  private fillSmoothIntoBatch(
+    batch: Map<string, BuilderChange>,
+    cx: number,
+    cy: number,
+    cz: number
+  ): void {
     const r = Math.max(1, Math.min(10, Math.round(this.brushRadius)));
     const heights = new Map<string, number>();
     const mats = new Map<string, { id: BlockId; mod?: ItemId }>();
@@ -960,7 +1099,6 @@ export class BuilderController {
         });
       }
     }
-    const batch = new Map<string, BuilderChange>();
     for (let dx = -r; dx <= r; dx++) {
       for (let dz = -r; dz <= r; dz++) {
         if (Math.hypot(dx, dz) > r + 0.2) continue;
@@ -992,13 +1130,23 @@ export class BuilderController {
         }
       }
     }
+  }
+
+  public applySmoothAt(cx: number, cy: number, cz: number): void {
+    const batch = new Map<string, BuilderChange>();
+    this.fillSmoothIntoBatch(batch, cx, cy, cz);
     const count = this.applyChanges(Array.from(batch.values()));
     this.showToast(`Smoothed terrain (${count} changes)`);
   }
 
-  public applyRaiseLowerAt(cx: number, cy: number, cz: number, deltaY: number): void {
+  private fillRaiseLowerIntoBatch(
+    batch: Map<string, BuilderChange>,
+    cx: number,
+    cy: number,
+    cz: number,
+    deltaY: number
+  ): void {
     const r = Math.max(1, Math.min(10, Math.round(this.brushRadius)));
-    const batch = new Map<string, BuilderChange>();
     for (let dx = -r; dx <= r; dx++) {
       for (let dz = -r; dz <= r; dz++) {
         const d = Math.hypot(dx, dz);
@@ -1022,6 +1170,11 @@ export class BuilderController {
         }
       }
     }
+  }
+
+  public applyRaiseLowerAt(cx: number, cy: number, cz: number, deltaY: number): void {
+    const batch = new Map<string, BuilderChange>();
+    this.fillRaiseLowerIntoBatch(batch, cx, cy, cz, deltaY);
     const count = this.applyChanges(Array.from(batch.values()));
     this.showToast(`${deltaY > 0 ? 'Raised' : 'Lowered'} terrain (${count} changes)`);
   }
@@ -1337,6 +1490,17 @@ export class BuilderController {
     this.emit();
   }
 
+  public setInputMode(mode: BuilderInputMode): void {
+    this.inputMode = mode;
+    this.showToast(
+      mode === 'draw'
+        ? 'Draw Mode: drag finger on screen to build/paint'
+        : 'Look Mode: drag screen to look around',
+      1.8
+    );
+    this.emit();
+  }
+
   public setFlySpeed(speed: number): void {
     this.flySpeed = Math.max(2, Math.min(48, speed));
     this.emit();
@@ -1443,6 +1607,7 @@ export class BuilderController {
     this.listener({
       open: this.open,
       freeCam: this.freeCam,
+      inputMode: this.inputMode,
       flySpeed: this.flySpeed,
       tool: this.tool,
       brushShape: this.brushShape,

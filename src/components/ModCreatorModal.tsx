@@ -1204,9 +1204,9 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
           {selectedMod && !creatingMod && (
             <button
               type="button"
-              onClick={() => {
-                downloadModPackFile(selectedMod);
-                flash(`Exported "${selectedMod.name}.m2mod"`);
+              onClick={async () => {
+                const res = await downloadModPackFile(selectedMod);
+                flash(res.message);
               }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer whitespace-nowrap shrink-0"
             >
@@ -2747,7 +2747,10 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() => downloadDimensionFile(dim)}
+                                      onClick={async () => {
+                                        const res = await downloadDimensionFile(dim);
+                                        flash(res.message);
+                                      }}
                                       className="p-1.5 rounded text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
                                       title="Export .m2dim file"
                                     >
@@ -3727,7 +3730,10 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
                               </button>
                               <button
                                 type="button"
-                                onClick={() => downloadMobFile(mb)}
+                                onClick={async () => {
+                                  const res = await downloadMobFile(mb);
+                                  flash(res.message);
+                                }}
                                 className="p-1.5 rounded text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
                                 title="Export .m2mob"
                               >
@@ -4045,9 +4051,9 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            downloadModPackFile(selectedMod);
-                            flash(`Exported "${selectedMod.name}.m2mod"`);
+                          onClick={async () => {
+                            const res = await downloadModPackFile(selectedMod);
+                            flash(res.message);
                           }}
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer"
                         >

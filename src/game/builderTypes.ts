@@ -22,6 +22,7 @@ export type BuilderGizmoTarget =
   | 'paste'
   | 'symmetry';
 export type BuilderGizmoMode = 'translate' | 'rotate';
+export type BuilderInputMode = 'look' | 'draw';
 
 export interface Vec3Int {
   x: number;
@@ -69,6 +70,7 @@ export interface BuilderChange {
 export interface BuilderSnapshot {
   open: boolean;
   freeCam: boolean;
+  inputMode: BuilderInputMode;
   flySpeed: number;
   tool: BuilderTool;
   brushShape: BrushShape;

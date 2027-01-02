@@ -685,6 +685,7 @@ function GameShell() {
               onClose: () => engineRef.current?.setBuilderOpen(false),
               onSetTool: (tool) => engineRef.current?.builder.setTool(tool),
               onSetFreeCam: (a) => engineRef.current?.builder.setFreeCam(a),
+              onSetInputMode: (mode) => engineRef.current?.builder.setInputMode(mode),
               onSetFlySpeed: (s) => engineRef.current?.builder.setFlySpeed(s),
               onSetBrushShape: (sh) => engineRef.current?.builder.setBrushShape(sh),
               onSetBrushRadius: (r) => engineRef.current?.builder.setBrushRadius(r),
@@ -741,6 +742,8 @@ function GameShell() {
               onRedo: () => engineRef.current?.builder.redo(),
               onTeleportPlayerHere: () => engineRef.current?.builder.teleportPlayerHere(),
               onFreeCamMove: (fwd, right, up) => engineRef.current?.setBuilderFreeCamMove(fwd, right, up),
+              onJoyMove: (fwd, right) => engineRef.current?.setBuilderJoyMove(fwd, right),
+              onVertMove: (up) => engineRef.current?.setBuilderVertMove(up),
             } satisfies BuilderStudioActions}
           />
         )}

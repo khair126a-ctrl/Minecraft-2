@@ -140,6 +140,21 @@ export enum BlockId {
   REDSTONE_LAMP = 129,
   REDSTONE_LAMP_ON = 130,
   PISTON = 131,
+  // Builder & Functional Blocks Update
+  BOUNCE_PAD = 132,
+  SPEED_PATH = 133,
+  CONCRETE_WHITE = 134,
+  CONCRETE_RED = 135,
+  CONCRETE_BLUE = 136,
+  CONCRETE_YELLOW = 137,
+  CONCRETE_GREEN = 138,
+  CONCRETE_BLACK = 139,
+  POLISHED_DEEPSLATE = 140,
+  CALCITE = 141,
+  TUFF = 142,
+  COPPER_GRATE = 143,
+  NEON_LAMP_CYAN = 144,
+  NEON_LAMP_MAGENTA = 145,
 }
 
 export type BiomeType =
@@ -210,7 +225,8 @@ export type BiomeType =
   | 'Prismarine Reef'
   | 'Shattered Cliffs'
   | 'Granite Highlands'
-  | 'Skyline Ridge';
+  | 'Skyline Ridge'
+  | 'Only Plains';
 
 export const ALL_BIOMES: BiomeType[] = [
   'Azure Plains',
@@ -281,6 +297,7 @@ export const ALL_BIOMES: BiomeType[] = [
   'Shattered Cliffs',
   'Granite Highlands',
   'Skyline Ridge',
+  'Only Plains',
 ];
 
 export type ArmorSlotKind = 'helmet' | 'chestplate' | 'leggings' | 'boots';
@@ -574,6 +591,24 @@ export type ItemId =
   | 'potion_fire_res'
   | 'potion_jump'
   | 'potion_regen'
+  // Builder & Functional Blocks / Items Update
+  | 'bounce_pad'
+  | 'speed_path'
+  | 'concrete_white'
+  | 'concrete_red'
+  | 'concrete_blue'
+  | 'concrete_yellow'
+  | 'concrete_green'
+  | 'concrete_black'
+  | 'polished_deepslate'
+  | 'calcite'
+  | 'tuff'
+  | 'copper_grate'
+  | 'neon_lamp_cyan'
+  | 'neon_lamp_magenta'
+  | 'emerald_apple'
+  | 'swift_charm'
+  | 'sky_feather'
   | (string & {});
 
 export type ToolKind = 'axe' | 'pickaxe' | 'shovel' | 'sword' | 'none';
@@ -1380,6 +1415,20 @@ export const BLOCK_DEFS: Record<BlockId, BlockDefinition> = {
   [BlockId.REDSTONE_LAMP]: { id: BlockId.REDSTONE_LAMP, name: 'Redstone Lamp', solid: true, transparent: false, liquid: false, hardness: 0.9, preferredTool: 'none', dropItem: 'redstone_lamp', dropCount: 1, particleColor: '#92400E' },
   [BlockId.REDSTONE_LAMP_ON]: { id: BlockId.REDSTONE_LAMP_ON, name: 'Lit Redstone Lamp', solid: true, transparent: false, liquid: false, hardness: 0.9, preferredTool: 'none', dropItem: 'redstone_lamp', dropCount: 1, particleColor: '#FDE047', emissive: true },
   [BlockId.PISTON]: { id: BlockId.PISTON, name: 'Piston', solid: true, transparent: false, liquid: false, hardness: 1.8, preferredTool: 'pickaxe', dropItem: 'piston', dropCount: 1, particleColor: '#9CA3AF' },
+  [BlockId.BOUNCE_PAD]: { id: BlockId.BOUNCE_PAD, name: 'Bounce Pad', solid: true, transparent: false, liquid: false, hardness: 0.6, preferredTool: 'none', dropItem: 'bounce_pad', dropCount: 1, particleColor: '#4ADE80', emissive: true },
+  [BlockId.SPEED_PATH]: { id: BlockId.SPEED_PATH, name: 'Speed Path', solid: true, transparent: false, liquid: false, hardness: 1.1, preferredTool: 'pickaxe', dropItem: 'speed_path', dropCount: 1, particleColor: '#22D3EE', emissive: true },
+  [BlockId.CONCRETE_WHITE]: { id: BlockId.CONCRETE_WHITE, name: 'White Concrete', solid: true, transparent: false, liquid: false, hardness: 1.4, preferredTool: 'pickaxe', dropItem: 'concrete_white', dropCount: 1, particleColor: '#E5E7EB' },
+  [BlockId.CONCRETE_RED]: { id: BlockId.CONCRETE_RED, name: 'Red Concrete', solid: true, transparent: false, liquid: false, hardness: 1.4, preferredTool: 'pickaxe', dropItem: 'concrete_red', dropCount: 1, particleColor: '#DC2626' },
+  [BlockId.CONCRETE_BLUE]: { id: BlockId.CONCRETE_BLUE, name: 'Blue Concrete', solid: true, transparent: false, liquid: false, hardness: 1.4, preferredTool: 'pickaxe', dropItem: 'concrete_blue', dropCount: 1, particleColor: '#2563EB' },
+  [BlockId.CONCRETE_YELLOW]: { id: BlockId.CONCRETE_YELLOW, name: 'Yellow Concrete', solid: true, transparent: false, liquid: false, hardness: 1.4, preferredTool: 'pickaxe', dropItem: 'concrete_yellow', dropCount: 1, particleColor: '#EAB308' },
+  [BlockId.CONCRETE_GREEN]: { id: BlockId.CONCRETE_GREEN, name: 'Green Concrete', solid: true, transparent: false, liquid: false, hardness: 1.4, preferredTool: 'pickaxe', dropItem: 'concrete_green', dropCount: 1, particleColor: '#16A34A' },
+  [BlockId.CONCRETE_BLACK]: { id: BlockId.CONCRETE_BLACK, name: 'Black Concrete', solid: true, transparent: false, liquid: false, hardness: 1.4, preferredTool: 'pickaxe', dropItem: 'concrete_black', dropCount: 1, particleColor: '#1F2937' },
+  [BlockId.POLISHED_DEEPSLATE]: { id: BlockId.POLISHED_DEEPSLATE, name: 'Polished Deepslate', solid: true, transparent: false, liquid: false, hardness: 2.2, preferredTool: 'pickaxe', dropItem: 'polished_deepslate', dropCount: 1, particleColor: '#4B5563' },
+  [BlockId.CALCITE]: { id: BlockId.CALCITE, name: 'Calcite', solid: true, transparent: false, liquid: false, hardness: 1.1, preferredTool: 'pickaxe', dropItem: 'calcite', dropCount: 1, particleColor: '#E7E5E0' },
+  [BlockId.TUFF]: { id: BlockId.TUFF, name: 'Tuff', solid: true, transparent: false, liquid: false, hardness: 1.5, preferredTool: 'pickaxe', dropItem: 'tuff', dropCount: 1, particleColor: '#6C6D66' },
+  [BlockId.COPPER_GRATE]: { id: BlockId.COPPER_GRATE, name: 'Copper Grate', solid: true, transparent: false, liquid: false, hardness: 1.8, preferredTool: 'pickaxe', dropItem: 'copper_grate', dropCount: 1, particleColor: '#D97757' },
+  [BlockId.NEON_LAMP_CYAN]: { id: BlockId.NEON_LAMP_CYAN, name: 'Cyan Neon Lamp', solid: true, transparent: false, liquid: false, hardness: 0.9, preferredTool: 'pickaxe', dropItem: 'neon_lamp_cyan', dropCount: 1, particleColor: '#22D3EE', emissive: true },
+  [BlockId.NEON_LAMP_MAGENTA]: { id: BlockId.NEON_LAMP_MAGENTA, name: 'Magenta Neon Lamp', solid: true, transparent: false, liquid: false, hardness: 0.9, preferredTool: 'pickaxe', dropItem: 'neon_lamp_magenta', dropCount: 1, particleColor: '#E879F9', emissive: true },
 };
 
 export const ITEM_DEFS: Record<ItemId, ItemDefinition> = {
@@ -2155,6 +2204,24 @@ export const ITEM_DEFS: Record<ItemId, ItemDefinition> = {
   potion_fire_res: { id: 'potion_fire_res', name: 'Fire Resistance', category: 'food', maxStack: 4, modGlowing: true, accentColor: '#FB923C', description: 'Protects from fire & blaze attacks for 60s.' },
   potion_jump: { id: 'potion_jump', name: 'Potion of Leaping', category: 'food', maxStack: 4, modGlowing: true, accentColor: '#4ADE80', description: 'Boosts jump height significantly for 45s.' },
   potion_regen: { id: 'potion_regen', name: 'Regeneration', category: 'food', maxStack: 4, modGlowing: true, accentColor: '#EC4899', description: 'Steadily regenerates health for 30s.' },
+  // Builder & Functional Blocks / Items Update
+  bounce_pad: { id: 'bounce_pad', name: 'Bounce Pad', category: 'block', maxStack: 64, placeBlock: BlockId.BOUNCE_PAD, accentColor: '#4ADE80', description: 'Step or land on it to launch high into the air with zero fall damage!' },
+  speed_path: { id: 'speed_path', name: 'Speed Path', category: 'block', maxStack: 64, placeBlock: BlockId.SPEED_PATH, accentColor: '#22D3EE', description: 'High-speed glowing walkway that boosts movement speed by +65%.' },
+  concrete_white: { id: 'concrete_white', name: 'White Concrete', category: 'block', maxStack: 64, placeBlock: BlockId.CONCRETE_WHITE, accentColor: '#E5E7EB', description: 'Clean bright matte architectural concrete.' },
+  concrete_red: { id: 'concrete_red', name: 'Red Concrete', category: 'block', maxStack: 64, placeBlock: BlockId.CONCRETE_RED, accentColor: '#DC2626', description: 'Bold crimson modern building concrete.' },
+  concrete_blue: { id: 'concrete_blue', name: 'Blue Concrete', category: 'block', maxStack: 64, placeBlock: BlockId.CONCRETE_BLUE, accentColor: '#2563EB', description: 'Deep cobalt architectural concrete.' },
+  concrete_yellow: { id: 'concrete_yellow', name: 'Yellow Concrete', category: 'block', maxStack: 64, placeBlock: BlockId.CONCRETE_YELLOW, accentColor: '#EAB308', description: 'Vibrant sun-yellow concrete block.' },
+  concrete_green: { id: 'concrete_green', name: 'Green Concrete', category: 'block', maxStack: 64, placeBlock: BlockId.CONCRETE_GREEN, accentColor: '#16A34A', description: 'Crisp emerald architectural concrete.' },
+  concrete_black: { id: 'concrete_black', name: 'Black Concrete', category: 'block', maxStack: 64, placeBlock: BlockId.CONCRETE_BLACK, accentColor: '#1F2937', description: 'Sleek charcoal-black modern concrete.' },
+  polished_deepslate: { id: 'polished_deepslate', name: 'Polished Deepslate', category: 'block', maxStack: 64, placeBlock: BlockId.POLISHED_DEEPSLATE, accentColor: '#4B5563', description: 'Beveled dark slate masonry tile.' },
+  calcite: { id: 'calcite', name: 'Calcite', category: 'block', maxStack: 64, placeBlock: BlockId.CALCITE, accentColor: '#E7E5E0', description: 'Smooth pearly white veined limestone.' },
+  tuff: { id: 'tuff', name: 'Tuff', category: 'block', maxStack: 64, placeBlock: BlockId.TUFF, accentColor: '#6C6D66', description: 'Earthy volcanic stone ideal for walls and paths.' },
+  copper_grate: { id: 'copper_grate', name: 'Copper Grate', category: 'block', maxStack: 64, placeBlock: BlockId.COPPER_GRATE, accentColor: '#D97757', description: 'Industrial latticework block forged from copper.' },
+  neon_lamp_cyan: { id: 'neon_lamp_cyan', name: 'Cyan Neon Lamp', category: 'block', maxStack: 64, placeBlock: BlockId.NEON_LAMP_CYAN, modGlowing: true, accentColor: '#22D3EE', description: 'Radiant cyan studio light block.' },
+  neon_lamp_magenta: { id: 'neon_lamp_magenta', name: 'Magenta Neon Lamp', category: 'block', maxStack: 64, placeBlock: BlockId.NEON_LAMP_MAGENTA, modGlowing: true, accentColor: '#E879F9', description: 'Vibrant magenta studio light block.' },
+  emerald_apple: { id: 'emerald_apple', name: 'Emerald Apple', category: 'food', maxStack: 16, modHunger: 8, modHealth: 12, modGlowing: true, accentColor: '#10B981', description: 'Restores HP & Hunger and grants Speed + Jump Boost for 25s!' },
+  swift_charm: { id: 'swift_charm', name: 'Swiftness Charm', category: 'food', maxStack: 8, modHunger: 4, modHealth: 6, modGlowing: true, accentColor: '#38BDF8', description: 'Grants Speed + Regeneration for 45s when used.' },
+  sky_feather: { id: 'sky_feather', name: 'Sky Feather', category: 'food', maxStack: 16, modHunger: 2, modHealth: 4, modGlowing: true, accentColor: '#A78BFA', description: 'Grants Super Leap + launches you upward!' },
 };
 
 export const ALL_ITEM_IDS = Object.keys(ITEM_DEFS) as ItemId[];
@@ -2636,6 +2703,13 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'wooden_hoe_craft', name: 'Wooden Hoe', output: { itemId: 'wooden_hoe', count: 1 }, shapeless: false, requiresTable: true, pattern: ['oak_planks','oak_planks',null,null,'stick',null,null,'stick',null], hint: 'Table: 2 Planks + 2 Sticks' },
   { id: 'glass_bottle_craft', name: 'Glass Bottle (x3)', output: { itemId: 'glass_bottle', count: 3 }, shapeless: false, requiresTable: true, pattern: ['glass',null,'glass',null,'glass',null,null,null,null], hint: 'Table: 3 Glass' },
   { id: 'wheat_seeds_craft', name: 'Wheat Seeds (x2)', output: { itemId: 'wheat_seeds', count: 2 }, shapeless: true, requiresTable: false, pattern: ['wheat'], hint: '1 Wheat' },
+  { id: 'bounce_pad_craft', name: 'Bounce Pad (x2)', output: { itemId: 'bounce_pad', count: 2 }, shapeless: true, requiresTable: false, pattern: ['emerald', 'oak_planks'], hint: 'Emerald + Oak Planks' },
+  { id: 'speed_path_craft', name: 'Speed Path (x4)', output: { itemId: 'speed_path', count: 4 }, shapeless: true, requiresTable: false, pattern: ['smooth_stone', 'redstone'], hint: 'Smooth Stone + Redstone' },
+  { id: 'polished_deepslate_craft', name: 'Polished Deepslate (x4)', output: { itemId: 'polished_deepslate', count: 4 }, shapeless: false, requiresTable: false, pattern: ['deepslate', 'deepslate', 'deepslate', 'deepslate'], hint: '2x2 Deepslate' },
+  { id: 'copper_grate_craft', name: 'Copper Grate (x4)', output: { itemId: 'copper_grate', count: 4 }, shapeless: false, requiresTable: false, pattern: ['copper_block', 'copper_block', 'copper_block', 'copper_block'], hint: '2x2 Copper Blocks' },
+  { id: 'neon_lamp_cyan_craft', name: 'Cyan Neon Lamp (x2)', output: { itemId: 'neon_lamp_cyan', count: 2 }, shapeless: true, requiresTable: false, pattern: ['glowstone', 'diamond'], hint: 'Glowstone + Diamond' },
+  { id: 'neon_lamp_magenta_craft', name: 'Magenta Neon Lamp (x2)', output: { itemId: 'neon_lamp_magenta', count: 2 }, shapeless: true, requiresTable: false, pattern: ['glowstone', 'amethyst_shard'], hint: 'Glowstone + Amethyst' },
+  { id: 'emerald_apple_craft', name: 'Emerald Apple', output: { itemId: 'emerald_apple', count: 1 }, shapeless: true, requiresTable: false, pattern: ['apple', 'emerald'], hint: 'Apple + Emerald' },
 ];
 
 export const SHELTER_BLOCK_IDS = new Set<BlockId>([
@@ -2711,4 +2785,18 @@ export const SHELTER_BLOCK_IDS = new Set<BlockId>([
   BlockId.REDSTONE_LAMP,
   BlockId.REDSTONE_LAMP_ON,
   BlockId.PISTON,
+  BlockId.BOUNCE_PAD,
+  BlockId.SPEED_PATH,
+  BlockId.CONCRETE_WHITE,
+  BlockId.CONCRETE_RED,
+  BlockId.CONCRETE_BLUE,
+  BlockId.CONCRETE_YELLOW,
+  BlockId.CONCRETE_GREEN,
+  BlockId.CONCRETE_BLACK,
+  BlockId.POLISHED_DEEPSLATE,
+  BlockId.CALCITE,
+  BlockId.TUFF,
+  BlockId.COPPER_GRATE,
+  BlockId.NEON_LAMP_CYAN,
+  BlockId.NEON_LAMP_MAGENTA,
 ]);

@@ -176,6 +176,23 @@ export enum TileIndex {
   REDSTONE_LAMP_ON = 152,
   PISTON_SIDE = 153,
   PISTON_TOP = 154,
+  // Builder & Functional Blocks Update (155..169)
+  BOUNCE_PAD_TOP = 155,
+  BOUNCE_PAD_SIDE = 156,
+  SPEED_PATH_TOP = 157,
+  SPEED_PATH_SIDE = 158,
+  CONCRETE_WHITE = 159,
+  CONCRETE_RED = 160,
+  CONCRETE_BLUE = 161,
+  CONCRETE_YELLOW = 162,
+  CONCRETE_GREEN = 163,
+  CONCRETE_BLACK = 164,
+  POLISHED_DEEPSLATE = 165,
+  CALCITE = 166,
+  TUFF = 167,
+  COPPER_GRATE = 168,
+  NEON_LAMP_CYAN = 169,
+  NEON_LAMP_MAGENTA = 170,
 }
 
 export type FaceDir = 'top' | 'bottom' | 'side';
@@ -393,6 +410,22 @@ export function getBlockTile(blockId: BlockId, face: FaceDir): TileIndex {
     case BlockId.REDSTONE_LAMP_ON: return TileIndex.REDSTONE_LAMP_ON;
     case BlockId.PISTON:
       return face === 'top' ? TileIndex.PISTON_TOP : TileIndex.PISTON_SIDE;
+    case BlockId.BOUNCE_PAD:
+      return face === 'top' ? TileIndex.BOUNCE_PAD_TOP : TileIndex.BOUNCE_PAD_SIDE;
+    case BlockId.SPEED_PATH:
+      return face === 'top' ? TileIndex.SPEED_PATH_TOP : TileIndex.SPEED_PATH_SIDE;
+    case BlockId.CONCRETE_WHITE: return TileIndex.CONCRETE_WHITE;
+    case BlockId.CONCRETE_RED: return TileIndex.CONCRETE_RED;
+    case BlockId.CONCRETE_BLUE: return TileIndex.CONCRETE_BLUE;
+    case BlockId.CONCRETE_YELLOW: return TileIndex.CONCRETE_YELLOW;
+    case BlockId.CONCRETE_GREEN: return TileIndex.CONCRETE_GREEN;
+    case BlockId.CONCRETE_BLACK: return TileIndex.CONCRETE_BLACK;
+    case BlockId.POLISHED_DEEPSLATE: return TileIndex.POLISHED_DEEPSLATE;
+    case BlockId.CALCITE: return TileIndex.CALCITE;
+    case BlockId.TUFF: return TileIndex.TUFF;
+    case BlockId.COPPER_GRATE: return TileIndex.COPPER_GRATE;
+    case BlockId.NEON_LAMP_CYAN: return TileIndex.NEON_LAMP_CYAN;
+    case BlockId.NEON_LAMP_MAGENTA: return TileIndex.NEON_LAMP_MAGENTA;
     default:
       return TileIndex.STONE;
   }
@@ -2919,6 +2952,111 @@ export function buildAtlasCanvas(): HTMLCanvasElement {
     return y % 3 === 0 ? '#A97843' : '#C2935B';
   });
 
+  // Bounce Pad Top (springy emerald pad with upward chevron ring)
+  drawTilePixels(ctx, TileIndex.BOUNCE_PAD_TOP, (x, y) => {
+    if (x === 0 || x === 15 || y === 0 || y === 15) return '#065F46';
+    if (x === 1 || x === 14 || y === 1 || y === 14) return '#10B981';
+    const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
+    if (d < 2.2) return '#DCFCE7';
+    if (d >= 3.2 && d <= 4.6) return '#86EFAC';
+    return hash2D(x, y, 101) > 0.45 ? '#22C55E' : '#16A34A';
+  });
+
+  // Bounce Pad Side (metallic base + lime spring cushion top)
+  drawTilePixels(ctx, TileIndex.BOUNCE_PAD_SIDE, (x, y) => {
+    if (y <= 3) return x % 2 === 0 ? '#4ADE80' : '#22C55E';
+    if (y === 4 || y === 5) return '#065F46';
+    if (y >= 6 && y <= 11 && (x === 3 || x === 4 || x === 11 || x === 12)) return y % 2 === 0 ? '#A7F3D0' : '#10B981';
+    if (x === 0 || x === 15 || y === 15) return '#1E293B';
+    return hash2D(x, y, 102) > 0.5 ? '#334155' : '#475569';
+  });
+
+  // Speed Path Top (dark slate lane with glowing cyan forward chevrons)
+  drawTilePixels(ctx, TileIndex.SPEED_PATH_TOP, (x, y) => {
+    if (x === 0 || x === 15) return '#0891B2';
+    if (x === 1 || x === 14) return '#22D3EE';
+    const dist = Math.abs(x - 7.5);
+    const chev = (y + Math.floor(dist)) % 6;
+    if (chev === 0 || chev === 1) return '#67E8F9';
+    return hash2D(x, y, 103) > 0.5 ? '#1E293B' : '#0F172A';
+  });
+
+  // Speed Path Side
+  drawTilePixels(ctx, TileIndex.SPEED_PATH_SIDE, (x, y) => {
+    if (y <= 2) return '#22D3EE';
+    if (y === 3) return '#0891B2';
+    if (y === 8 && x % 3 !== 0) return '#38BDF8';
+    if (x === 0 || x === 15 || y === 15) return '#0F172A';
+    return hash2D(x, y, 104) > 0.5 ? '#334155' : '#1E293B';
+  });
+
+  // Vibrant Concrete Blocks (matte architectural grain)
+  const drawConcrete = (tile: TileIndex, a: string, b: string, c: string, seed: number) => {
+    drawTilePixels(ctx, tile, (x, y) => {
+      const h = hash2D(x, y, seed);
+      if (h > 0.72) return a;
+      if (h < 0.24) return c;
+      return b;
+    });
+  };
+  drawConcrete(TileIndex.CONCRETE_WHITE, '#F3F4F6', '#E5E7EB', '#D1D5DB', 105);
+  drawConcrete(TileIndex.CONCRETE_RED, '#EF4444', '#DC2626', '#B91C1C', 106);
+  drawConcrete(TileIndex.CONCRETE_BLUE, '#3B82F6', '#2563EB', '#1D4ED8', 107);
+  drawConcrete(TileIndex.CONCRETE_YELLOW, '#FACC15', '#EAB308', '#CA8A04', 108);
+  drawConcrete(TileIndex.CONCRETE_GREEN, '#22C55E', '#16A34A', '#15803D', 109);
+  drawConcrete(TileIndex.CONCRETE_BLACK, '#334155', '#1F2937', '#111827', 110);
+
+  // Polished Deepslate (crisp beveled dark slate masonry)
+  drawTilePixels(ctx, TileIndex.POLISHED_DEEPSLATE, (x, y) => {
+    if (x === 0 || y === 0) return '#64748B';
+    if (x === 15 || y === 15) return '#1E293B';
+    if (x === 1 || y === 1) return '#525C68';
+    return hash2D(x, y, 111) > 0.55 ? '#454C56' : '#3A4049';
+  });
+
+  // Calcite (pearly veined limestone)
+  drawTilePixels(ctx, TileIndex.CALCITE, (x, y) => {
+    const vein = Math.abs(Math.sin(x * 0.45 + y * 0.35 + hash2D(x, y, 112) * 0.6));
+    if (vein < 0.14) return '#CBD5E1';
+    if (hash2D(x, y, 113) > 0.65) return '#F8FAFC';
+    return '#EAE7E1';
+  });
+
+  // Tuff (earthy volcanic speckled stone)
+  drawTilePixels(ctx, TileIndex.TUFF, (x, y) => {
+    const h = hash2D(x, y, 114);
+    if (h > 0.8) return '#8B8D84';
+    if (h > 0.45) return '#6C6D66';
+    if (h > 0.18) return '#575852';
+    return '#464742';
+  });
+
+  // Copper Grate (crisp oxidized industrial copper lattice)
+  drawTilePixels(ctx, TileIndex.COPPER_GRATE, (x, y) => {
+    const border = x === 0 || x === 15 || y === 0 || y === 15;
+    const bar = x === 7 || x === 8 || y === 7 || y === 8;
+    const diag = Math.abs((x % 8) - (y % 8)) <= 0 && !border;
+    if (border || bar) return hash2D(x, y, 115) > 0.45 ? '#E07A5F' : '#C86646';
+    if (diag) return '#B4533C';
+    return hash2D(x, y, 116) > 0.5 ? '#264653' : '#1D3540';
+  });
+
+  // Cyan Neon Lamp
+  drawTilePixels(ctx, TileIndex.NEON_LAMP_CYAN, (x, y) => {
+    if (x === 0 || x === 15 || y === 0 || y === 15) return '#0E7490';
+    if (x === 1 || x === 14 || y === 1 || y === 14) return '#06B6D4';
+    if (x >= 4 && x <= 11 && y >= 4 && y <= 11) return '#CFFAFE';
+    return hash2D(x, y, 117) > 0.45 ? '#67E8F9' : '#22D3EE';
+  });
+
+  // Magenta Neon Lamp
+  drawTilePixels(ctx, TileIndex.NEON_LAMP_MAGENTA, (x, y) => {
+    if (x === 0 || x === 15 || y === 0 || y === 15) return '#86198F';
+    if (x === 1 || x === 14 || y === 1 || y === 14) return '#C026D3';
+    if (x >= 4 && x <= 11 && y >= 4 && y <= 11) return '#FAE8FF';
+    return hash2D(x, y, 118) > 0.45 ? '#F0ABFC' : '#E879F9';
+  });
+
   return canvas;
 }
 
@@ -4729,6 +4867,46 @@ export function getItemIconDataUrl(itemId: ItemId): string {
         ctx.fillRect(15, liquid ? 21 : 22, 18, 14);
         ctx.fillStyle = 'rgba(255,255,255,0.6)';
         ctx.fillRect(17, 22, 4, 8);
+        break;
+      }
+      case 'emerald_apple': {
+        ctx.fillStyle = '#5C3A21';
+        ctx.fillRect(22, 8, 4, 8);
+        ctx.fillStyle = '#4ADE80';
+        ctx.fillRect(26, 9, 8, 4);
+        ctx.fillStyle = '#065F46';
+        ctx.fillRect(11, 15, 26, 22);
+        ctx.fillStyle = '#10B981';
+        ctx.fillRect(13, 17, 22, 18);
+        ctx.fillStyle = '#6EE7B7';
+        ctx.fillRect(16, 19, 8, 7);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(17, 20, 4, 3);
+        break;
+      }
+      case 'swift_charm': {
+        ctx.fillStyle = '#0369A1';
+        ctx.fillRect(16, 9, 16, 30);
+        ctx.fillRect(10, 15, 28, 18);
+        ctx.fillStyle = '#38BDF8';
+        ctx.fillRect(14, 13, 20, 22);
+        ctx.fillStyle = '#BAE6FD';
+        ctx.fillRect(18, 15, 10, 10);
+        ctx.fillStyle = '#FACC15';
+        ctx.fillRect(21, 12, 6, 4);
+        ctx.fillRect(18, 22, 12, 4);
+        break;
+      }
+      case 'sky_feather': {
+        ctx.fillStyle = '#5B21B6';
+        ctx.fillRect(28, 8, 10, 12);
+        ctx.fillRect(20, 14, 12, 14);
+        ctx.fillRect(14, 24, 10, 10);
+        ctx.fillStyle = '#A78BFA';
+        ctx.fillRect(26, 10, 9, 10);
+        ctx.fillRect(19, 16, 10, 11);
+        ctx.fillStyle = '#EDE9FE';
+        for (let i = 0; i < 6; i++) ctx.fillRect(12 + i * 4, 34 - i * 4, 3, 3);
         break;
       }
       default: {

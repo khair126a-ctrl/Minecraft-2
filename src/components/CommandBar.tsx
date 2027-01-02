@@ -106,6 +106,7 @@ const BIOME_META: Record<BiomeType, { desc: string; dot: string }> = {
   'Shattered Cliffs': { desc: 'Towering sheer fractured cliff walls', dot: 'bg-[#6B7280]' },
   'Granite Highlands': { desc: 'Massive speckled granite mountains', dot: 'bg-[#A8A29E]' },
   'Skyline Ridge': { desc: 'Highest cloud-piercing peaks', dot: 'bg-[#E2E8F0]' },
+  'Only Plains': { desc: 'Vast empty rolling grass plains (5k–9k wide)', dot: 'bg-[#5B9A47]' },
 };
 
 const TIME_OPTIONS: Array<{

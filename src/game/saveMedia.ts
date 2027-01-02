@@ -175,22 +175,51 @@ export async function shareRenderedVideoFile(
   }
 }
 
-export async function saveBm2FilmFile(
-  jsonText: string,
-  filename: string
-): Promise<{ ok: boolean; message: string }> {
-  const safeName = filename.toLowerCase().endsWith('.bm2') ? filename : `${filename}.bm2`;
-  const blob = new Blob([jsonText], { type: 'application/octet-stream' });
+export interface SaveFileOutcome {
+  ok: boolean;
+  method?: 'native' | 'download';
+  message: string;
+}
+
+/**
+ * Unified saver for ALL exported files (.m2mod, .m2mob, .m2dim, .m2e, .m2s, .bm2, .bbs.json, .png).
+ * Uses chunked AndroidMediaBridge streaming directly into Downloads / Minecraft2 when inside
+ * the APK, and falls back to a safe 15-second Blob download in standard web browsers.
+ */
+export async function saveDeviceFile(
+  data: Blob | string,
+  filename: string,
+  opts?: { mimeType?: string; label?: string; folderLabel?: string }
+): Promise<SaveFileOutcome> {
+  const safeName = filename.trim() || 'minecraft2-export.bin';
+  const mimeType = opts?.mimeType ?? (typeof data === 'string' ? 'application/octet-stream' : data.type || 'application/octet-stream');
+  const label = opts?.label ?? 'file';
+  const folderLabel = opts?.folderLabel ?? 'Downloads / Minecraft2';
+  const blob = typeof data === 'string' ? new Blob([data], { type: mimeType }) : data;
+
   const bridge = getAndroidBridge();
   if (bridge) {
     let token = '';
     try {
-      token = bridge.beginSave(safeName, 'application/octet-stream');
+      token = bridge.beginSave(safeName, mimeType);
       if (token === 'NEED_PERMISSION') {
-        return { ok: false, message: 'Allow storage permission, then tap Save Film again.' };
+        if (typeof bridge.requestStoragePermission === 'function') {
+          try {
+            bridge.requestStoragePermission();
+          } catch {
+            // ignore
+          }
+        }
+        return {
+          ok: false,
+          message: `Allow storage permission, then export ${safeName} again.`,
+        };
       }
       if (!token) {
-        return { ok: false, message: 'Could not open Downloads folder.' };
+        return {
+          ok: false,
+          message: `Could not open ${folderLabel} folder. Please try again.`,
+        };
       }
       const chunkSize = 256 * 1024;
       for (let offset = 0; offset < blob.size; offset += chunkSize) {
@@ -198,14 +227,18 @@ export async function saveBm2FilmFile(
         const b64 = uint8ToBase64(new Uint8Array(buf));
         if (!bridge.appendChunk(token, b64)) {
           bridge.cancelSave(token);
-          return { ok: false, message: 'Failed while writing .bm2 film file.' };
+          return { ok: false, message: `Failed while writing ${safeName}.` };
         }
         await new Promise((r) => window.setTimeout(r, 0));
       }
       if (!bridge.finishSave(token)) {
-        return { ok: false, message: 'Could not finalize .bm2 film file.' };
+        return { ok: false, message: `Could not finalize ${safeName} in ${folderLabel}.` };
       }
-      return { ok: true, message: `Saved ${safeName} → Downloads / Minecraft2!` };
+      return {
+        ok: true,
+        method: 'native',
+        message: `Saved ${safeName} → ${folderLabel}!`,
+      };
     } catch {
       if (token && token !== 'NEED_PERMISSION') {
         try {
@@ -214,10 +247,11 @@ export async function saveBm2FilmFile(
           // ignore
         }
       }
-      return { ok: false, message: 'Error saving .bm2 film file.' };
+      return { ok: false, message: `Error saving ${safeName} to ${folderLabel}.` };
     }
   }
 
+  // Standard web browser download fallback (15s revoke window so slow mobile browsers finish)
   try {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -230,11 +264,43 @@ export async function saveBm2FilmFile(
     window.setTimeout(() => {
       a.remove();
       URL.revokeObjectURL(url);
-    }, 10000);
-    return { ok: true, message: `Saved film: ${safeName}` };
+    }, 15000);
+    return {
+      ok: true,
+      method: 'download',
+      message: `Saved ${label}: ${safeName} (check Downloads)`,
+    };
   } catch {
-    return { ok: false, message: 'Could not download .bm2 film file.' };
+    return { ok: false, message: `Could not download ${safeName}.` };
   }
+}
+
+export async function savePngDataUrlFile(
+  dataUrl: string,
+  filename: string
+): Promise<SaveFileOutcome> {
+  try {
+    const res = await fetch(dataUrl);
+    const blob = await res.blob();
+    return await saveDeviceFile(blob, filename, {
+      mimeType: 'image/png',
+      label: 'snapshot',
+      folderLabel: 'Downloads / Minecraft2',
+    });
+  } catch {
+    return { ok: false, message: 'Could not prepare PNG snapshot.' };
+  }
+}
+
+export async function saveBm2FilmFile(
+  jsonText: string,
+  filename: string
+): Promise<{ ok: boolean; message: string }> {
+  const safeName = filename.toLowerCase().endsWith('.bm2') ? filename : `${filename}.bm2`;
+  return saveDeviceFile(jsonText, safeName, {
+    mimeType: 'application/octet-stream',
+    label: 'film',
+  });
 }
 
 export async function saveM2sSkinFile(
@@ -242,61 +308,10 @@ export async function saveM2sSkinFile(
   filename: string
 ): Promise<{ ok: boolean; message: string }> {
   const safeName = filename.toLowerCase().endsWith('.m2s') ? filename : `${filename}.m2s`;
-  const blob = new Blob([jsonText], { type: 'application/octet-stream' });
-  const bridge = getAndroidBridge();
-  if (bridge) {
-    let token = '';
-    try {
-      token = bridge.beginSave(safeName, 'application/octet-stream');
-      if (token === 'NEED_PERMISSION') {
-        return { ok: false, message: 'Allow storage permission, then tap Export .m2s again.' };
-      }
-      if (!token) {
-        return { ok: false, message: 'Could not open Downloads folder.' };
-      }
-      const chunkSize = 256 * 1024;
-      for (let offset = 0; offset < blob.size; offset += chunkSize) {
-        const buf = await blob.slice(offset, offset + chunkSize).arrayBuffer();
-        const b64 = uint8ToBase64(new Uint8Array(buf));
-        if (!bridge.appendChunk(token, b64)) {
-          bridge.cancelSave(token);
-          return { ok: false, message: 'Failed while writing .m2s skin file.' };
-        }
-        await new Promise((r) => window.setTimeout(r, 0));
-      }
-      if (!bridge.finishSave(token)) {
-        return { ok: false, message: 'Could not finalize .m2s skin file.' };
-      }
-      return { ok: true, message: `Saved ${safeName} → Downloads / Minecraft2!` };
-    } catch {
-      if (token && token !== 'NEED_PERMISSION') {
-        try {
-          bridge.cancelSave(token);
-        } catch {
-          // ignore
-        }
-      }
-      return { ok: false, message: 'Error saving .m2s skin file.' };
-    }
-  }
-
-  try {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = safeName;
-    a.rel = 'noopener';
-    a.style.display = 'none';
-    document.body.appendChild(a);
-    a.click();
-    window.setTimeout(() => {
-      a.remove();
-      URL.revokeObjectURL(url);
-    }, 10000);
-    return { ok: true, message: `Exported skin model: ${safeName}` };
-  } catch {
-    return { ok: false, message: 'Could not download .m2s skin file.' };
-  }
+  return saveDeviceFile(jsonText, safeName, {
+    mimeType: 'application/octet-stream',
+    label: 'skin model',
+  });
 }
 
 export async function saveM2eEmoteFile(
@@ -304,60 +319,10 @@ export async function saveM2eEmoteFile(
   filename: string
 ): Promise<{ ok: boolean; message: string }> {
   const safeName = filename.toLowerCase().endsWith('.m2e') ? filename : `${filename}.m2e`;
-  const blob = new Blob([jsonText], { type: 'application/octet-stream' });
-  const bridge = getAndroidBridge();
-  if (bridge) {
-    let token = '';
-    try {
-      token = bridge.beginSave(safeName, 'application/octet-stream');
-      if (token === 'NEED_PERMISSION') {
-        return { ok: false, message: 'Allow storage permission, then tap Export .m2e again.' };
-      }
-      if (!token) {
-        return { ok: false, message: 'Could not open Downloads folder.' };
-      }
-      const chunkSize = 256 * 1024;
-      for (let offset = 0; offset < blob.size; offset += chunkSize) {
-        const buf = await blob.slice(offset, offset + chunkSize).arrayBuffer();
-        const b64 = uint8ToBase64(new Uint8Array(buf));
-        if (!bridge.appendChunk(token, b64)) {
-          bridge.cancelSave(token);
-          return { ok: false, message: 'Failed while writing .m2e emote file.' };
-        }
-        await new Promise((r) => window.setTimeout(r, 0));
-      }
-      if (!bridge.finishSave(token)) {
-        return { ok: false, message: 'Could not finalize .m2e emote file.' };
-      }
-      return { ok: true, message: `Saved ${safeName} → Downloads / Minecraft2!` };
-    } catch {
-      if (token && token !== 'NEED_PERMISSION') {
-        try {
-          bridge.cancelSave(token);
-        } catch {
-          // ignore
-        }
-      }
-      return { ok: false, message: 'Error saving .m2e emote file.' };
-    }
-  }
-
-  try {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = safeName;
-    a.rel = 'noopener';
-    a.style.display = 'none';
-    document.body.appendChild(a);
-    a.click();
-    window.setTimeout(() => {
-      a.remove();
-      URL.revokeObjectURL(url);
-    }, 10000);
-    return { ok: true, message: `Exported emote: ${safeName}` };
-  } catch {
-    return { ok: false, message: 'Could not download .m2e emote file.' };
-  }
+  return saveDeviceFile(jsonText, safeName, {
+    mimeType: 'application/octet-stream',
+    label: 'emote',
+  });
 }
+
 

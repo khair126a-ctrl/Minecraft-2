@@ -4,6 +4,7 @@ import {
   setModBlockFaces,
   setModIconDataUrl,
 } from './textures';
+import { saveDeviceFile, SaveFileOutcome } from './saveMedia';
 import {
   ArmorSlotKind,
   BlockId,
@@ -642,17 +643,12 @@ export function parseModPackJson(text: string): { ok: true; mod: UserMod } | { o
   }
 }
 
-export function downloadModPackFile(mod: UserMod): void {
+export async function downloadModPackFile(mod: UserMod): Promise<SaveFileOutcome> {
   const safeName = mod.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'mod-pack';
-  const blob = new Blob([serializeModPack(mod)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${safeName}.m2mod`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return saveDeviceFile(serializeModPack(mod), `${safeName}.m2mod`, {
+    mimeType: 'application/octet-stream',
+    label: 'mod pack',
+  });
 }
 
 export function getEnabledModItems(): Array<{ modName: string; item: CustomModItem }> {
@@ -950,17 +946,12 @@ export function parseMobFileJson(text: string): { ok: true; mob: CustomModMob } 
   }
 }
 
-export function downloadMobFile(mob: CustomModMob): void {
+export async function downloadMobFile(mob: CustomModMob): Promise<SaveFileOutcome> {
   const safeName = mob.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'custom-mob';
-  const blob = new Blob([serializeMobFile(mob)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${safeName}.m2mob`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return saveDeviceFile(serializeMobFile(mob), `${safeName}.m2mob`, {
+    mimeType: 'application/octet-stream',
+    label: 'mob',
+  });
 }
 
 export const MOD_MOB_TEMPLATES: Array<Omit<CustomModMob, 'id'>> = [
@@ -1341,17 +1332,12 @@ export function parseDimensionFileJson(
   }
 }
 
-export function downloadDimensionFile(dimension: CustomModDimension): void {
+export async function downloadDimensionFile(dimension: CustomModDimension): Promise<SaveFileOutcome> {
   const safeName =
     dimension.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') ||
     'custom-dimension';
-  const blob = new Blob([serializeDimensionFile(dimension)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${safeName}.m2dim`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return saveDeviceFile(serializeDimensionFile(dimension), `${safeName}.m2dim`, {
+    mimeType: 'application/octet-stream',
+    label: 'dimension',
+  });
 }

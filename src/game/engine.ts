@@ -22,7 +22,7 @@ import { InventoryManager } from './inventory';
 import { BuilderController } from './builderController';
 import { BuilderSnapshot } from './builderTypes';
 import { M2eEmote, sampleEmotePoseAt, sampleEmotePropAt } from './emoteTypes';
-import { hasNativeGalleryBridge, saveBm2FilmFile } from './saveMedia';
+import { hasNativeGalleryBridge, saveBm2FilmFile, saveDeviceFile, savePngDataUrlFile } from './saveMedia';
 import { buildHeldItemMesh, createOverlookCampfireGroup } from './models';
 import { EntityManager } from './entities';
 import {
@@ -446,6 +446,14 @@ export class VoxelGameEngine {
   private boundMouseDown: (e: MouseEvent) => void;
   private boundMouseUp: (e: MouseEvent) => void;
   private boundMouseMove: (e: MouseEvent) => void;
+  private boundBuilderTouchStart: (e: TouchEvent) => void;
+  private boundBuilderTouchMove: (e: TouchEvent) => void;
+  private boundBuilderTouchEnd: (e: TouchEvent) => void;
+  private builderTouchId: number | null = null;
+  private builderTouchMode: 'none' | 'look' | 'draw' = 'none';
+  private builderTouchLastX = 0;
+  private builderTouchLastY = 0;
+  private builderMouseDrawing = false;
   private boundWheel: (e: WheelEvent) => void;
   private boundContextMenu: (e: MouseEvent) => void;
   private boundPointerLockChange: () => void;
@@ -470,6 +478,9 @@ export class VoxelGameEngine {
     this.boundMouseDown = this.handleMouseDown.bind(this);
     this.boundMouseUp = this.handleMouseUp.bind(this);
     this.boundMouseMove = this.handleMouseMove.bind(this);
+    this.boundBuilderTouchStart = this.handleBuilderTouchStart.bind(this);
+    this.boundBuilderTouchMove = this.handleBuilderTouchMove.bind(this);
+    this.boundBuilderTouchEnd = this.handleBuilderTouchEnd.bind(this);
     this.boundWheel = this.handleWheel.bind(this);
     this.boundContextMenu = (e: MouseEvent) => e.preventDefault();
     this.boundPointerLockChange = this.handlePointerLockChange.bind(this);
@@ -1525,6 +1536,10 @@ export class VoxelGameEngine {
     canvas.addEventListener('mousedown', this.boundMouseDown);
     window.addEventListener('mouseup', this.boundMouseUp);
     window.addEventListener('mousemove', this.boundMouseMove);
+    canvas.addEventListener('touchstart', this.boundBuilderTouchStart, { passive: false });
+    canvas.addEventListener('touchmove', this.boundBuilderTouchMove, { passive: false });
+    canvas.addEventListener('touchend', this.boundBuilderTouchEnd);
+    canvas.addEventListener('touchcancel', this.boundBuilderTouchEnd);
     canvas.addEventListener('wheel', this.boundWheel, { passive: true });
     canvas.addEventListener('contextmenu', this.boundContextMenu);
     canvas.addEventListener('webglcontextlost', this.boundContextLost);
@@ -1585,11 +1600,23 @@ export class VoxelGameEngine {
         : (stats[held.itemId] ?? { hunger: 4, heal: 2 });
     this.hunger = Math.min(this.maxHunger, this.hunger + s.hunger);
     this.health = Math.min(this.maxHealth, this.health + s.heal);
+    if (held.itemId === 'emerald_apple') {
+      this.applyEffect('speed', 'Speed', 25, '#38BDF8');
+      this.applyEffect('jump', 'Jump Boost', 25, '#4ADE80');
+    } else if (held.itemId === 'swift_charm') {
+      this.applyEffect('speed', 'Speed', 45, '#38BDF8');
+      this.applyEffect('regen', 'Regen', 45, '#EC4899');
+    } else if (held.itemId === 'sky_feather') {
+      this.applyEffect('jump', 'Jump Boost', 35, '#A78BFA');
+      this.playerVel.y = Math.max(this.playerVel.y, 12.5);
+      this.onGround = false;
+      this.trackingFall = false;
+    }
     this.eatCooldown = 0.45;
     this.inventory.consumeHeldItem(1);
     this.refreshHeldModel();
     soundEngine.playItemPop(0.11);
-    this.showToast(`Ate ${def.name} (+${s.hunger} Hunger)`, 1.5);
+    this.showToast(`Used ${def.name}`, 1.5);
     this.emitHud();
     return true;
   }
@@ -2177,6 +2204,13 @@ export class VoxelGameEngine {
         this.requestPointerLock();
       }
       if (e.button === 0) {
+        if (builderOpen && this.builder.inputMode === 'draw' && !this.builder.isGizmoActive()) {
+          this.builderMouseDrawing = true;
+          this.draggingLook = false;
+          this.builder.beginStroke();
+          this.builder.strokeAtClient(e.clientX, e.clientY);
+          return;
+        }
         this.draggingLook = true;
         this.lastDragX = e.clientX;
         this.lastDragY = e.clientY;
@@ -2187,7 +2221,7 @@ export class VoxelGameEngine {
       } else if (e.button === 2 && !studioNoLock) {
         this.mouseRightJustPressed = true;
       } else if (e.button === 2 && builderOpen) {
-        this.builder.applyPrimaryActionAtCursor(true);
+        this.builder.undo();
       }
       return;
     }
@@ -2202,12 +2236,20 @@ export class VoxelGameEngine {
 
   private handleMouseUp(e: MouseEvent): void {
     if (e.button === 0) {
+      if (this.builderMouseDrawing) {
+        this.builderMouseDrawing = false;
+        this.builder?.endStroke();
+        this.mouseLeftDown = false;
+        this.draggingLook = false;
+        return;
+      }
       const moved = Math.hypot(e.clientX - this.mouseDownScreenX, e.clientY - this.mouseDownScreenY);
       if (
         moved < 6 &&
         this.mode === 'playing' &&
         this.builder?.open &&
-        !this.builder.gizmoDragging
+        !this.builder.gizmoDragging &&
+        this.builder.inputMode === 'draw'
       ) {
         this.builder.applyPrimaryActionAtCursor(false);
       } else if (
@@ -2275,8 +2317,80 @@ export class VoxelGameEngine {
     this.targetPitch = pitch;
   }
 
+  private handleBuilderTouchStart(e: TouchEvent): void {
+    if (this.mode !== 'playing' || !this.builder?.open) return;
+    if (e.target !== this.renderer.domElement) return;
+    if (this.builder.isGizmoActive()) return;
+    if (this.builderTouchId !== null) return;
+    const t = e.changedTouches[0];
+    if (!t) return;
+    this.notifyTouchActivity();
+    this.builderTouchId = t.identifier;
+    this.builderTouchLastX = t.clientX;
+    this.builderTouchLastY = t.clientY;
+    if (this.builder.inputMode === 'draw') {
+      this.builderTouchMode = 'draw';
+      this.builder.beginStroke();
+      this.builder.strokeAtClient(t.clientX, t.clientY);
+    } else {
+      this.builderTouchMode = 'look';
+    }
+    if (e.cancelable) e.preventDefault();
+  }
+
+  private handleBuilderTouchMove(e: TouchEvent): void {
+    if (this.builderTouchId === null || !this.builder?.open) return;
+    if (this.builder.isGizmoActive()) {
+      if (this.builderTouchMode === 'draw') this.builder.endStroke();
+      this.builderTouchId = null;
+      this.builderTouchMode = 'none';
+      return;
+    }
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier !== this.builderTouchId) continue;
+      this.notifyTouchActivity();
+      if (this.builderTouchMode === 'draw') {
+        this.builder.strokeAtClient(t.clientX, t.clientY);
+      } else if (this.builderTouchMode === 'look') {
+        const rawDx = t.clientX - this.builderTouchLastX;
+        const rawDy = t.clientY - this.builderTouchLastY;
+        this.builderTouchLastX = t.clientX;
+        this.builderTouchLastY = t.clientY;
+        const dx = this.rotatedLandscape ? rawDy : rawDx;
+        const dy = this.rotatedLandscape ? -rawDx : rawDy;
+        this.addLookDelta(dx, dy);
+      }
+      if (e.cancelable) e.preventDefault();
+      break;
+    }
+  }
+
+  private handleBuilderTouchEnd(e: TouchEvent): void {
+    if (this.builderTouchId === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier !== this.builderTouchId) continue;
+      if (this.builderTouchMode === 'draw') {
+        this.builder?.endStroke();
+      }
+      this.builderTouchId = null;
+      this.builderTouchMode = 'none';
+      break;
+    }
+  }
+
   private handleMouseMove(e: MouseEvent): void {
     if (this.mode !== 'playing') return;
+    if (this.builderMouseDrawing && this.builder?.open) {
+      if (this.builder.isGizmoActive()) {
+        this.builderMouseDrawing = false;
+        this.builder.endStroke();
+        return;
+      }
+      this.builder.strokeAtClient(e.clientX, e.clientY);
+      return;
+    }
     if (this.isTouchMouseBlocked(e)) return;
     if (this.boneGizmoDragging) return;
 
@@ -3749,8 +3863,10 @@ export class VoxelGameEngine {
     _vMove.addScaledVector(_vRight, strafeInput);
     if (_vMove.lengthSq() > 1) _vMove.normalize();
 
-    const speedBoost = this.hasEffect('speed') ? 1.52 : 1.0;
-    const onRail = feetBlock === BlockId.RAIL || this.world.getBlock(bx, Math.floor(this.playerPos.y - 0.1), bz) === BlockId.RAIL;
+    const groundBlockUnder = this.world.getBlock(bx, Math.floor(this.playerPos.y - 0.12), bz);
+    const speedPathBoost = groundBlockUnder === BlockId.SPEED_PATH ? 1.65 : 1.0;
+    const speedBoost = (this.hasEffect('speed') ? 1.52 : 1.0) * speedPathBoost;
+    const onRail = feetBlock === BlockId.RAIL || groundBlockUnder === BlockId.RAIL;
     const vehicleBoost =
       this.ridingVehicle === 'boat' && inWater
         ? 2.25
@@ -3994,16 +4110,23 @@ export class VoxelGameEngine {
         if (supportTop !== null) {
           this.playerPos.y = supportTop;
         }
-        if (!wasOnGround && prevYVel < -6.5 && !inWater) {
-          const landBlock = this.world.getBlock(
-            Math.floor(this.playerPos.x),
-            Math.floor(this.playerPos.y - 0.15),
-            Math.floor(this.playerPos.z)
-          );
-          soundEngine.playLand(landBlock, Math.abs(prevYVel));
+        const landBlock = this.world.getBlock(
+          Math.floor(this.playerPos.x),
+          Math.floor(this.playerPos.y - 0.15),
+          Math.floor(this.playerPos.z)
+        );
+        if (landBlock === BlockId.BOUNCE_PAD && !crouching && !inWater) {
+          this.playerVel.y = Math.max(14.5, Math.min(20, Math.abs(prevYVel) * 1.15));
+          this.onGround = false;
+          this.trackingFall = false;
+          soundEngine.playJump();
+        } else {
+          if (!wasOnGround && prevYVel < -6.5 && !inWater) {
+            soundEngine.playLand(landBlock, Math.abs(prevYVel));
+          }
+          this.onGround = true;
+          this.playerVel.y = 0;
         }
-        this.onGround = true;
-        this.playerVel.y = 0;
       } else {
         this.playerPos.y = nextY;
         this.onGround = false;
@@ -5834,6 +5957,15 @@ export class VoxelGameEngine {
     this.freeCamVertBtn = up;
   }
 
+  public setBuilderJoyMove(fwd: number, right: number): void {
+    this.freeCamFwdBtn = THREE.MathUtils.clamp(fwd, -1, 1);
+    this.freeCamRightBtn = THREE.MathUtils.clamp(right, -1, 1);
+  }
+
+  public setBuilderVertMove(up: number): void {
+    this.freeCamVertBtn = THREE.MathUtils.clamp(up, -1, 1);
+  }
+
   public setBbsOpen(open: boolean): void {
     if (!this.bbs) return;
     if (open) {
@@ -5963,16 +6095,12 @@ export class VoxelGameEngine {
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '') || 'bbs-project';
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${safeName}.bbs.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    this.showToast(`Exported ${safeName}.bbs.json`, 2.2);
+    void saveDeviceFile(json, `${safeName}.bbs.json`, {
+      mimeType: 'application/octet-stream',
+      label: 'project',
+    }).then((res) => {
+      this.showToast(res.message, 2.8);
+    });
   }
 
   public bbsImportProjectJson(raw: string): void {
@@ -6544,13 +6672,9 @@ export class VoxelGameEngine {
     try {
       this.renderer.render(this.scene, this.camera);
       const dataUrl = this.renderer.domElement.toDataURL('image/png');
-      const a = document.createElement('a');
-      a.href = dataUrl;
-      a.download = `bbs-shot-${Date.now()}.png`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      this.showToast('PNG snapshot saved', 1.8);
+      void savePngDataUrlFile(dataUrl, `bbs-shot-${Date.now()}.png`).then((res) => {
+        this.showToast(res.message, 2.4);
+      });
     } catch {
       this.showToast('Snapshot failed on this device', 2.2);
     }
@@ -6966,6 +7090,10 @@ export class VoxelGameEngine {
     canvas.removeEventListener('mousedown', this.boundMouseDown);
     window.removeEventListener('mouseup', this.boundMouseUp);
     window.removeEventListener('mousemove', this.boundMouseMove);
+    canvas.removeEventListener('touchstart', this.boundBuilderTouchStart);
+    canvas.removeEventListener('touchmove', this.boundBuilderTouchMove);
+    canvas.removeEventListener('touchend', this.boundBuilderTouchEnd);
+    canvas.removeEventListener('touchcancel', this.boundBuilderTouchEnd);
     canvas.removeEventListener('wheel', this.boundWheel);
     canvas.removeEventListener('contextmenu', this.boundContextMenu);
     canvas.removeEventListener('webglcontextlost', this.boundContextLost);

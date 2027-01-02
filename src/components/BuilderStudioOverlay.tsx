@@ -1,17 +1,13 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
-  ArrowLeft,
-  ArrowRight,
   ArrowUp,
   Box,
   BookmarkPlus,
   Camera,
-  ChevronLeft,
-  ChevronRight,
   ClipboardPaste,
   Copy,
-  Eraser,
+  Eye,
   FlipHorizontal2,
   FlipVertical2,
   FolderOpen,
@@ -24,7 +20,6 @@ import {
   Paintbrush,
   PanelRightClose,
   PanelRightOpen,
-  Plus,
   Redo2,
   RotateCw,
   Scissors,
@@ -45,6 +40,7 @@ import {
   BuilderBlueprint,
   BuilderGizmoMode,
   BuilderGizmoTarget,
+  BuilderInputMode,
   BuilderSnapshot,
   BuilderTool,
   getSelectionBounds,
@@ -58,6 +54,7 @@ export interface BuilderStudioActions {
   onClose: () => void;
   onSetTool: (tool: BuilderTool) => void;
   onSetFreeCam: (active: boolean) => void;
+  onSetInputMode: (mode: BuilderInputMode) => void;
   onSetFlySpeed: (speed: number) => void;
   onSetBrushShape: (shape: BrushShape) => void;
   onSetBrushRadius: (r: number) => void;
@@ -93,6 +90,8 @@ export interface BuilderStudioActions {
   onRedo: () => void;
   onTeleportPlayerHere: () => void;
   onFreeCamMove: (fwd: number, right: number, up: number) => void;
+  onJoyMove: (fwd: number, right: number) => void;
+  onVertMove: (up: number) => void;
 }
 
 interface BuilderStudioOverlayProps {
@@ -113,16 +112,11 @@ export const BuilderStudioOverlay: React.FC<BuilderStudioOverlayProps> = ({
   const [stackDir, setStackDir] = useState<1 | -1>(1);
   const [stackCount, setStackCount] = useState(3);
   const [showFlyPad, setShowFlyPad] = useState(true);
-  const [padPos, setPadPos] = useState<{ x: number; y: number } | null>(null);
-  const padDragRef = useRef<{ active: boolean; sx: number; sy: number; ox: number; oy: number }>({
-    active: false,
-    sx: 0,
-    sy: 0,
-    ox: 0,
-    oy: 0,
-  });
-  const viewportRef = useRef<HTMLDivElement | null>(null);
-  const padRef = useRef<HTMLDivElement | null>(null);
+  const [blockPickerOpen, setBlockPickerOpen] = useState(false);
+  const [pickerSearch, setPickerSearch] = useState('');
+  const [joyKnob, setJoyKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const joyActiveRef = useRef<number | null>(null);
+  const joyBaseRef = useRef<HTMLDivElement | null>(null);
 
   const allBlocks = useMemo(() => listAllBuilderBlocks(), []);
   const filteredBlocks = useMemo(() => {
@@ -130,6 +124,24 @@ export const BuilderStudioOverlay: React.FC<BuilderStudioOverlayProps> = ({
     if (!q) return allBlocks;
     return allBlocks.filter((b) => b.name.toLowerCase().includes(q));
   }, [allBlocks, blockSearch]);
+
+  const pickerBlocks = useMemo(() => {
+    const q = pickerSearch.trim().toLowerCase();
+    if (!q) return allBlocks;
+    return allBlocks.filter((b) => b.name.toLowerCase().includes(q));
+  }, [allBlocks, pickerSearch]);
+
+  const activeBlockInfo = useMemo(() => {
+    const first = snap.palette[0];
+    if (!first) return allBlocks[0] ?? null;
+    return (
+      allBlocks.find(
+        (b) => b.blockId === first.blockId && (b.isMod ? b.itemId : '') === (first.itemId ?? '')
+      ) ??
+      allBlocks.find((b) => b.blockId === first.blockId) ??
+      null
+    );
+  }, [allBlocks, snap.palette]);
 
   const selBounds = useMemo(
     () => getSelectionBounds(snap.pos1, snap.pos2),
@@ -148,55 +160,68 @@ export const BuilderStudioOverlay: React.FC<BuilderStudioOverlayProps> = ({
         : 'bg-[#1A202D] border-white/10 text-slate-300 hover:bg-[#242C3D] hover:text-white'
     }`;
 
-  const onPadGripDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  const JOY_MAX_RADIUS = 32;
+
+  const updateJoystickFromPointer = (clientX: number, clientY: number) => {
+    const base = joyBaseRef.current;
+    if (!base) return;
+    const r = base.getBoundingClientRect();
+    const cx = r.left + r.width * 0.5;
+    const cy = r.top + r.height * 0.5;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > JOY_MAX_RADIUS) {
+      dx = (dx / dist) * JOY_MAX_RADIUS;
+      dy = (dy / dist) * JOY_MAX_RADIUS;
+    }
+    setJoyKnob({ x: dx, y: dy });
+    const right = dx / JOY_MAX_RADIUS;
+    const fwd = -dy / JOY_MAX_RADIUS;
+    actions.onJoyMove(fwd, right);
+  };
+
+  const onJoyDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
-    const wrap = viewportRef.current;
-    const el = padRef.current;
-    if (!wrap || !el) return;
-    const wr = wrap.getBoundingClientRect();
-    const er = el.getBoundingClientRect();
-    padDragRef.current = {
-      active: true,
-      sx: e.clientX,
-      sy: e.clientY,
-      ox: er.left - wr.left,
-      oy: er.top - wr.top,
-    };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    joyActiveRef.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    updateJoystickFromPointer(e.clientX, e.clientY);
   };
 
-  const onPadGripMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!padDragRef.current.active) return;
-    const wrap = viewportRef.current;
-    const el = padRef.current;
-    if (!wrap || !el) return;
-    const wr = wrap.getBoundingClientRect();
-    const er = el.getBoundingClientRect();
-    const nx = Math.max(6, Math.min(wr.width - er.width - 6, padDragRef.current.ox + (e.clientX - padDragRef.current.sx)));
-    const ny = Math.max(6, Math.min(wr.height - er.height - 6, padDragRef.current.oy + (e.clientY - padDragRef.current.sy)));
-    setPadPos({ x: nx, y: ny });
+  const onJoyMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (joyActiveRef.current !== e.pointerId) return;
+    e.stopPropagation();
+    updateJoystickFromPointer(e.clientX, e.clientY);
   };
 
-  const onPadGripUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    padDragRef.current.active = false;
+  const onJoyUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (joyActiveRef.current !== e.pointerId) return;
+    e.stopPropagation();
+    joyActiveRef.current = null;
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {
       // ignore
     }
+    setJoyKnob({ x: 0, y: 0 });
+    actions.onJoyMove(0, 0);
   };
 
-  const bindFlyBtn = (fwd: number, right: number, up: number) => ({
+  const bindVertBtn = (dir: number) => ({
     onPointerDown: (e: React.PointerEvent) => {
       e.stopPropagation();
-      actions.onFreeCamMove(fwd, right, up);
+      actions.onVertMove(dir);
     },
     onPointerUp: (e: React.PointerEvent) => {
       e.stopPropagation();
-      actions.onFreeCamMove(0, 0, 0);
+      actions.onVertMove(0);
     },
-    onPointerLeave: () => actions.onFreeCamMove(0, 0, 0),
-    onPointerCancel: () => actions.onFreeCamMove(0, 0, 0),
+    onPointerLeave: () => actions.onVertMove(0),
+    onPointerCancel: () => actions.onVertMove(0),
   });
 
   const cycleSymmetry = () => {
@@ -445,14 +470,24 @@ export const BuilderStudioOverlay: React.FC<BuilderStudioOverlayProps> = ({
         </aside>
 
         {/* Transparent Unobstructed Live 3D Viewport */}
-        <div ref={viewportRef} className="relative flex-1 min-w-0 min-h-0 pointer-events-none">
-          {/* Thin Center Crosshair */}
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <div className="relative w-5 h-5 flex items-center justify-center opacity-80">
-              <div className="w-3.5 h-0.5 bg-white shadow-[0_0_2px_rgba(0,0,0,0.9)]" />
-              <div className="absolute w-0.5 h-3.5 bg-white shadow-[0_0_2px_rgba(0,0,0,0.9)]" />
+        <div className="relative flex-1 min-w-0 min-h-0 pointer-events-none">
+          {/* Thin Center Crosshair (only shown in Look mode) */}
+          {snap.inputMode === 'look' && (
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+              <div className="relative w-5 h-5 flex items-center justify-center opacity-80">
+                <div className="w-3.5 h-0.5 bg-white shadow-[0_0_2px_rgba(0,0,0,0.9)]" />
+                <div className="absolute w-0.5 h-3.5 bg-white shadow-[0_0_2px_rgba(0,0,0,0.9)]" />
+              </div>
             </div>
-          </div>
+          )}
+
+          {/* Subtle Draw Mode Hint Badge */}
+          {snap.inputMode === 'draw' && (
+            <div className="absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-amber-500/90 text-slate-950 text-[10px] font-black uppercase tracking-wider shadow-lg flex items-center gap-1">
+              <Paintbrush className="w-3 h-3" />
+              <span>Drag to Draw</span>
+            </div>
+          )}
 
           {/* Toast Notification */}
           {snap.toast && (
@@ -477,82 +512,141 @@ export const BuilderStudioOverlay: React.FC<BuilderStudioOverlayProps> = ({
             </div>
           )}
 
-          {/* Draggable Free Cam Fly Pad (matches Emote Creator pad feel) */}
+          {/* Circular Analog Thumb Joystick + Independent UP/DOWN Buttons */}
           {snap.freeCam && showFlyPad && (
-            <div
-              ref={padRef}
-              style={
-                padPos
-                  ? { left: padPos.x, top: padPos.y }
-                  : { left: 12, bottom: 64 }
-              }
-              className="pointer-events-auto absolute w-[124px] rounded-2xl bg-[#0F131C]/92 border border-white/15 p-1.5 shadow-2xl touch-none"
-            >
+            <div className="pointer-events-auto absolute left-3 bottom-16 flex items-end gap-2.5 touch-none">
+              {/* Circular Thumb Joystick */}
               <div
-                onPointerDown={onPadGripDown}
-                onPointerMove={onPadGripMove}
-                onPointerUp={onPadGripUp}
-                onPointerCancel={onPadGripUp}
-                className="flex items-center justify-between gap-1 px-1.5 py-0.5 mb-1 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 cursor-grab active:cursor-grabbing"
+                ref={joyBaseRef}
+                onPointerDown={onJoyDown}
+                onPointerMove={onJoyMove}
+                onPointerUp={onJoyUp}
+                onPointerCancel={onJoyUp}
+                className="relative w-[104px] h-[104px] rounded-full bg-[#0F131C]/72 border-2 border-white/25 backdrop-blur-sm shadow-2xl flex items-center justify-center cursor-grab active:cursor-grabbing"
               >
-                <span className="text-[8px] font-black uppercase tracking-wider text-emerald-300">Fly Pad</span>
-                <GripHorizontal className="w-3 h-3 text-emerald-300" />
+                <div className="absolute inset-2.5 rounded-full border border-white/10 pointer-events-none" />
+                <div className="w-1.5 h-1.5 rounded-full bg-white/30 pointer-events-none" />
+                <div
+                  style={{
+                    transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)`,
+                  }}
+                  className="w-11 h-11 rounded-full bg-gradient-to-br from-sky-300/90 to-sky-600/90 border-2 border-white/80 shadow-[0_2px_12px_rgba(56,189,248,0.5)] pointer-events-none"
+                />
               </div>
-              <div className="grid grid-cols-3 gap-1">
-                <button type="button" {...bindFlyBtn(0, 0, -1)} className="h-7 rounded-lg bg-[#1A2232] border border-white/10 text-[9px] font-bold text-rose-200 active:bg-rose-500/40 cursor-pointer">DN</button>
-                <button type="button" {...bindFlyBtn(1, 0, 0)} className="h-7 rounded-lg bg-[#1A2232] border border-white/10 flex items-center justify-center active:bg-sky-500/40 cursor-pointer"><ArrowUp className="w-3.5 h-3.5" /></button>
-                <button type="button" {...bindFlyBtn(0, 0, 1)} className="h-7 rounded-lg bg-[#1A2232] border border-white/10 text-[9px] font-bold text-emerald-200 active:bg-emerald-500/40 cursor-pointer">UP</button>
-                <button type="button" {...bindFlyBtn(0, -1, 0)} className="h-7 rounded-lg bg-[#1A2232] border border-white/10 flex items-center justify-center active:bg-sky-500/40 cursor-pointer"><ArrowLeft className="w-3.5 h-3.5" /></button>
-                <button type="button" {...bindFlyBtn(-1, 0, 0)} className="h-7 rounded-lg bg-[#1A2232] border border-white/10 flex items-center justify-center active:bg-sky-500/40 cursor-pointer"><ArrowDown className="w-3.5 h-3.5" /></button>
-                <button type="button" {...bindFlyBtn(0, 1, 0)} className="h-7 rounded-lg bg-[#1A2232] border border-white/10 flex items-center justify-center active:bg-sky-500/40 cursor-pointer"><ArrowRight className="w-3.5 h-3.5" /></button>
+
+              {/* Independent Vertical UP / DOWN Buttons */}
+              <div className="flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  {...bindVertBtn(1)}
+                  className="w-12 h-11 rounded-xl bg-[#0F131C]/82 border border-emerald-400/50 text-emerald-200 flex flex-col items-center justify-center gap-0.5 text-[9px] font-black shadow-lg active:bg-emerald-500/45 active:scale-95 transition-transform cursor-pointer"
+                  title="Fly Up"
+                >
+                  <ArrowUp className="w-4 h-4" />
+                  <span>UP</span>
+                </button>
+                <button
+                  type="button"
+                  {...bindVertBtn(-1)}
+                  className="w-12 h-11 rounded-xl bg-[#0F131C]/82 border border-rose-400/50 text-rose-200 flex flex-col items-center justify-center gap-0.5 text-[9px] font-black shadow-lg active:bg-rose-500/45 active:scale-95 transition-transform cursor-pointer"
+                  title="Fly Down"
+                >
+                  <ArrowDown className="w-4 h-4" />
+                  <span>DN</span>
+                </button>
               </div>
             </div>
           )}
 
           {/* Bottom Floating Context Action Dock */}
-          <div className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#0F131C]/95 border border-white/15 shadow-2xl max-w-[96%]">
+          <div className="pointer-events-auto absolute bottom-2.5 left-1/2 -translate-x-1/2 flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#0F131C]/95 border border-white/15 shadow-2xl max-w-[97%]">
+            {/* LOOK / DRAW Finger Mode Toggle */}
+            <button
+              type="button"
+              onClick={() => actions.onSetInputMode(snap.inputMode === 'draw' ? 'look' : 'draw')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black border cursor-pointer transition-colors ${
+                snap.inputMode === 'draw'
+                  ? 'bg-amber-400 border-amber-200 text-slate-950 shadow-[0_0_12px_rgba(251,191,36,0.45)]'
+                  : 'bg-sky-500/20 border-sky-400/60 text-sky-200 hover:bg-sky-500/30'
+              }`}
+              title={snap.inputMode === 'draw' ? 'Switch to Look Mode' : 'Switch to Finger-Drag Draw Mode'}
+            >
+              {snap.inputMode === 'draw' ? (
+                <>
+                  <Paintbrush className="w-3.5 h-3.5" />
+                  <span>Draw</span>
+                </>
+              ) : (
+                <>
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>Look</span>
+                </>
+              )}
+            </button>
+
+            {/* Quick Block Selector Button */}
+            <button
+              type="button"
+              onClick={() => setBlockPickerOpen(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-[#1A202D] hover:bg-[#252E42] border border-white/15 text-white cursor-pointer max-w-[140px]"
+              title="Choose Block"
+            >
+              {activeBlockInfo ? (
+                <>
+                  <img
+                    src={getItemIconDataUrl(activeBlockInfo.itemId)}
+                    alt={activeBlockInfo.name}
+                    className="w-4 h-4 pixelated shrink-0"
+                  />
+                  <span className="truncate">{activeBlockInfo.name}</span>
+                </>
+              ) : (
+                <>
+                  <Box className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Blocks</span>
+                </>
+              )}
+            </button>
+
+            {/* Undo / Redo right in dock (handles erasing cleanly!) */}
+            <button
+              type="button"
+              onClick={actions.onUndo}
+              disabled={!snap.canUndo}
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold bg-[#1A202D] border border-white/10 text-slate-200 hover:bg-[#252E42] disabled:opacity-35 cursor-pointer"
+              title="Undo last stroke / build"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={actions.onRedo}
+              disabled={!snap.canRedo}
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold bg-[#1A202D] border border-white/10 text-slate-200 hover:bg-[#252E42] disabled:opacity-35 cursor-pointer"
+              title="Redo"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+
             {(snap.tool === 'brush' || snap.tool === 'paint' || snap.tool === 'smooth' || snap.tool === 'raise' || snap.tool === 'lower') && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => actions.onApplyPrimary(false)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer"
-                >
-                  <Wand2 className="w-3.5 h-3.5" />
-                  <span>{snap.tool === 'brush' ? 'Build' : snap.tool === 'paint' ? 'Paint' : snap.tool === 'smooth' ? 'Smooth' : snap.tool === 'raise' ? 'Raise' : 'Lower'}</span>
-                </button>
-                {snap.tool === 'brush' && (
-                  <button
-                    type="button"
-                    onClick={() => actions.onApplyPrimary(true)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-rose-600/85 hover:bg-rose-500 text-white cursor-pointer"
-                  >
-                    <Eraser className="w-3.5 h-3.5" />
-                    <span>Erase</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => actions.onSetGizmoTarget(snap.gizmoTarget === 'brush' ? 'none' : 'brush')}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
-                    snap.gizmoTarget === 'brush'
-                      ? 'bg-sky-500/25 border-sky-400 text-sky-200'
-                      : 'bg-[#1A202D] border-white/10 text-slate-300 hover:text-white'
-                  }`}
-                >
-                  <Move className="w-3.5 h-3.5" />
-                  <span>Brush Gizmo</span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => actions.onApplyPrimary(false)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-black bg-emerald-400 hover:bg-emerald-300 text-slate-950 cursor-pointer"
+                title="Apply at crosshair or gizmo"
+              >
+                <Wand2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Stamp</span>
+              </button>
             )}
 
             {snap.tool === 'line' && (
               <>
                 <button type="button" onClick={actions.onSetLineA} className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-sky-500/25 border border-sky-400/60 text-sky-200 cursor-pointer">
-                  Set A {snap.lineA ? `(${snap.lineA.x},${snap.lineA.y},${snap.lineA.z})` : ''}
+                  A {snap.lineA ? `(${snap.lineA.x},${snap.lineA.y},${snap.lineA.z})` : ''}
                 </button>
-                <button type="button" onClick={actions.onSetLineBAndBuild} className="px-3 py-1.5 rounded-lg text-xs font-black bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer">
-                  Set B &amp; Build
+                <button type="button" onClick={actions.onSetLineBAndBuild} className="px-2.5 py-1.5 rounded-lg text-xs font-black bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer">
+                  Build Line
                 </button>
                 {(snap.lineA || snap.lineB) && (
                   <button type="button" onClick={actions.onClearLine} className="px-2 py-1.5 rounded-lg text-xs font-bold bg-[#1A202D] border border-white/10 text-slate-300 cursor-pointer">
@@ -564,21 +658,17 @@ export const BuilderStudioOverlay: React.FC<BuilderStudioOverlayProps> = ({
 
             {snap.tool === 'select' && (
               <>
-                <button type="button" onClick={actions.onSetPos1} className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-sky-500/25 border border-sky-400/60 text-sky-200 cursor-pointer">
+                <button type="button" onClick={actions.onSetPos1} className="px-2 py-1.5 rounded-lg text-xs font-bold bg-sky-500/25 border border-sky-400/60 text-sky-200 cursor-pointer">
                   Pos1
                 </button>
-                <button type="button" onClick={actions.onSetPos2} className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-amber-500/25 border border-amber-400/60 text-amber-200 cursor-pointer">
+                <button type="button" onClick={actions.onSetPos2} className="px-2 py-1.5 rounded-lg text-xs font-bold bg-amber-500/25 border border-amber-400/60 text-amber-200 cursor-pointer">
                   Pos2
                 </button>
-                <button type="button" onClick={() => actions.onSelectionFill('fill')} className="px-2.5 py-1.5 rounded-lg text-xs font-black bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer">
+                <button type="button" onClick={() => actions.onSelectionFill('fill')} className="px-2 py-1.5 rounded-lg text-xs font-black bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer">
                   Fill
-                </button>
-                <button type="button" onClick={() => actions.onSelectionFill('walls')} className="px-2 py-1.5 rounded-lg text-xs font-bold bg-[#1A202D] border border-white/10 text-slate-200 hover:bg-[#262F42] cursor-pointer">
-                  Walls
                 </button>
                 <button type="button" onClick={() => actions.onSelectionCopy(false)} className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold bg-violet-500/25 border border-violet-400/50 text-violet-200 cursor-pointer">
                   <Copy className="w-3.5 h-3.5" />
-                  <span>Copy</span>
                 </button>
                 <button type="button" onClick={actions.onSelectionClear} className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold bg-rose-600/80 hover:bg-rose-500 text-white cursor-pointer">
                   <Trash2 className="w-3.5 h-3.5" />
@@ -590,23 +680,90 @@ export const BuilderStudioOverlay: React.FC<BuilderStudioOverlayProps> = ({
               <>
                 <button type="button" onClick={actions.onRotatePaste90} disabled={!snap.clipboard} className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold bg-[#1A202D] border border-white/10 text-slate-200 disabled:opacity-35 cursor-pointer">
                   <RotateCw className="w-3.5 h-3.5" />
-                  <span>90°</span>
                 </button>
                 <button type="button" onClick={() => actions.onFlipPaste('x')} disabled={!snap.clipboard} className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold bg-[#1A202D] border border-white/10 text-slate-200 disabled:opacity-35 cursor-pointer">
                   <FlipHorizontal2 className="w-3.5 h-3.5" />
-                  <span>Flip X</span>
                 </button>
                 <button type="button" onClick={() => actions.onFlipPaste('z')} disabled={!snap.clipboard} className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold bg-[#1A202D] border border-white/10 text-slate-200 disabled:opacity-35 cursor-pointer">
                   <FlipVertical2 className="w-3.5 h-3.5" />
-                  <span>Flip Z</span>
                 </button>
-                <button type="button" onClick={actions.onStampPaste} disabled={!snap.clipboard} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-violet-500 hover:bg-violet-400 text-white disabled:opacity-35 cursor-pointer">
+                <button type="button" onClick={actions.onStampPaste} disabled={!snap.clipboard} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-black bg-violet-500 hover:bg-violet-400 text-white disabled:opacity-35 cursor-pointer">
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>Stamp Paste</span>
+                  <span>Paste</span>
                 </button>
               </>
             )}
           </div>
+
+          {/* Quick Searchable Block Selector Popup */}
+          {blockPickerOpen && (
+            <div
+              onClick={() => setBlockPickerOpen(false)}
+              className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-lg max-h-[82vh] flex flex-col rounded-2xl bg-[#0F131C] border border-white/15 shadow-2xl overflow-hidden"
+              >
+                <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/10 bg-[#0B0F17]">
+                  <div className="flex items-center gap-2">
+                    <Box className="w-4 h-4 text-amber-300" />
+                    <span className="text-sm font-black tracking-wide text-white">Select Block</span>
+                    <span className="text-[10px] font-mono text-slate-400">{pickerBlocks.length}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setBlockPickerOpen(false)}
+                    className="p-1.5 rounded-lg bg-[#1A202D] hover:bg-[#262F42] text-slate-300 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="p-3 border-b border-white/10">
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={pickerSearch}
+                      onChange={(e) => setPickerSearch(e.target.value)}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      placeholder="Search blocks (Bounce Pad, Neon, Concrete, Mods...)"
+                      className="w-full pl-8 pr-3 py-2 rounded-xl bg-[#090C12] border border-white/15 text-xs text-white outline-none focus:border-amber-400 select-text"
+                    />
+                  </div>
+                </div>
+                <div className="flex-1 min-h-0 overflow-y-auto p-3 grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                  {pickerBlocks.map((b) => {
+                    const active = snap.palette.some(
+                      (p) => p.blockId === b.blockId && (p.itemId ?? '') === (b.isMod ? b.itemId : '')
+                    );
+                    return (
+                      <button
+                        key={b.key}
+                        type="button"
+                        onClick={() => {
+                          actions.onSetPrimaryBlock(b.blockId, b.isMod ? b.itemId : undefined);
+                          setBlockPickerOpen(false);
+                        }}
+                        className={`flex items-center gap-2 px-2 py-2 rounded-xl border text-left text-[11px] font-bold cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-amber-400/20 border-amber-400 text-amber-100'
+                            : 'bg-[#161C28] border-white/10 text-slate-200 hover:bg-[#222B3E]'
+                        }`}
+                      >
+                        <img
+                          src={getItemIconDataUrl(b.itemId)}
+                          alt={b.name}
+                          className="w-6 h-6 pixelated shrink-0"
+                        />
+                        <span className="truncate">{b.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Right Collapsible Studio Inspector Panel (Emote Creator layout) */}
