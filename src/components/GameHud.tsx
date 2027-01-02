@@ -8,6 +8,7 @@ import {
   Eye,
   Feather,
   Gamepad2,
+  Hammer,
   Moon,
   Pause,
   Play,
@@ -28,6 +29,8 @@ interface GameHudProps {
   compactHeight: boolean;
   showPovButton: boolean;
   showEmoteButton: boolean;
+  showBbsButton: boolean;
+  showBuilderButton: boolean;
   bbsPlaying: boolean;
   bbsHasProjects: boolean;
   onCyclePov: () => void;
@@ -36,6 +39,7 @@ interface GameHudProps {
   onOpenSettings: () => void;
   onOpenCommandBar: () => void;
   onOpenStudio: () => void;
+  onOpenBuilder?: () => void;
   onTogglePlayAnimation: () => void;
   onSelectHotbar: (idx: number) => void;
   onDropItem: (entireStack?: boolean) => void;
@@ -50,6 +54,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   compactHeight,
   showPovButton,
   showEmoteButton,
+  showBbsButton,
+  showBuilderButton,
   bbsPlaying,
   bbsHasProjects,
   onCyclePov,
@@ -58,6 +64,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onOpenSettings,
   onOpenCommandBar,
   onOpenStudio,
+  onOpenBuilder,
   onTogglePlayAnimation,
   onSelectHotbar,
   onDropItem,
@@ -343,31 +350,47 @@ export const GameHud: React.FC<GameHudProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onTogglePlayAnimation}
-            className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
-              bbsPlaying
-                ? 'bg-[#243622] border-[#5B9A47] text-[#9AF082]'
-                : bbsHasProjects
-                  ? 'bg-[#121418]/86 hover:bg-[#1E222A] border-[#5B9A47]/75 text-[#8DE276]'
-                  : 'bg-[#121418]/86 hover:bg-[#1E222A] border-[#343A46] text-[#9BA5B4]'
-            }`}
-            title={bbsPlaying ? 'Pause Studio Animation' : 'Play Studio Animation'}
-          >
-            {bbsPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-            <span className="hidden @xl:inline">{bbsPlaying ? 'Pause' : 'Play'}</span>
-          </button>
+          {showBbsButton && (
+            <>
+              <button
+                type="button"
+                onClick={onTogglePlayAnimation}
+                className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                  bbsPlaying
+                    ? 'bg-[#243622] border-[#5B9A47] text-[#9AF082]'
+                    : bbsHasProjects
+                      ? 'bg-[#121418]/86 hover:bg-[#1E222A] border-[#5B9A47]/75 text-[#8DE276]'
+                      : 'bg-[#121418]/86 hover:bg-[#1E222A] border-[#343A46] text-[#9BA5B4]'
+                }`}
+                title={bbsPlaying ? 'Pause Studio Animation' : 'Play Studio Animation'}
+              >
+                {bbsPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                <span className="hidden @xl:inline">{bbsPlaying ? 'Pause' : 'Play'}</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={onOpenStudio}
-            className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#2C2518] hover:bg-[#3A301F] border border-[#F2B138]/80 text-xs font-semibold text-[#F2B138] cursor-pointer transition-colors"
-            title="Blockbuster / BBS Studio"
-          >
-            <Clapperboard className="w-4 h-4" />
-            <span className="hidden @xl:inline">Studio</span>
-          </button>
+              <button
+                type="button"
+                onClick={onOpenStudio}
+                className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#2C2518] hover:bg-[#3A301F] border border-[#F2B138]/80 text-xs font-semibold text-[#F2B138] cursor-pointer transition-colors"
+                title="Blockbuster / BBS Studio"
+              >
+                <Clapperboard className="w-4 h-4" />
+                <span className="hidden @xl:inline">Studio</span>
+              </button>
+            </>
+          )}
+
+          {showBuilderButton && onOpenBuilder && (
+            <button
+              type="button"
+              onClick={onOpenBuilder}
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#162533] hover:bg-[#1E3346] border border-sky-400/75 text-xs font-semibold text-sky-200 cursor-pointer transition-colors"
+              title="Builder Studio (FreeCam & 3D Gizmos)"
+            >
+              <Hammer className="w-4 h-4 text-sky-300" />
+              <span className="hidden @xl:inline">Build</span>
+            </button>
+          )}
 
           <button
             type="button"

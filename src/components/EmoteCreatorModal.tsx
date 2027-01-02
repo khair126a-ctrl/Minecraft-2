@@ -14,15 +14,19 @@ import {
   Download,
   FilePlus2,
   FolderOpen,
+  Footprints,
   GripHorizontal,
   Hand,
+  Home,
   KeyRound,
   Layers,
+  Lock,
   Maximize2,
   Move,
   Orbit,
   Pause,
   Play,
+  Plus,
   Redo2,
   Repeat,
   RotateCcw,
@@ -51,6 +55,7 @@ import {
 import {
   cloneBonePose,
   createBlankEmote,
+  EmoteFormatMode,
   loadSavedEmotes,
   M2eAttachBone,
   M2eEmote,
@@ -141,7 +146,9 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
   customSkinDataUrl,
 }) => {
   const [library, setLibrary] = useState<M2eEmote[]>(() => loadSavedEmotes());
-  const [emote, setEmote] = useState<M2eEmote>(() => createBlankEmote(''));
+  const [emote, setEmote] = useState<M2eEmote>(() => createBlankEmote('', 'idle'));
+  const [showHome, setShowHome] = useState(true);
+  const [showFormatPicker, setShowFormatPicker] = useState(false);
   const [undoStack, setUndoStack] = useState<M2eEmote[]>([]);
   const [redoStack, setRedoStack] = useState<M2eEmote[]>([]);
   const [nameError, setNameError] = useState<string | null>(null);
@@ -233,6 +240,16 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
   useEffect(() => { poseRef.current = currentPose; }, [currentPose]);
   useEffect(() => { camDragToolRef.current = camDragTool; }, [camDragTool]);
 
+  useEffect(() => {
+    if (open) {
+      setLibrary(loadSavedEmotes());
+      setShowHome(true);
+      setShowFormatPicker(false);
+      setPlaying(false);
+      playingRef.current = false;
+    }
+  }, [open]);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2600);
@@ -275,7 +292,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
   }, [propSearch]);
 
   const updateTimelineDom = useCallback((t: number, duration: number) => {
-    const dur = Math.max(0.5, duration);
+    const dur = Math.max(0.05, duration);
     const pct = Math.max(0, Math.min(100, (t / dur) * 100));
     if (timecodeRef.current) timecodeRef.current.textContent = formatSec(t);
     if (playheadNeedleRef.current) playheadNeedleRef.current.style.left = `${pct}%`;
@@ -678,7 +695,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
       // Advance playback strictly through refs (ZERO 60fps React re-render jitter!)
       if (playingRef.current) {
         const em = emoteRef.current;
-        const dur = Math.max(0.5, em.duration);
+        const dur = Math.max(0.05, em.duration);
         let nextT = playheadRef.current + dt * speedRef.current;
         if (nextT >= dur) {
           if (em.loop) {
@@ -888,14 +905,15 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
   const handleApplyDuration = (rawVal: string) => {
     setDurationDraft(rawVal);
     const parsed = parseFloat(rawVal);
-    if (Number.isFinite(parsed) && parsed >= 0.5) {
-      setEmote((prev) => ({ ...prev, duration: parsed }));
-      if (playheadRef.current > parsed) handleScrub(parsed);
-      else updateTimelineDom(playheadRef.current, parsed);
+    if (Number.isFinite(parsed) && parsed >= 0.05) {
+      const cleanDur = Math.round(parsed * 100) / 100;
+      setEmote((prev) => ({ ...prev, duration: cleanDur }));
+      if (playheadRef.current > cleanDur) handleScrub(cleanDur);
+      else updateTimelineDom(playheadRef.current, cleanDur);
     }
   };
 
-  const clampZoom = (z: number) => Math.round(Math.max(1, Math.min(12, z)) * 100) / 100;
+  const clampZoom = (z: number) => Math.round(Math.max(1, Math.min(40, z)) * 100) / 100;
 
   const adjustTimelineZoom = (nextZoom: number, focalRatio?: number) => {
     const scroller = timelineScrollRef.current;
@@ -971,15 +989,29 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
   };
 
   const timelineTicks = useMemo(() => {
-    const dur = Math.max(0.5, emote.duration);
+    const dur = Math.max(0.05, emote.duration);
     const pxPerSec = (timelineZoom * 720) / dur;
-    const step = pxPerSec >= 180 ? 0.1 : pxPerSec >= 90 ? 0.2 : pxPerSec >= 40 ? 0.5 : 1.0;
+    let step =
+      pxPerSec >= 1800 ? 0.01 :
+      pxPerSec >= 750 ? 0.02 :
+      pxPerSec >= 350 ? 0.05 :
+      pxPerSec >= 160 ? 0.1 :
+      pxPerSec >= 80 ? 0.2 :
+      pxPerSec >= 40 ? 0.5 :
+      1.0;
+    const minStepForCap = dur / 320;
+    if (step < minStepForCap) {
+      step = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10].find((s) => s >= minStepForCap) ?? Math.ceil(minStepForCap);
+    }
     const ticks: Array<{ t: number; major: boolean }> = [];
-    const maxSteps = Math.min(240, Math.floor(dur / step));
+    const maxSteps = Math.min(340, Math.floor(dur / step));
     for (let i = 0; i <= maxSteps; i++) {
       const t = Math.round(i * step * 100) / 100;
-      if (t > dur + 0.001) break;
-      const major = Math.abs(t - Math.round(t)) < 0.01 || Math.abs((t * 2) - Math.round(t * 2)) < 0.01 && step >= 0.5;
+      if (t > dur + 0.0005) break;
+      const major =
+        Math.abs(t - Math.round(t)) < 0.002 ||
+        (step <= 0.02 && Math.abs(t * 10 - Math.round(t * 10)) < 0.002) ||
+        (step >= 0.5 && Math.abs(t * 2 - Math.round(t * 2)) < 0.002);
       ticks.push({ t, major });
     }
     return ticks;
@@ -1011,21 +1043,21 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
           p.id === selectedPropId
             ? {
                 ...p,
-                keyframes: [...p.keyframes.filter((k) => Math.abs(k.time - t) > 0.03), newKf].sort((a, b) => a.time - b.time),
+                keyframes: [...p.keyframes.filter((k) => Math.abs(k.time - t) > 0.004), newKf].sort((a, b) => a.time - b.time),
               }
             : p
         ),
       }));
-      showToast(`Prop keyframe saved at ${t}s`);
+      showToast(`Prop keyframe saved at ${t.toFixed(2)}s`);
       return;
     }
 
     const kf = { id: makeEmoteId('kf'), time: t, pose: cloneBonePose(poseRef.current) };
     setEmote((prev) => ({
       ...prev,
-      boneKeyframes: [...prev.boneKeyframes.filter((k) => Math.abs(k.time - t) > 0.03), kf].sort((a, b) => a.time - b.time),
+      boneKeyframes: [...prev.boneKeyframes.filter((k) => Math.abs(k.time - t) > 0.004), kf].sort((a, b) => a.time - b.time),
     }));
-    showToast(`Keyframe saved at ${t}s`);
+    showToast(`Keyframe saved at ${t.toFixed(2)}s`);
   };
 
   const deleteKeyframeNearPlayhead = () => {
@@ -1036,7 +1068,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
         ...prev,
         props: prev.props.map((p) =>
           p.id === selectedPropId
-            ? { ...p, keyframes: p.keyframes.filter((k) => Math.abs(k.time - t) > 0.12) }
+            ? { ...p, keyframes: p.keyframes.filter((k) => Math.abs(k.time - t) > 0.03) }
             : p
         ),
       }));
@@ -1045,7 +1077,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
     }
     setEmote((prev) => ({
       ...prev,
-      boneKeyframes: prev.boneKeyframes.filter((k) => Math.abs(k.time - t) > 0.12),
+      boneKeyframes: prev.boneKeyframes.filter((k) => Math.abs(k.time - t) > 0.03),
     }));
     showToast('Deleted bone keyframe');
   };
@@ -1186,6 +1218,8 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
       setDurationDraft(String(parsed.emote.duration));
       setLibrary(saveEmoteToLibrary(parsed.emote));
       setNameError(null);
+      setShowHome(false);
+      setShowFormatPicker(false);
       handleScrub(0);
       showToast(`Imported "${parsed.emote.name}"`);
     } catch {
@@ -1288,6 +1322,35 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
         : 'bg-[#1A202D] border-white/10 text-slate-300 hover:bg-[#242C3D] hover:text-white'
     }`;
 
+  const startNewEmoteWithFormat = (format: EmoteFormatMode) => {
+    pushUndo(emote);
+    const blank = createBlankEmote('', format);
+    setEmote(blank);
+    setDurationDraft(String(blank.duration));
+    setSelectedPropId(null);
+    setNameError(null);
+    setPlaying(false);
+    playingRef.current = false;
+    setShowFormatPicker(false);
+    setShowHome(false);
+    handleScrub(0);
+    showToast(format === 'idle' ? 'New Idle Emote (stand still)' : 'New Running Emote (walk & jump)');
+  };
+
+  const openExistingEmote = (item: M2eEmote) => {
+    pushUndo(emote);
+    setEmote(item);
+    setDurationDraft(String(item.duration));
+    setSelectedPropId(null);
+    setNameError(null);
+    setPlaying(false);
+    playingRef.current = false;
+    setShowFormatPicker(false);
+    setShowHome(false);
+    handleScrub(0);
+    showToast(`Loaded "${item.name}"`);
+  };
+
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-[#090B10] text-slate-100 select-none font-sans">
       <input
@@ -1297,6 +1360,182 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
         className="hidden"
         onChange={handleImportM2eFile}
       />
+
+      {/* Home Screen: Existing Emotes Library + Create New Emote */}
+      {showHome && (
+        <div className="absolute inset-0 z-50 flex flex-col bg-[#090B10]/98 backdrop-blur-md">
+          <div className="flex items-center justify-between gap-2 px-4 py-3 bg-[#0F131C] border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <div className="flex items-center justify-center w-8 h-8 rounded-xl bg-gradient-to-br from-amber-500/25 to-orange-600/25 border border-amber-400/40">
+                <Sparkles className="w-4 h-4 text-amber-300" />
+              </div>
+              <div>
+                <h2 className="text-sm font-black uppercase tracking-wider text-amber-200">Emote Studio</h2>
+                <p className="text-[11px] text-slate-400">Pick an existing emote or create a new one</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#2B2040] border border-violet-500/40 text-violet-100 hover:bg-[#3A2B56] cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Import .m2e</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-rose-950/80 border border-rose-500/50 text-rose-100 hover:bg-rose-800/80 cursor-pointer"
+                title="Close Emote Creator"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 max-w-5xl w-full mx-auto space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-black text-white">Your Emotes ({library.length})</h3>
+                <p className="text-xs text-slate-400">Tap any emote to edit keyframes, loop, statue mode, or 0.01s timing.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowFormatPicker(true)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-black bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 shadow-[0_0_24px_rgba(251,191,36,0.35)] hover:brightness-110 cursor-pointer"
+              >
+                <Plus className="w-4 h-4 stroke-[3]" />
+                <span>Create New Emote</span>
+              </button>
+            </div>
+
+            {library.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-white/15 bg-[#0F131C] p-10 text-center space-y-3">
+                <Sparkles className="w-8 h-8 text-amber-300/60 mx-auto" />
+                <div className="text-sm font-bold text-slate-200">No emotes yet</div>
+                <p className="text-xs text-slate-400 max-w-sm mx-auto">Create an Idle Emote (stand still to perform) or a Running Emote (walk and jump while playing).</p>
+                <button
+                  type="button"
+                  onClick={() => setShowFormatPicker(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-amber-400 text-slate-950 hover:bg-amber-300 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4 stroke-[3]" />
+                  <span>Create New Emote</span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {library.map((item) => {
+                  const isRunning = item.emoteType === 'running';
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => openExistingEmote(item)}
+                      className="text-left p-4 rounded-2xl bg-[#131926] border border-white/10 hover:border-amber-400/70 hover:bg-[#1B2336] transition-all cursor-pointer group space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="font-black text-sm text-white group-hover:text-amber-200 truncate">
+                          {item.name}
+                        </div>
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider shrink-0 border ${
+                            isRunning
+                              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                              : 'bg-sky-500/20 border-sky-400/50 text-sky-300'
+                          }`}
+                        >
+                          {isRunning ? <Footprints className="w-2.5 h-2.5" /> : <User className="w-2.5 h-2.5" />}
+                          {isRunning ? 'Running' : 'Idle'}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400 font-mono">
+                        <span>{item.duration.toFixed(2)}s</span>
+                        <span>·</span>
+                        <span>{item.boneKeyframes.length} KF</span>
+                        <span>·</span>
+                        <span>{item.props.length} props</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {item.loop && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/40 text-sky-300 text-[9px] font-bold uppercase">
+                            <Repeat className="w-2.5 h-2.5" />
+                            Loop
+                          </span>
+                        )}
+                        {item.statue && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-400/40 text-violet-300 text-[9px] font-bold uppercase">
+                            <Lock className="w-2.5 h-2.5" />
+                            Statue
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Format Picker Modal: Idle Emote vs Running Emote */}
+      {showFormatPicker && (
+        <div
+          className="absolute inset-0 z-[60] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
+          onClick={() => setShowFormatPicker(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-[#111622] border border-white/15 shadow-2xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-black text-white">Choose Emote Format</h3>
+                <p className="text-xs text-slate-400 mt-0.5">Select how players can perform this emote in-game.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowFormatPicker(false)}
+                className="p-1.5 rounded-lg bg-[#1B2233] border border-white/10 text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => startNewEmoteWithFormat('idle')}
+                className="text-left p-4 rounded-xl bg-[#161E2E] border border-sky-400/40 hover:border-sky-300 hover:bg-sky-500/15 transition-all cursor-pointer space-y-2"
+              >
+                <div className="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/50 flex items-center justify-center text-sky-300">
+                  <User className="w-5 h-5" />
+                </div>
+                <div className="text-sm font-black text-white">Idle Emote</div>
+                <p className="text-[11px] text-slate-300 leading-relaxed">
+                  You must stand still to perform this emote. Moving or jumping stops it.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => startNewEmoteWithFormat('running')}
+                className="text-left p-4 rounded-xl bg-[#161E2E] border border-emerald-400/40 hover:border-emerald-300 hover:bg-emerald-500/15 transition-all cursor-pointer space-y-2"
+              >
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/50 flex items-center justify-center text-emerald-300">
+                  <Footprints className="w-5 h-5" />
+                </div>
+                <div className="text-sm font-black text-white">Running Emote</div>
+                <p className="text-[11px] text-slate-300 leading-relaxed">
+                  Can be performed freely while walking, sprinting, or jumping around.
+                </p>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Compact Modern Top Header Bar */}
       <header className="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 bg-[#0F131C]/95 border-b border-white/10 backdrop-blur-md">
@@ -1356,14 +1595,18 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
           <button
             type="button"
             onClick={() => {
-              pushUndo(emote);
-              const blank = createBlankEmote('');
-              setEmote(blank);
-              setDurationDraft(String(blank.duration));
-              setSelectedPropId(null);
-              handleScrub(0);
-              showToast('New blank emote created');
+              setLibrary(loadSavedEmotes());
+              setShowHome(true);
             }}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold bg-[#191F2B] border border-white/10 hover:bg-[#252E3F] cursor-pointer"
+            title="Back to Emotes Library"
+          >
+            <Home className="w-3.5 h-3.5 text-amber-300" />
+            <span>Library</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowFormatPicker(true)}
             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold bg-[#191F2B] border border-white/10 hover:bg-[#252E3F] cursor-pointer"
           >
             <FilePlus2 className="w-3.5 h-3.5" />
@@ -1990,24 +2233,21 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => {
-                      pushUndo(emote);
-                      setEmote(item);
-                      setDurationDraft(String(item.duration));
-                      setSelectedPropId(null);
-                      handleScrub(0);
-                      showToast(`Loaded "${item.name}"`);
-                    }}
+                    onClick={() => openExistingEmote(item)}
                     className="w-full text-left p-3 rounded-2xl bg-[#161C28] border border-white/10 hover:border-amber-400/60 hover:bg-[#20293B] cursor-pointer transition-colors"
                   >
                     <div className="font-black text-sm text-white truncate">{item.name}</div>
-                    <div className="text-[11px] text-slate-400 mt-1 flex items-center gap-2">
-                      <span>{item.duration.toFixed(1)}s</span>
+                    <div className="text-[11px] text-slate-400 mt-1 flex flex-wrap items-center gap-1.5">
+                      <span>{item.duration.toFixed(2)}s</span>
                       <span>·</span>
                       <span>{item.boneKeyframes.length} KF</span>
                       <span>·</span>
                       <span>{item.props.length} props</span>
-                      {item.loop && <span className="text-emerald-400 font-bold">LOOP</span>}
+                      <span className={item.emoteType === 'running' ? 'text-emerald-300 font-bold' : 'text-sky-300 font-bold'}>
+                        {item.emoteType === 'running' ? 'RUN' : 'IDLE'}
+                      </span>
+                      {item.loop && <span className="text-sky-400 font-bold">LOOP</span>}
+                      {item.statue && <span className="text-violet-300 font-bold">STATUE</span>}
                     </div>
                   </button>
                 ))}
@@ -2066,15 +2306,65 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
 
             <button
               type="button"
-              onClick={() => setEmote((prev) => ({ ...prev, loop: !prev.loop }))}
+              onClick={() =>
+                setEmote((prev) => ({
+                  ...prev,
+                  emoteType: prev.emoteType === 'running' ? 'idle' : 'running',
+                }))
+              }
+              className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                emote.emoteType === 'running'
+                  ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                  : 'bg-sky-500/20 border-sky-400/60 text-sky-200'
+              }`}
+              title={
+                emote.emoteType === 'running'
+                  ? 'Running Emote: playable while walking or jumping (click to switch to Idle)'
+                  : 'Idle Emote: must stand still to perform (click to switch to Running)'
+              }
+            >
+              {emote.emoteType === 'running' ? <Footprints className="w-3.5 h-3.5" /> : <User className="w-3.5 h-3.5" />}
+              <span>{emote.emoteType === 'running' ? 'Running' : 'Idle'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setEmote((prev) => ({
+                  ...prev,
+                  loop: !prev.loop,
+                  statue: !prev.loop ? false : prev.statue,
+                }))
+              }
               className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
                 emote.loop
                   ? 'bg-sky-500/25 border-sky-400 text-sky-200'
-                  : 'bg-[#1A202D] border-white/10 text-slate-400'
+                  : 'bg-[#1A202D] border-white/10 text-slate-400 hover:text-white'
               }`}
+              title="Loop animation continuously in-game"
             >
               <Repeat className="w-3.5 h-3.5" />
               <span>Loop</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setEmote((prev) => ({
+                  ...prev,
+                  statue: !prev.statue,
+                  loop: !prev.statue ? false : prev.loop,
+                }))
+              }
+              className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                emote.statue
+                  ? 'bg-violet-500/25 border-violet-400 text-violet-200'
+                  : 'bg-[#1A202D] border-white/10 text-slate-400 hover:text-white'
+              }`}
+              title="Statue mode: freeze character on the last keyframe pose when the emote ends"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>Statue</span>
             </button>
 
             <div className="flex items-center rounded-lg overflow-hidden border border-white/10 bg-[#141923]">
@@ -2093,24 +2383,40 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
             </div>
           </div>
 
-          {/* Unlimited Duration Setter + Fine 0.1s Nudge + Timeline Zoom Slider */}
+          {/* Unlimited Duration Setter + Fine 0.01s Nudge + Timeline Zoom Slider */}
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
             <div className="flex items-center gap-0.5 bg-[#141A26] border border-white/10 rounded-lg px-1 py-0.5">
               <button
                 type="button"
                 onClick={() => handleScrub(Math.round(Math.max(0, playheadRef.current - 0.1) * 100) / 100)}
-                className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                className="px-1 py-0.5 rounded text-[10px] font-mono font-bold text-slate-400 hover:bg-white/10 hover:text-white cursor-pointer"
                 title="Step back 0.1s"
               >
                 -0.1
               </button>
-              <span ref={timecodeRef} className="font-mono font-black text-amber-300 text-xs tabular-nums min-w-[44px] text-center">
+              <button
+                type="button"
+                onClick={() => handleScrub(Math.round(Math.max(0, playheadRef.current - 0.01) * 100) / 100)}
+                className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold text-sky-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                title="Step back 0.01s"
+              >
+                -0.01
+              </button>
+              <span ref={timecodeRef} className="font-mono font-black text-amber-300 text-xs tabular-nums min-w-[46px] text-center">
                 {formatSec(playhead)}
               </span>
               <button
                 type="button"
+                onClick={() => handleScrub(Math.round(Math.min(emote.duration, playheadRef.current + 0.01) * 100) / 100)}
+                className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold text-sky-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                title="Step forward 0.01s"
+              >
+                +0.01
+              </button>
+              <button
+                type="button"
                 onClick={() => handleScrub(Math.round(Math.min(emote.duration, playheadRef.current + 0.1) * 100) / 100)}
-                className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                className="px-1 py-0.5 rounded text-[10px] font-mono font-bold text-slate-400 hover:bg-white/10 hover:text-white cursor-pointer"
                 title="Step forward 0.1s"
               >
                 +0.1
@@ -2119,16 +2425,17 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
             <span className="text-slate-500">/</span>
             <input
               type="number"
-              min={0.5}
-              step={0.1}
+              min={0.05}
+              step={0.01}
               value={durationDraft}
               onChange={(e) => handleApplyDuration(e.target.value)}
-              className="w-14 px-1.5 py-1 rounded-lg bg-[#090C12] border border-white/15 font-mono text-right text-[11px] text-white focus:border-amber-400 outline-none select-text"
-              title="Unlimited timeline duration in seconds"
+              onKeyDown={(e) => e.stopPropagation()}
+              className="w-16 px-1.5 py-1 rounded-lg bg-[#090C12] border border-white/15 font-mono text-right text-[11px] text-white focus:border-amber-400 outline-none select-text"
+              title="Timeline duration in seconds (min 0.05s, no max limit)"
             />
             <span className="text-slate-400 font-bold">s</span>
             <div className="hidden xl:flex items-center gap-1">
-              {[1, 2, 5, 15, 60].map((sec) => (
+              {[0.5, 1, 2, 5, 15, 60].map((sec) => (
                 <button
                   key={sec}
                   type="button"
@@ -2140,11 +2447,11 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
               ))}
             </div>
 
-            {/* Pinch / Slider Zoom Controls */}
+            {/* Pinch / Slider Zoom Controls (up to 40x for 0.01s precision) */}
             <div className="flex items-center gap-1 bg-[#141A26] border border-white/10 rounded-lg px-1.5 py-0.5">
               <button
                 type="button"
-                onClick={() => adjustTimelineZoom(timelineZoom - 0.5)}
+                onClick={() => adjustTimelineZoom(timelineZoom - (timelineZoom > 10 ? 2 : 0.5))}
                 className="p-0.5 rounded text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
                 title="Zoom out timeline"
               >
@@ -2153,16 +2460,16 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
               <input
                 type="range"
                 min={1}
-                max={12}
+                max={40}
                 step={0.1}
                 value={timelineZoom}
                 onChange={(e) => adjustTimelineZoom(parseFloat(e.target.value))}
                 className="w-16 sm:w-20 h-1.5 accent-sky-400 cursor-pointer"
-                title="Zoom timeline to place keyframes between 0.1s and 0.9s (or pinch with two fingers)"
+                title="Zoom timeline up to 40x for 0.01s keyframes (or pinch with two fingers)"
               />
               <button
                 type="button"
-                onClick={() => adjustTimelineZoom(timelineZoom + 0.5)}
+                onClick={() => adjustTimelineZoom(timelineZoom + (timelineZoom >= 10 ? 2 : 0.5))}
                 className="p-0.5 rounded text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
                 title="Zoom in timeline"
               >
@@ -2171,7 +2478,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
               <button
                 type="button"
                 onClick={() => adjustTimelineZoom(1, 0)}
-                className="text-[10px] font-mono font-bold text-sky-300 hover:text-white min-w-[28px] text-right cursor-pointer"
+                className="text-[10px] font-mono font-bold text-sky-300 hover:text-white min-w-[32px] text-right cursor-pointer"
                 title="Reset timeline zoom to 1x"
               >
                 {timelineZoom.toFixed(1)}×
@@ -2194,10 +2501,12 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
             style={{ width: `${timelineZoom * 100}%`, minWidth: '100%' }}
             className="space-y-1 relative"
           >
-            {/* Adaptive 0.1s–1.0s Sub-Second Time Ruler */}
+            {/* Adaptive 0.01s–1.0s Sub-Second Time Ruler */}
             <div className="relative h-4 select-none">
               {timelineTicks.map((tk) => {
-                const pct = Math.max(0, Math.min(100, (tk.t / Math.max(0.5, emote.duration)) * 100));
+                const pct = Math.max(0, Math.min(100, (tk.t / Math.max(0.05, emote.duration)) * 100));
+                const decimals =
+                  tk.t % 1 === 0 ? 0 : Math.abs(tk.t * 10 - Math.round(tk.t * 10)) < 0.001 ? 1 : 2;
                 return (
                   <button
                     key={tk.t}
@@ -2207,14 +2516,14 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                     className={`absolute top-0 bottom-0 -translate-x-1/2 flex flex-col items-center cursor-pointer group ${
                       tk.major ? 'z-10' : 'z-0'
                     }`}
-                    title={`Jump to ${tk.t.toFixed(1)}s`}
+                    title={`Jump to ${tk.t.toFixed(2)}s`}
                   >
                     <span
                       className={`font-mono text-[8px] leading-none group-hover:text-amber-300 ${
                         tk.major ? 'text-slate-300 font-bold' : 'text-slate-500'
                       }`}
                     >
-                      {tk.t.toFixed(tk.t % 1 === 0 ? 0 : 1)}s
+                      {tk.t.toFixed(decimals)}s
                     </span>
                     <span
                       className={`w-px mt-0.5 ${
@@ -2231,7 +2540,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                 ref={scrubberInputRef}
                 type="range"
                 min={0}
-                max={Math.max(0.5, emote.duration)}
+                max={Math.max(0.05, emote.duration)}
                 step={0.01}
                 defaultValue={playhead}
                 onChange={(e) => handleScrub(parseFloat(e.target.value))}
@@ -2239,7 +2548,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
               />
               <div
                 ref={playheadNeedleRef}
-                style={{ left: `${Math.max(0, Math.min(100, (playhead / Math.max(0.5, emote.duration)) * 100))}%` }}
+                style={{ left: `${Math.max(0, Math.min(100, (playhead / Math.max(0.05, emote.duration)) * 100))}%` }}
                 className="pointer-events-none absolute top-[-16px] bottom-[-26px] w-0.5 bg-amber-400/90 z-10 shadow-[0_0_8px_rgba(251,191,36,0.9)]"
               />
             </div>
@@ -2250,7 +2559,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                 Body ({emote.boneKeyframes.length})
               </span>
               {emote.boneKeyframes.map((kf) => {
-                const pct = Math.max(0, Math.min(100, (kf.time / Math.max(0.5, emote.duration)) * 100));
+                const pct = Math.max(0, Math.min(100, (kf.time / Math.max(0.05, emote.duration)) * 100));
                 return (
                   <button
                     key={kf.id}
@@ -2282,7 +2591,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                   <span>Delete Prop</span>
                 </button>
                 {selectedProp.keyframes.map((kf) => {
-                  const pct = Math.max(0, Math.min(100, (kf.time / Math.max(0.5, emote.duration)) * 100));
+                  const pct = Math.max(0, Math.min(100, (kf.time / Math.max(0.05, emote.duration)) * 100));
                   return (
                     <button
                       key={kf.id}
@@ -2310,7 +2619,7 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
             </span>
           ) : (
             (selectedProp ? selectedProp.keyframes : emote.boneKeyframes).map((kf) => {
-              const active = Math.abs(kf.time - playhead) <= 0.08;
+              const active = Math.abs(kf.time - playhead) <= 0.008;
               return (
                 <div
                   key={kf.id}

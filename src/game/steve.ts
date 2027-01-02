@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BbsBoneId, BbsBonePose, BbsGizmoMode, BbsSkinPreset } from './bbsTypes';
 import { buildHeldItemMesh } from './models';
-import { NullableSlot } from './types';
+import { ITEM_DEFS, NullableSlot } from './types';
 import { getCachedWebTextures, onWebTexturesReady } from './webTextures';
 
 import { M2sModelPart } from './skinModelTypes';
@@ -558,8 +558,9 @@ export class SteveCharacterRig {
     rArmMesh.userData.bbsBone = 'rightArm';
     this.boneMeshes.rightArm = rArmMesh;
     this.rightArmPivot.add(rArmMesh);
-    this.heldMount.position.set(0, -9.2 * PX, -2.4 * PX);
-    this.heldMount.scale.setScalar(0.58);
+    this.heldMount.position.set(0, -9.8 * PX, -2.0 * PX);
+    this.heldMount.rotation.set(-0.92, 0, 0);
+    this.heldMount.scale.setScalar(0.62);
     this.rightArmPivot.add(this.heldMount);
     this.upperBodyPivot.add(this.rightArmPivot);
 
@@ -1159,7 +1160,26 @@ export class SteveCharacterRig {
     }
 
     if (slot) {
+      const def = ITEM_DEFS[slot.itemId];
+      const isBlock = def?.placeBlock !== undefined;
+      const isToolOrWeapon =
+        Boolean(def?.toolKind) ||
+        def?.category === 'tool' ||
+        Boolean(def?.isModEntry && !isBlock);
+      if (isBlock) {
+        this.heldMount.rotation.set(-0.32, 0, 0);
+        this.heldMount.position.set(0, -9.6 * PX, -2.4 * PX);
+      } else if (isToolOrWeapon) {
+        this.heldMount.rotation.set(-0.95, 0, 0);
+        this.heldMount.position.set(0, -10.2 * PX, -1.8 * PX);
+      } else {
+        this.heldMount.rotation.set(-0.55, 0, 0);
+        this.heldMount.position.set(0, -9.8 * PX, -2.2 * PX);
+      }
       this.heldItemMesh = buildHeldItemMesh(slot, atlasTexture, this.skinTexture);
+      if (isToolOrWeapon) {
+        this.heldItemMesh.position.set(0, 0.14, 0);
+      }
       this.heldItemMesh.traverse((child) => {
         child.frustumCulled = false;
         if ((child as THREE.Mesh).isMesh) {

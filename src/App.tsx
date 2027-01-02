@@ -15,6 +15,7 @@ import {
   useState,
 } from 'react';
 import { BbsStudioActions, BbsStudioOverlay } from './components/BbsStudioOverlay';
+import { BuilderStudioActions, BuilderStudioOverlay } from './components/BuilderStudioOverlay';
 import { ChestModal } from './components/ChestModal';
 import { CommandBar } from './components/CommandBar';
 import { ControlLayoutEditor } from './components/ControlLayoutEditor';
@@ -34,6 +35,7 @@ import { SkinModelEditorModal } from './components/SkinModelEditorModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { soundEngine } from './game/audio';
 import { BbsStudioSnapshot, RenderedVideoResult } from './game/bbsTypes';
+import { BuilderSnapshot } from './game/builderTypes';
 import { loadEmoteWheelSlots, M2eEmote } from './game/emoteTypes';
 import { VoxelGameEngine } from './game/engine';
 import { syncEnabledModsIntoGame } from './game/modStorage';
@@ -157,9 +159,12 @@ function GameShell() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [animateLookMode, setAnimateLookMode] = useState(false);
   const [bbs, setBbs] = useState<BbsStudioSnapshot | null>(null);
+  const [builderSnap, setBuilderSnap] = useState<BuilderSnapshot | null>(null);
   const [renderedVideo, setRenderedVideo] = useState<RenderedVideoResult | null>(null);
   const bbsOpenRef = useRef<boolean>(false);
   bbsOpenRef.current = Boolean(bbs?.open);
+  const builderOpenRef = useRef<boolean>(false);
+  builderOpenRef.current = Boolean(builderSnap?.open);
   const [savedWorlds, setSavedWorlds] = useState<SavedWorldSummary[]>([]);
   const [winSize, setWinSize] = useState<{ w: number; h: number }>(() =>
     getViewportSize()
@@ -197,6 +202,9 @@ function GameShell() {
     engine.setBbsListener((snap) => {
       setBbs(snap);
     });
+    engine.setBuilderListener((snap) => {
+      setBuilderSnap(snap);
+    });
     engine.setRenderReadyListener((result) => {
       setRenderedVideo(result);
     });
@@ -204,6 +212,7 @@ function GameShell() {
     void refreshSavedWorlds();
     return () => {
       engine.setBbsListener(null);
+      engine.setBuilderListener(null);
       engine.setRenderReadyListener(null);
       engine.dispose();
       engineRef.current = null;
@@ -328,7 +337,20 @@ function GameShell() {
         return;
       }
 
-      if (e.code === 'KeyB' && mode === 'playing' && !bbsOpenRef.current) {
+      if (builderOpenRef.current && (e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
+        e.preventDefault();
+        if (e.shiftKey) engine.builder?.redo();
+        else engine.builder?.undo();
+        return;
+      }
+
+      if (builderOpenRef.current && (e.ctrlKey || e.metaKey) && e.code === 'KeyY') {
+        e.preventDefault();
+        engine.builder?.redo();
+        return;
+      }
+
+      if (e.code === 'KeyB' && mode === 'playing' && !bbsOpenRef.current && !builderOpenRef.current) {
         e.preventDefault();
         engine.exitPointerLock();
         setEmoteWheelMode('play');
@@ -342,6 +364,8 @@ function GameShell() {
         if (emoteWheelOpen) {
           setEmoteWheelOpen(false);
           setEmoteToAssign(null);
+        } else if (builderOpenRef.current && mode === 'playing') {
+          engine.setBuilderOpen(false);
         } else if (bbsOpenRef.current && mode === 'playing') {
           engine.setBbsOpen(false);
         } else if (mode === 'inventory' || mode === 'chest') {
@@ -593,6 +617,7 @@ function GameShell() {
           !settingsOpen &&
           !controlEditorOpen &&
           !commandOpen &&
+          !builderSnap?.open &&
           (!bbs?.open || bbs.freeCam || bbs.recordingReplay) && (
             <MobileControls
               rotatedLandscape={isRotatedLandscape}
@@ -618,13 +643,15 @@ function GameShell() {
             />
           )}
 
-        {hud && hud.mode === 'playing' && !bbs?.open && (
+        {hud && hud.mode === 'playing' && !bbs?.open && !builderSnap?.open && (
           <GameHud
             hud={hud}
             touchControlsEnabled={touchControlsEnabled}
             compactHeight={compactHeight}
             showPovButton={settings.showPovButton}
             showEmoteButton={settings.showEmoteButton !== false}
+            showBbsButton={settings.showBbsButton !== false}
+            showBuilderButton={settings.showBuilderButton !== false}
             bbsPlaying={Boolean(bbs?.playing)}
             bbsHasProjects={(bbs?.projects.length ?? 0) > 0}
             onCyclePov={() => engineRef.current?.cyclePovMode()}
@@ -641,12 +668,80 @@ function GameShell() {
               setCommandOpen(true);
             }}
             onOpenStudio={() => engineRef.current?.setBbsOpen(true)}
+            onOpenBuilder={() => engineRef.current?.setBuilderOpen(true)}
             onTogglePlayAnimation={() => engineRef.current?.toggleBbsPlayback()}
             onSelectHotbar={(idx) => engineRef.current?.selectHotbarSlot(idx)}
             onDropItem={(entireStack) => engineRef.current?.dropHeldItem(entireStack)}
             onOpenInventory={() => engineRef.current?.setMode('inventory')}
             onPause={() => engineRef.current?.setMode('paused')}
             onToggleMute={() => engineRef.current?.toggleMute()}
+          />
+        )}
+
+        {hud && hud.mode === 'playing' && builderSnap?.open && (
+          <BuilderStudioOverlay
+            snap={builderSnap}
+            actions={{
+              onClose: () => engineRef.current?.setBuilderOpen(false),
+              onSetTool: (tool) => engineRef.current?.builder.setTool(tool),
+              onSetFreeCam: (a) => engineRef.current?.builder.setFreeCam(a),
+              onSetFlySpeed: (s) => engineRef.current?.builder.setFlySpeed(s),
+              onSetBrushShape: (sh) => engineRef.current?.builder.setBrushShape(sh),
+              onSetBrushRadius: (r) => engineRef.current?.builder.setBrushRadius(r),
+              onSetBrushHollow: (h) => engineRef.current?.builder.setBrushHollow(h),
+              onSetBrushMask: (m) => engineRef.current?.builder.setBrushMask(m),
+              onSetBrushStrength: (st) => engineRef.current?.builder.setBrushStrength(st),
+              onSetSymmetry: (sym) => engineRef.current?.builder.setSymmetry(sym),
+              onSetGizmoTarget: (t) => engineRef.current?.builder.setGizmoTarget(t),
+              onSetGizmoMode: (m) => engineRef.current?.builder.setGizmoMode(m),
+              onSetGizmoSize: (sz) => engineRef.current?.builder.setGizmoSize(sz),
+              onSetPrimaryBlock: (bid, iid) => engineRef.current?.builder.setPrimaryBlock(bid, iid),
+              onTogglePaletteBlock: (bid, iid) => engineRef.current?.builder.togglePaletteBlock(bid, iid),
+              onSetPaletteWeight: (i, w) => engineRef.current?.builder.setPaletteWeight(i, w),
+              onSetReplaceFrom: (v) => engineRef.current?.builder.setReplaceFrom(v),
+              onApplyPrimary: (erase) => engineRef.current?.builder.applyPrimaryActionAtCursor(Boolean(erase)),
+              onSetPos1: () => engineRef.current?.builder.setPos1AtCursor(),
+              onSetPos2: () => engineRef.current?.builder.setPos2AtCursor(),
+              onSetLineA: () => {
+                const b = engineRef.current?.builder;
+                if (!b) return;
+                b.lineA = b.getActiveCursorBlock();
+                b.showToast(`Line A set (${b.lineA.x}, ${b.lineA.y}, ${b.lineA.z})`);
+                b.emit();
+              },
+              onSetLineBAndBuild: () => {
+                const b = engineRef.current?.builder;
+                if (!b) return;
+                if (!b.lineA) {
+                  b.showToast('Set Line Point A first');
+                  return;
+                }
+                b.lineB = b.getActiveCursorBlock();
+                b.commitLine();
+              },
+              onClearLine: () => {
+                const b = engineRef.current?.builder;
+                if (!b) return;
+                b.lineA = null;
+                b.lineB = null;
+                b.emit();
+              },
+              onSelectionFill: (mode) => engineRef.current?.builder.selectionFill(mode),
+              onSelectionClear: () => engineRef.current?.builder.selectionClear(),
+              onSelectionReplace: () => engineRef.current?.builder.selectionReplace(),
+              onSelectionCopy: (cut) => engineRef.current?.builder.selectionCopy(Boolean(cut)),
+              onSelectionStack: (ax, dir, cnt) => engineRef.current?.builder.selectionStack(ax, dir, cnt),
+              onRotatePaste90: () => engineRef.current?.builder.rotatePaste90(),
+              onFlipPaste: (ax) => engineRef.current?.builder.flipPaste(ax),
+              onStampPaste: () => engineRef.current?.builder.stampPaste(),
+              onSaveBlueprint: (name) => engineRef.current?.builder.saveSelectionBlueprint(name),
+              onLoadBlueprint: (bp) => engineRef.current?.builder.loadBlueprintToPaste(bp),
+              onDeleteBlueprint: (id) => engineRef.current?.builder.deleteBlueprint(id),
+              onUndo: () => engineRef.current?.builder.undo(),
+              onRedo: () => engineRef.current?.builder.redo(),
+              onTeleportPlayerHere: () => engineRef.current?.builder.teleportPlayerHere(),
+              onFreeCamMove: (fwd, right, up) => engineRef.current?.setBuilderFreeCamMove(fwd, right, up),
+            } satisfies BuilderStudioActions}
           />
         )}
 

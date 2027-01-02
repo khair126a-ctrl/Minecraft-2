@@ -122,8 +122,9 @@ export const EmoteWheelModal: React.FC<EmoteWheelModalProps> = ({
                   {emote ? emote.name : mode === 'assign' ? '+ Assign' : 'Empty'}
                 </span>
                 {emote && (
-                  <span className="text-[8px] opacity-75">
-                    {emote.duration.toFixed(1)}s{emote.loop ? ' ∞' : ''}
+                  <span className="text-[8px] opacity-80 leading-tight">
+                    {emote.duration.toFixed(2)}s · {emote.emoteType === 'running' ? 'RUN' : 'IDLE'}
+                    {emote.loop ? ' ∞' : emote.statue ? ' ■' : ''}
                   </span>
                 )}
                 {mode === 'assign' && emote && (

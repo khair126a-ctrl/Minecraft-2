@@ -15,6 +15,8 @@ export interface PerformanceSettings {
   autoJump: boolean;
   showPovButton: boolean;
   showEmoteButton: boolean;
+  showBbsButton: boolean;
+  showBuilderButton: boolean;
   shaderPreset: string;
   texturePack: string;
   // Custom controls settings
@@ -79,6 +81,8 @@ export function getDefaultSettings(): PerformanceSettings {
     autoJump: false,
     showPovButton: false,
     showEmoteButton: true,
+    showBbsButton: true,
+    showBuilderButton: true,
     shaderPreset: 'default',
     texturePack: 'classic_hd',
     controlScale: 1.0,
@@ -123,6 +127,14 @@ export function loadPerformanceSettings(): PerformanceSettings {
             typeof legacy.showEmoteButton === 'boolean'
               ? legacy.showEmoteButton
               : defaults.showEmoteButton,
+          showBbsButton:
+            typeof legacy.showBbsButton === 'boolean'
+              ? legacy.showBbsButton
+              : defaults.showBbsButton,
+          showBuilderButton:
+            typeof legacy.showBuilderButton === 'boolean'
+              ? legacy.showBuilderButton
+              : defaults.showBuilderButton,
         };
         savePerformanceSettings(migrated);
         return migrated;
@@ -165,6 +177,14 @@ export function loadPerformanceSettings(): PerformanceSettings {
         typeof parsed.showEmoteButton === 'boolean'
           ? parsed.showEmoteButton
           : defaults.showEmoteButton,
+      showBbsButton:
+        typeof parsed.showBbsButton === 'boolean'
+          ? parsed.showBbsButton
+          : defaults.showBbsButton,
+      showBuilderButton:
+        typeof parsed.showBuilderButton === 'boolean'
+          ? parsed.showBuilderButton
+          : defaults.showBuilderButton,
       shaderPreset:
         typeof parsed.shaderPreset === 'string' && parsed.shaderPreset.length > 0
           ? parsed.shaderPreset

@@ -44,13 +44,19 @@ export interface M2ePropTrack {
   keyframes: M2ePropKeyframe[];
 }
 
+export type EmoteFormatMode = 'idle' | 'running';
+
 export interface M2eEmote {
   format: 'm2e';
   version: 1;
   id: string;
   name: string;
-  duration: number; // seconds (unlimited >= 0.5)
+  duration: number; // seconds (unlimited >= 0.01)
   loop: boolean;
+  /** 'idle' = player must stand still; 'running' = playable while walking/jumping */
+  emoteType?: EmoteFormatMode;
+  /** When true, holds the last keyframe pose after the emote finishes (instead of resetting) */
+  statue?: boolean;
   boneKeyframes: M2eBoneKeyframe[];
   props: M2ePropTrack[];
   updatedAt: number;
@@ -96,7 +102,7 @@ export function cloneBonePose(p: BbsBonePose): BbsBonePose {
   };
 }
 
-export function createBlankEmote(name = ''): M2eEmote {
+export function createBlankEmote(name = '', emoteType: EmoteFormatMode = 'idle'): M2eEmote {
   return {
     format: 'm2e',
     version: 1,
@@ -104,6 +110,8 @@ export function createBlankEmote(name = ''): M2eEmote {
     name,
     duration: 2.5,
     loop: false,
+    emoteType,
+    statue: false,
     boneKeyframes: [],
     props: [],
     updatedAt: Date.now(),
@@ -296,7 +304,9 @@ export function serializeM2eEmote(emote: M2eEmote): string {
     format: 'm2e',
     version: 1,
     name: emote.name.trim(),
-    duration: Math.max(0.5, Number.isFinite(emote.duration) ? emote.duration : 2.5),
+    duration: Math.max(0.05, Number.isFinite(emote.duration) ? emote.duration : 2.5),
+    emoteType: emote.emoteType === 'running' ? 'running' : 'idle',
+    statue: Boolean(emote.statue),
     updatedAt: Date.now(),
   };
   return JSON.stringify(clean, null, 2);
@@ -315,7 +325,7 @@ export function parseM2eJson(raw: string): { ok: true; emote: M2eEmote } | { ok:
     if (!name) {
       return { ok: false, error: 'Emote name is required inside .m2e file.' };
     }
-    const duration = Math.max(0.5, typeof parsed.duration === 'number' && Number.isFinite(parsed.duration) ? parsed.duration : 2.5);
+    const duration = Math.max(0.05, typeof parsed.duration === 'number' && Number.isFinite(parsed.duration) ? parsed.duration : 2.5);
     const emote: M2eEmote = {
       format: 'm2e',
       version: 1,
@@ -323,6 +333,8 @@ export function parseM2eJson(raw: string): { ok: true; emote: M2eEmote } | { ok:
       name,
       duration,
       loop: Boolean(parsed.loop),
+      emoteType: parsed.emoteType === 'running' ? 'running' : 'idle',
+      statue: Boolean(parsed.statue),
       boneKeyframes: Array.isArray(parsed.boneKeyframes) ? parsed.boneKeyframes : [],
       props: Array.isArray(parsed.props) ? parsed.props : [],
       updatedAt: Date.now(),

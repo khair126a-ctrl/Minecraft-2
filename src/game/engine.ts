@@ -19,6 +19,8 @@ import {
   RenderedVideoResult,
 } from './bbsTypes';
 import { InventoryManager } from './inventory';
+import { BuilderController } from './builderController';
+import { BuilderSnapshot } from './builderTypes';
 import { M2eEmote, sampleEmotePoseAt, sampleEmotePropAt } from './emoteTypes';
 import { hasNativeGalleryBridge, saveBm2FilmFile } from './saveMedia';
 import { buildHeldItemMesh, createOverlookCampfireGroup } from './models';
@@ -371,6 +373,10 @@ export class VoxelGameEngine {
   private onBbsUpdate: ((snapshot: BbsStudioSnapshot) => void) | null = null;
   private freeCamPos = new THREE.Vector3(8.5, 22, 12.5);
   private freeCamVertBtn = 0; // -1 down, 0 neutral, +1 up (from HUD/mobile buttons)
+  private freeCamFwdBtn = 0;
+  private freeCamRightBtn = 0;
+  public builder!: BuilderController;
+  private onBuilderUpdate: ((snapshot: BuilderSnapshot) => void) | null = null;
   private bbsUiSyncTimer = 0;
   private videoRecorder: MediaRecorder | null = null;
   private videoStream: MediaStream | null = null;
@@ -953,6 +959,57 @@ export class VoxelGameEngine {
 
     // Chunk-managed animal entity system (pigs, cows & sheep)
     this.entityManager = new EntityManager(this.scene);
+
+    // Axiom-style Builder Studio controller with live 3D TransformControls gizmos
+    this.builder = new BuilderController({
+      scene: this.scene,
+      camera: this.camera,
+      domElement: this.renderer.domElement,
+      getBlock: (x, y, z) => this.world.getBlock(x, y, z),
+      setBlock: (x, y, z, id, markDirty = true) => this.world.setBlock(x, y, z, id, markDirty),
+      getModBlock: (x, y, z) => this.modBlockRecords.get(`${x},${y},${z}`),
+      setModBlock: (x, y, z, itemId) => {
+        if (itemId) this.upsertModBlockOverlay(x, y, z, itemId, true);
+        else if (this.modBlockRecords.has(`${x},${y},${z}`)) this.removeModBlockOverlay(x, y, z, true);
+      },
+      flushDirtyChunks: () => {
+        const cx = Math.floor(this.camera.position.x / CHUNK_SIZE);
+        const cz = Math.floor(this.camera.position.z / CHUNK_SIZE);
+        this.updateChunkStreaming(cx, cz, true);
+      },
+      getWorldYMax: () => WORLD_Y,
+      getFreeCamPos: () => this.freeCamPos,
+      getAimDir: (out) => {
+        this.getPlayerAimDirection(out);
+        return out;
+      },
+      teleportPlayerTo: (x, y, z) => {
+        this.playerPos.set(x, Math.max(2, y), z);
+        this.prevPlayerPos.copy(this.playerPos);
+        this.playerVel.set(0, 0, 0);
+        this.emitHud();
+      },
+      onDraggingChanged: (dragging) => {
+        if (dragging) {
+          this.draggingLook = false;
+          this.mouseLeftDown = false;
+        }
+      },
+      onOpenChanged: (open) => {
+        if (open) {
+          this.exitPointerLock();
+          this.clearActiveInputs();
+          this.freeCamPos.copy(this.camera.position);
+          if (this.bbs?.open) this.setBbsOpen(false);
+        } else {
+          this.clearActiveInputs();
+          this.freeCamFwdBtn = 0;
+          this.freeCamRightBtn = 0;
+          this.freeCamVertBtn = 0;
+        }
+        this.emitHud();
+      },
+    });
 
     // Particle chip pool
     const chipGeo = new THREE.BoxGeometry(0.11, 0.11, 0.11);
@@ -1686,7 +1743,7 @@ export class VoxelGameEngine {
     this.keys.add(e.code);
 
     if (e.code === 'Space' && this.mode === 'playing') {
-      if (this.bbs?.open && this.bbs.freeCam) {
+      if ((this.bbs?.open && this.bbs.freeCam) || (this.builder?.open && this.builder.freeCam)) {
         e.preventDefault();
         return;
       }
@@ -2102,6 +2159,7 @@ export class VoxelGameEngine {
     if (e.target !== this.renderer.domElement) return;
     if (this.isTouchMouseBlocked(e)) return;
     if (this.boneGizmoDragging || (this.boneGizmo?.enabled && this.boneGizmo.axis !== null)) return;
+    if (this.builder?.open && this.builder.isGizmoActive()) return;
 
     this.mouseDownScreenX = e.clientX;
     this.mouseDownScreenY = e.clientY;
@@ -2109,23 +2167,27 @@ export class VoxelGameEngine {
     const canvas = this.renderer.domElement;
     const isLocked = document.pointerLockElement === canvas;
     const bbsOpenNoRec = Boolean(this.bbs?.open && !this.bbs.recordingReplay);
+    const builderOpen = Boolean(this.builder?.open);
+    const studioNoLock = bbsOpenNoRec || builderOpen;
 
     if (!isLocked) {
       const isFinePointer = window.matchMedia?.('(pointer: fine)').matches ?? true;
-      // Avoid locking the pointer when interacting with BBS Studio actors/gizmo
-      if (isFinePointer && !this.isMobileDevice && !bbsOpenNoRec) {
+      // Avoid locking the pointer when interacting with BBS or Builder Studio gizmos
+      if (isFinePointer && !this.isMobileDevice && !studioNoLock) {
         this.requestPointerLock();
       }
       if (e.button === 0) {
         this.draggingLook = true;
         this.lastDragX = e.clientX;
         this.lastDragY = e.clientY;
-        this.mouseLeftDown = !bbsOpenNoRec;
-        if (!bbsOpenNoRec) {
+        this.mouseLeftDown = !studioNoLock;
+        if (!studioNoLock) {
           this.swingTimer = 0.85;
         }
-      } else if (e.button === 2 && !bbsOpenNoRec) {
+      } else if (e.button === 2 && !studioNoLock) {
         this.mouseRightJustPressed = true;
+      } else if (e.button === 2 && builderOpen) {
+        this.builder.applyPrimaryActionAtCursor(true);
       }
       return;
     }
@@ -2142,6 +2204,13 @@ export class VoxelGameEngine {
     if (e.button === 0) {
       const moved = Math.hypot(e.clientX - this.mouseDownScreenX, e.clientY - this.mouseDownScreenY);
       if (
+        moved < 6 &&
+        this.mode === 'playing' &&
+        this.builder?.open &&
+        !this.builder.gizmoDragging
+      ) {
+        this.builder.applyPrimaryActionAtCursor(false);
+      } else if (
         moved < 6 &&
         this.mode === 'playing' &&
         this.bbs?.open &&
@@ -2490,6 +2559,11 @@ export class VoxelGameEngine {
   }
 
   public playEmote(emote: M2eEmote): void {
+    const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+    if ((emote.emoteType ?? 'idle') === 'idle' && (horizSpeed > 0.35 || !this.onGround)) {
+      this.showToast(`Stand still to perform "${emote.name}" (Idle Emote)`, 2.2);
+      return;
+    }
     this.stopEmote();
     this.activeEmote = emote;
     this.activeEmoteTime = 0;
@@ -3021,7 +3095,10 @@ export class VoxelGameEngine {
     this.targetPitch = this.pitch;
 
     const bbsOpen = Boolean(this.bbs?.open);
+    const builderOpen = Boolean(this.builder?.open);
+    const builderFreeCam = builderOpen && this.builder.freeCam;
     const bbsFreeCam = bbsOpen && this.bbs.freeCam;
+    const anyFreeCam = bbsFreeCam || builderFreeCam;
     const bbsCameraPathActive =
       bbsOpen &&
       !bbsFreeCam &&
@@ -3030,16 +3107,16 @@ export class VoxelGameEngine {
       !this.bbs.recordingReplay;
 
     this.handPivot.visible =
-      this.povMode === 'first' && !bbsFreeCam && !bbsCameraPathActive && !(bbsOpen && this.bbs.hideUi);
+      this.povMode === 'first' && !anyFreeCam && !bbsCameraPathActive && !(bbsOpen && this.bbs.hideUi);
     this.steveRig.root.visible =
-      this.povMode !== 'first' || bbsFreeCam || bbsCameraPathActive;
+      this.povMode !== 'first' || anyFreeCam || bbsCameraPathActive;
 
     const pcx = Math.floor(this.playerPos.x / CHUNK_SIZE);
     const pcz = Math.floor(this.playerPos.z / CHUNK_SIZE);
 
     if (this.mode === 'playing') {
-      if (bbsFreeCam) {
-        this.updateFreeCamMovement(dt);
+      if (anyFreeCam) {
+        this.updateFreeCamMovement(dt, builderFreeCam ? this.builder.flySpeed : undefined);
         this.physicsAccum = 0;
         this.prevPlayerPos.copy(this.playerPos);
       } else {
@@ -3143,10 +3220,13 @@ export class VoxelGameEngine {
       if (this.spyglassActive && this.inventory.getHeldItem()?.itemId !== 'spyglass') {
         this.spyglassActive = false;
       }
-      const streamCx = bbsFreeCam ? Math.floor(this.camera.position.x / CHUNK_SIZE) : pcx;
-      const streamCz = bbsFreeCam ? Math.floor(this.camera.position.z / CHUNK_SIZE) : pcz;
+      const streamCx = anyFreeCam ? Math.floor(this.camera.position.x / CHUNK_SIZE) : pcx;
+      const streamCz = anyFreeCam ? Math.floor(this.camera.position.z / CHUNK_SIZE) : pcz;
       this.updateChunkStreaming(streamCx, streamCz);
       this.updateNearestTorchLights();
+      if (builderOpen) {
+        this.builder.tick(dt);
+      }
 
       if ((bbsOpen || this.bbs?.playing) && (playheadMoved || this.bbs.recordingReplay)) {
         this.bbsUiSyncTimer += dt;
@@ -4111,7 +4191,7 @@ export class VoxelGameEngine {
       .normalize();
   }
 
-  private updateFreeCamMovement(dt: number): void {
+  private updateFreeCamMovement(dt: number, customSpeed?: number): void {
     const keyForward =
       (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
       (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
@@ -4122,10 +4202,11 @@ export class VoxelGameEngine {
       (this.keys.has('Space') || this.keys.has('KeyE') || this.touchJumpHeld || this.freeCamVertBtn > 0 ? 1 : 0) -
       (this.keys.has('KeyC') || this.keys.has('KeyQ') || this.touchCrouchActive || this.freeCamVertBtn < 0 ? 1 : 0);
 
-    const forwardInput = THREE.MathUtils.clamp(keyForward + this.touchMoveY, -1, 1);
-    const strafeInput = THREE.MathUtils.clamp(keyStrafe + this.touchMoveX, -1, 1);
+    const forwardInput = THREE.MathUtils.clamp(keyForward + this.touchMoveY + this.freeCamFwdBtn, -1, 1);
+    const strafeInput = THREE.MathUtils.clamp(keyStrafe + this.touchMoveX + this.freeCamRightBtn, -1, 1);
     const sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchSprint;
-    const speed = sprinting ? 14.0 : 7.5;
+    const baseSpeed = customSpeed ?? 7.5;
+    const speed = sprinting ? baseSpeed * 1.9 : baseSpeed;
 
     this.getPlayerAimDirection(_vRayDir);
     _vRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).normalize();
@@ -4162,15 +4243,20 @@ export class VoxelGameEngine {
       const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
       let emotePose: BbsBonePose | null = null;
       if (this.activeEmote) {
-        if (horizSpeed > 3.2) {
+        const isRunningEmote = this.activeEmote.emoteType === 'running';
+        // Idle emotes require standing still; running emotes stay active while walking/jumping!
+        if (!isRunningEmote && (horizSpeed > 0.45 || (!this.onGround && !this.isFlying))) {
           this.stopEmote();
         } else {
           const em = this.activeEmote;
-          const dur = Math.max(0.5, em.duration);
+          const dur = Math.max(0.05, em.duration);
           this.activeEmoteTime += dt;
           if (this.activeEmoteTime >= dur) {
             if (em.loop) {
-              this.activeEmoteTime %= dur;
+              this.activeEmoteTime = this.activeEmoteTime % dur;
+            } else if (em.statue) {
+              // Hold the exact final keyframe pose like a statue until cancelled (or moving if idle)
+              this.activeEmoteTime = dur;
             } else {
               this.stopEmote();
             }
@@ -4229,7 +4315,15 @@ export class VoxelGameEngine {
       }
     }
 
-    // 2. BBS Free-Cam override
+    // 2. Builder Studio Free-Cam override
+    if (this.builder?.open && this.builder.freeCam) {
+      this.camera.position.copy(this.freeCamPos);
+      this.camera.up.set(0, 1, 0);
+      this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+      return;
+    }
+
+    // 3. BBS Free-Cam override
     if (this.bbs?.open && this.bbs.freeCam) {
       this.camera.position.copy(this.freeCamPos);
       this.camera.up.set(0, 1, 0);
@@ -5722,12 +5816,31 @@ export class VoxelGameEngine {
     this.touchCrouchActive = false;
   }
 
+  public setBuilderListener(fn: ((snap: BuilderSnapshot) => void) | null): void {
+    this.onBuilderUpdate = fn;
+    this.builder?.setListener(fn);
+  }
+
+  public setBuilderOpen(open: boolean): void {
+    this.builder?.setOpen(open);
+    if (open && this.onBuilderUpdate) {
+      this.builder?.emit();
+    }
+  }
+
+  public setBuilderFreeCamMove(fwd: number, right: number, up: number): void {
+    this.freeCamFwdBtn = fwd;
+    this.freeCamRightBtn = right;
+    this.freeCamVertBtn = up;
+  }
+
   public setBbsOpen(open: boolean): void {
     if (!this.bbs) return;
     if (open) {
       this.exitPointerLock();
       this.clearActiveInputs();
       this.freeCamPos.copy(this.camera.position);
+      if (this.builder?.open) this.builder.setOpen(false);
     } else {
       this.clearActiveInputs();
       if (this.videoRecorder && this.videoRecorder.state !== 'inactive') {
@@ -6815,6 +6928,7 @@ export class VoxelGameEngine {
 
   public dispose(): void {
     this.disposed = true;
+    this.builder?.dispose();
     this.unsubWebTex?.();
     this.unsubWebTex = null;
     if (this.boundSkinModelUpdated) {

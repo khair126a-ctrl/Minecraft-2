@@ -45,33 +45,36 @@ export function findCustomDimensionAt(x: number, z: number): CustomModDimension 
 export function findCustomBiomeAt(x: number, z: number, seed = 0): CustomModBiome | null {
   if (isInNetherCoords(x, z) || findCustomDimensionAt(x, z)) return null;
   // Keep spawn area vanilla so new players always start in a familiar clearing
-  if (Math.hypot(x - 8, z - 8) < 48) return null;
+  if (Math.hypot(x - 8, z - 8) < 40) return null;
   const biomes = getEnabledModBiomes();
   if (biomes.length === 0) return null;
 
-  // Deterministic regional biome cells (~144x144 blocks) with warped borders
-  const warpX = Math.sin(z * 0.017 + seed * 0.01) * 18;
-  const warpZ = Math.cos(x * 0.015 - seed * 0.01) * 18;
-  const cellX = Math.floor((x + warpX) / 144);
-  const cellZ = Math.floor((z + warpZ) / 144);
-  let h = (seed | 0) ^ Math.imul(cellX, 0x9e3779b1) ^ Math.imul(cellZ, 0x85ebca77);
-  h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
-  h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
-  const roll = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-
-  // Total rarity weights control how often custom biomes appear across the world
+  // Check biomes using each biome's own unlimited widthBlocks (default 144 blocks wide)
   const totalWeight = biomes.reduce((acc, b) => acc + Math.max(1, Math.min(10, b.rarity || 4)), 0);
-  // About 32% of distant regions host a custom biome (more when many high-rarity biomes exist)
-  const spawnShare = Math.min(0.68, 0.22 + totalWeight * 0.025);
-  if (roll > spawnShare) return null;
+  const spawnShare = Math.min(0.72, 0.25 + totalWeight * 0.03);
 
-  const pickVal = (roll / spawnShare) * totalWeight;
-  let accum = 0;
-  for (const b of biomes) {
-    accum += Math.max(1, Math.min(10, b.rarity || 4));
-    if (pickVal <= accum) return b;
+  for (let idx = 0; idx < biomes.length; idx++) {
+    const b = biomes[idx];
+    const width = Math.max(16, Math.round(b.widthBlocks || 144));
+    const warpAmp = Math.min(28, width * 0.12);
+    const warpX = Math.sin(z * (2.4 / Math.max(32, width)) + seed * 0.01 + idx) * warpAmp;
+    const warpZ = Math.cos(x * (2.2 / Math.max(32, width)) - seed * 0.01 + idx * 1.7) * warpAmp;
+    const cellX = Math.floor((x + warpX) / width);
+    const cellZ = Math.floor((z + warpZ) / width);
+    let h =
+      (seed | 0) ^
+      Math.imul(cellX, 0x9e3779b1) ^
+      Math.imul(cellZ, 0x85ebca77) ^
+      Math.imul(idx + 1, 0x27d4eb2d);
+    h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+    h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+    const roll = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+    const share = (Math.max(1, Math.min(10, b.rarity || 4)) / totalWeight) * spawnShare;
+    if (roll < share) {
+      return b;
+    }
   }
-  return biomes[biomes.length - 1];
+  return null;
 }
 
 export function isInNetherCoords(x: number, z: number): boolean {
@@ -1367,22 +1370,22 @@ export class VoxelWorld {
               data[this.localIdx(lx, surfaceY, lz)] = liqId;
             } else if (
               (customDim.surfaceDecor === 'trees' || (customDim.treeIds && customDim.treeIds.length > 0)) &&
-              roll > 0.986 &&
-              lx >= 3 &&
-              lx <= CHUNK_SIZE - 4 &&
-              lz >= 3 &&
-              lz <= CHUNK_SIZE - 4
+              lx >= 2 &&
+              lx <= CHUNK_SIZE - 3 &&
+              lz >= 2 &&
+              lz <= CHUNK_SIZE - 3 &&
+              ((Math.abs(x) % 6 === 2 && Math.abs(z) % 6 === 2) || roll > 0.992)
             ) {
               const selectedTrees = (customDim.treeIds ?? [])
                 .map((tid) => findCustomModTreeById(tid))
                 .filter((t): t is CustomModTree => Boolean(t));
               if (selectedTrees.length > 0) {
                 const picked = selectedTrees[Math.floor(roll * 10000) % selectedTrees.length];
-                const chanceOk = (this.nTree.hash(x * 7, z * 13) * 100) <= (picked.spawnChance ?? 100);
-                if (chanceOk) {
+                const chancePct = Math.max(0, Math.min(100, picked.spawnChance ?? 100));
+                if (this.nTree.hash(x * 7 + 3, z * 13 + 5) * 100 <= chancePct) {
                   this.stampCustomTree(data, startX, startZ, x, surfaceY, z, picked);
                 }
-              } else {
+              } else if (roll > 0.985) {
                 const trunkH = 3 + (Math.floor(roll * 1000) % 3);
                 for (let dy = 1; dy <= trunkH; dy++) {
                   data[this.localIdx(lx, surfaceY + dy, lz)] = midId;
@@ -1623,21 +1626,27 @@ export class VoxelWorld {
             surfaceY >= WATER_Y &&
             surfaceY + 12 < WORLD_Y &&
             customBiome.treeIds.length > 0 &&
-            lx >= 3 &&
-            lx <= CHUNK_SIZE - 4 &&
-            lz >= 3 &&
-            lz <= CHUNK_SIZE - 4
+            lx >= 1 &&
+            lx <= CHUNK_SIZE - 2 &&
+            lz >= 1 &&
+            lz <= CHUNK_SIZE - 2 &&
+            // Deterministic 5x5 forest grid inside custom biomes so 100% spawnChance
+            // visibly fills the biome instead of rarely rolling 1.2% per column.
+            ((lx === 3 && lz === 3) ||
+              (lx === 11 && lz === 3) ||
+              (lx === 7 && lz === 8) ||
+              (lx === 3 && lz === 12) ||
+              (lx === 12 && lz === 12))
           ) {
-            const tRoll = this.nTree.hash(x * 23 + 3, z * 31 - 5);
-            if (tRoll > 0.988) {
-              const trees = customBiome.treeIds
-                .map((tid) => findCustomModTreeById(tid))
-                .filter((t): t is CustomModTree => Boolean(t));
-              if (trees.length > 0) {
-                const chosen = trees[Math.floor(tRoll * 10000) % trees.length];
-                if (this.nTree.hash(x * 11, z * 19) * 100 <= (chosen.spawnChance ?? 100)) {
-                  this.stampCustomTree(data, startX, startZ, x, surfaceY, z, chosen);
-                }
+            const trees = customBiome.treeIds
+              .map((tid) => findCustomModTreeById(tid))
+              .filter((t): t is CustomModTree => Boolean(t));
+            if (trees.length > 0) {
+              const pickHash = this.nTree.hash(x * 23 + 3, z * 31 - 5);
+              const chosen = trees[Math.floor(pickHash * trees.length) % trees.length];
+              const chancePct = Math.max(0, Math.min(100, chosen.spawnChance ?? 100));
+              if (chancePct >= 100 || this.nTree.hash(x * 11 + 7, z * 19 + 13) * 100 <= chancePct) {
+                this.stampCustomTree(data, startX, startZ, x, surfaceY, z, chosen);
               }
             }
           }

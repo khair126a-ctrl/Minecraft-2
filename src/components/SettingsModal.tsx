@@ -313,6 +313,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               </div>
 
+              {/* BBS Studio Button */}
+              <div className="flex items-center justify-between p-3 rounded-lg bg-[#101318] border border-[#2B313D]">
+                <div>
+                  <div className="text-xs font-semibold text-[#E4E8EE]">BBS Studio Button</div>
+                  <div className="text-[11px] text-[#8B95A6]">
+                    Show Blockbuster / BBS Studio buttons on HUD
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChange({
+                      ...settings,
+                      showBbsButton: settings.showBbsButton === false,
+                    })
+                  }
+                  className={`px-3.5 py-1.5 rounded-lg border text-xs font-mono font-bold cursor-pointer ${
+                    settings.showBbsButton !== false
+                      ? 'bg-[#2B4E24] border-[#5B9A47] text-[#8DE276]'
+                      : 'bg-[#222630] border-[#3A4150] text-[#9BA5B4]'
+                  }`}
+                >
+                  {settings.showBbsButton !== false ? 'ON' : 'OFF'}
+                </button>
+              </div>
+
+              {/* Builder Studio Button */}
+              <div className="flex items-center justify-between p-3 rounded-lg bg-[#101318] border border-[#2B313D]">
+                <div>
+                  <div className="text-xs font-semibold text-[#E4E8EE]">Builder Studio Button</div>
+                  <div className="text-[11px] text-[#8B95A6]">
+                    Show Builder Studio button on HUD
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChange({
+                      ...settings,
+                      showBuilderButton: settings.showBuilderButton === false,
+                    })
+                  }
+                  className={`px-3.5 py-1.5 rounded-lg border text-xs font-mono font-bold cursor-pointer ${
+                    settings.showBuilderButton !== false
+                      ? 'bg-[#2B4E24] border-[#5B9A47] text-[#8DE276]'
+                      : 'bg-[#222630] border-[#3A4150] text-[#9BA5B4]'
+                  }`}
+                >
+                  {settings.showBuilderButton !== false ? 'ON' : 'OFF'}
+                </button>
+              </div>
+
               {/* Brightness / Gamma */}
               <div className="p-3 rounded-lg bg-[#101318] border border-[#2B313D] flex flex-col justify-center">
                 <div className="flex items-center justify-between text-xs mb-1.5">

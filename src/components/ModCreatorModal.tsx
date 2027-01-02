@@ -293,6 +293,7 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
   const [biomeTreeIds, setBiomeTreeIds] = useState<string[]>([]);
   const [biomeMobPool, setBiomeMobPool] = useState<DimensionMobPool>('none');
   const [biomeRarity, setBiomeRarity] = useState(5);
+  const [biomeWidthBlocks, setBiomeWidthBlocks] = useState(144);
   const [biomeEnabled, setBiomeEnabled] = useState(true);
 
   // Mob form (create or edit)
@@ -501,6 +502,7 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
     setBiomeTreeIds([]);
     setBiomeMobPool('none');
     setBiomeRarity(5);
+    setBiomeWidthBlocks(144);
     setBiomeEnabled(true);
   };
 
@@ -922,6 +924,7 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
       treeIds: biomeTreeIds,
       mobPool: biomeMobPool,
       rarity: Math.max(1, Math.min(10, Math.round(biomeRarity))),
+      widthBlocks: Math.max(16, Math.round(Number(biomeWidthBlocks) || 144)),
       enabled: biomeEnabled,
     };
     updateSelectedMod((m) => {
@@ -954,6 +957,7 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
     setBiomeTreeIds(b.treeIds ?? []);
     setBiomeMobPool(b.mobPool ?? 'none');
     setBiomeRarity(b.rarity ?? 5);
+    setBiomeWidthBlocks(b.widthBlocks ?? 144);
     setBiomeEnabled(b.enabled !== false);
   };
 
@@ -3179,6 +3183,38 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
                           </div>
                         </div>
 
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                          <div>
+                            <label className={labelCls}>Biome Width (blocks · no max limit)</label>
+                            <input
+                              type="number"
+                              min={16}
+                              step={1}
+                              value={biomeWidthBlocks}
+                              onChange={(e) => setBiomeWidthBlocks(Math.max(16, Math.round(Number(e.target.value) || 16)))}
+                              onKeyDown={stopKey}
+                              placeholder="e.g. 144, 500, 2000, 10000..."
+                              className={inputCls}
+                            />
+                          </div>
+                          <div className="flex flex-wrap gap-1.5 pb-1">
+                            {[64, 144, 500, 1500, 5000].map((w) => (
+                              <button
+                                key={w}
+                                type="button"
+                                onClick={() => setBiomeWidthBlocks(w)}
+                                className={`px-2 py-1 rounded text-[10px] border cursor-pointer ${
+                                  biomeWidthBlocks === w
+                                    ? 'bg-violet-500/25 border-violet-400 text-violet-200'
+                                    : 'bg-[#0B0F17] border-white/10 text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                {w} blk
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                           <div>
                             <label className={labelCls}>Top Surface</label>
@@ -3394,7 +3430,7 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
                                     {b.name} {!b.enabled && <span className="text-slate-500">(Off)</span>}
                                   </div>
                                   <div className="text-[11px] text-slate-400 truncate">
-                                    Fog {b.fogPercent}% · {b.particleType} · Rarity {b.rarity}/10
+                                    Width {b.widthBlocks ?? 144} blk · Fog {b.fogPercent}% · {b.particleType} · Rarity {b.rarity}/10
                                   </div>
                                 </div>
                               </div>

@@ -658,28 +658,36 @@ export function buildHeldItemMesh(
   // Real custom painted 3D held mesh for user-created Mod items, Mod blocks (all 6 sides!), and Mod spawn eggs!
   if (def?.isModEntry) {
     const isBlock = def.modKind === 'block';
-    const makeTexMat = (url: string | null | undefined): THREE.MeshStandardMaterial => {
+    const makeTexMat = (url: string | null | undefined, forFlatItem = false): THREE.MeshStandardMaterial => {
       let tex: THREE.Texture | null = null;
       if (url) {
         const img = new Image();
         tex = new THREE.Texture(img);
         tex.magFilter = THREE.NearestFilter;
         tex.minFilter = THREE.NearestFilter;
+        tex.generateMipmaps = false;
         tex.colorSpace = THREE.SRGBColorSpace;
-        img.onload = () => {
-          if (tex) tex.needsUpdate = true;
+        tex.flipY = true;
+        const syncTex = () => {
+          if (tex && img.complete && img.naturalWidth > 0) {
+            tex.needsUpdate = true;
+          }
         };
+        img.onload = syncTex;
         img.src = url;
+        syncTex();
       }
       return new THREE.MeshStandardMaterial({
         color: tex ? 0xffffff : new THREE.Color(def.accentColor || '#38BDF8'),
         map: tex ?? undefined,
-        transparent: !isBlock && Boolean(tex),
-        alphaTest: !isBlock && tex ? 0.1 : 0,
+        side: forFlatItem ? THREE.DoubleSide : THREE.FrontSide,
+        transparent: false,
+        alphaTest: forFlatItem && tex ? 0.45 : 0,
+        depthWrite: true,
         emissive: def.modGlowing ? new THREE.Color(def.accentColor || '#FACC15') : new THREE.Color(0x000000),
         emissiveIntensity: def.modGlowing ? 0.35 : 0,
-        roughness: isBlock ? 0.78 : 0.45,
-        metalness: isBlock ? 0.05 : 0.15,
+        roughness: isBlock ? 0.78 : 0.42,
+        metalness: isBlock ? 0.05 : 0.14,
       });
     };
 
@@ -707,10 +715,21 @@ export function buildHeldItemMesh(
       return group;
     }
 
+    // Use a clean double-sided plane instead of a stretched thin BoxGeometry so painted
+    // custom swords, pickaxes, axes, and items never smear or glitch on the edges.
     const customUrl = getModIconDataUrl(itemId);
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.03), makeTexMat(customUrl));
-    group.add(mesh);
-    group.rotation.set(0.08, -0.55, 0.05);
+    const mat = makeTexMat(customUrl, true);
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.38), mat);
+    group.add(plane);
+    if (def.toolKind === 'pickaxe' || def.toolKind === 'axe' || def.toolKind === 'shovel') {
+      group.rotation.set(0.08, -1.15, -0.14);
+      group.position.set(0.02, 0.04, -0.02);
+    } else if (def.toolKind === 'sword') {
+      group.rotation.set(0.08, -0.55, -0.06);
+      group.position.set(0.01, 0.04, -0.02);
+    } else {
+      group.rotation.set(0.08, -0.48, 0.04);
+    }
     return group;
   }
 

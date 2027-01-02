@@ -182,6 +182,7 @@ export interface CustomModBiome {
   treeIds: string[];
   mobPool: DimensionMobPool;
   rarity: number; // 1..10 (higher = more common)
+  widthBlocks?: number; // width of each biome region in blocks (>= 16, no upper limit)
   enabled: boolean;
 }
 
@@ -1225,7 +1226,14 @@ export function getEnabledModBiomes(): CustomModBiome[] {
 }
 
 export function findCustomModTreeById(id: string): CustomModTree | undefined {
-  return getEnabledModTrees().find((t) => t.id === id);
+  const enabled = getEnabledModTrees().find((t) => t.id === id);
+  if (enabled) return enabled;
+  // Also allow matching trees from the same saved library if user edited directly
+  for (const mod of loadUserMods()) {
+    const found = (mod.trees ?? []).find((t) => t.id === id);
+    if (found) return found;
+  }
+  return undefined;
 }
 
 export const DIMENSION_PARTICLE_PRESETS: Array<{
