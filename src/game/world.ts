@@ -3,10 +3,16 @@ import { ATLAS_TILES_PER_ROW, FaceDir, getBlockTile, TileIndex } from './texture
 import { BiomeType, BLOCK_DEFS, BlockId, NullableSlot } from './types';
 import { getBiomeStructureCategory, pickStructureForCell, stampStructureDef } from './structures';
 import {
+  CustomModBiome,
   CustomModDimension,
+  CustomModTree,
+  findCustomModTreeById,
+  getEnabledModBiomes,
   getEnabledModDimensions,
+  getModBlockRuntimeId,
   resolveDimensionBlockId,
 } from './modStorage';
+import { ItemId } from './types';
 
 export const CHUNK_SIZE = 16;
 export const WORLD_Y = 96;
@@ -34,6 +40,38 @@ export function findCustomDimensionAt(x: number, z: number): CustomModDimension 
     }
   }
   return null;
+}
+
+export function findCustomBiomeAt(x: number, z: number, seed = 0): CustomModBiome | null {
+  if (isInNetherCoords(x, z) || findCustomDimensionAt(x, z)) return null;
+  // Keep spawn area vanilla so new players always start in a familiar clearing
+  if (Math.hypot(x - 8, z - 8) < 48) return null;
+  const biomes = getEnabledModBiomes();
+  if (biomes.length === 0) return null;
+
+  // Deterministic regional biome cells (~144x144 blocks) with warped borders
+  const warpX = Math.sin(z * 0.017 + seed * 0.01) * 18;
+  const warpZ = Math.cos(x * 0.015 - seed * 0.01) * 18;
+  const cellX = Math.floor((x + warpX) / 144);
+  const cellZ = Math.floor((z + warpZ) / 144);
+  let h = (seed | 0) ^ Math.imul(cellX, 0x9e3779b1) ^ Math.imul(cellZ, 0x85ebca77);
+  h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+  h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+  const roll = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+
+  // Total rarity weights control how often custom biomes appear across the world
+  const totalWeight = biomes.reduce((acc, b) => acc + Math.max(1, Math.min(10, b.rarity || 4)), 0);
+  // About 32% of distant regions host a custom biome (more when many high-rarity biomes exist)
+  const spawnShare = Math.min(0.68, 0.22 + totalWeight * 0.025);
+  if (roll > spawnShare) return null;
+
+  const pickVal = (roll / spawnShare) * totalWeight;
+  let accum = 0;
+  for (const b of biomes) {
+    accum += Math.max(1, Math.min(10, b.rarity || 4));
+    if (pickVal <= accum) return b;
+  }
+  return biomes[biomes.length - 1];
 }
 
 export function isInNetherCoords(x: number, z: number): boolean {
@@ -278,6 +316,145 @@ export class VoxelWorld {
   public readonly seed: number;
   public readonly spawnPoint = new THREE.Vector3(8.5, 20, 8.5);
   public readonly overlookPoint = new THREE.Vector3(8.5, 18, 4.5);
+  private pendingModOverlays: Array<{ x: number; y: number; z: number; itemId: ItemId }> = [];
+
+  public consumePendingModOverlays(): Array<{ x: number; y: number; z: number; itemId: ItemId }> {
+    if (this.pendingModOverlays.length === 0) return [];
+    const out = this.pendingModOverlays;
+    this.pendingModOverlays = [];
+    return out;
+  }
+
+  private recordModOverlayIfCustom(x: number, y: number, z: number, ref: string): void {
+    if (!ref || !ref.startsWith('mod:')) return;
+    if (this.pendingModOverlays.length > 1200) return;
+    const itemId = getModBlockRuntimeId(ref.slice(4));
+    this.pendingModOverlays.push({ x, y, z, itemId });
+  }
+
+  private stampCustomTree(
+    data: Uint8Array,
+    startX: number,
+    startZ: number,
+    wx: number,
+    baseY: number,
+    wz: number,
+    tree: CustomModTree
+  ): void {
+    const trunkId = resolveDimensionBlockId(tree.trunkBlock);
+    const leavesId = resolveDimensionBlockId(tree.leavesBlock);
+    const accentId = tree.accentBlock ? resolveDimensionBlockId(tree.accentBlock) : BlockId.AIR;
+    const h = Math.max(3, Math.min(14, Math.round(tree.height || 5)));
+    const rad = Math.max(1, Math.min(4, Math.round(tree.canopyRadius || 2)));
+    const place = (gx: number, gy: number, gz: number, blockId: BlockId, ref: string) => {
+      if (blockId === BlockId.AIR || gy <= 0 || gy >= WORLD_Y) return;
+      const lx = gx - startX;
+      const lz = gz - startZ;
+      if (lx < 0 || lx >= CHUNK_SIZE || lz < 0 || lz >= CHUNK_SIZE) return;
+      data[this.localIdx(lx, gy, lz)] = blockId;
+      this.recordModOverlayIfCustom(gx, gy, gz, ref);
+    };
+
+    const trunkH = tree.canopyShape === 'giant' ? Math.max(5, h) : h;
+    // Trunk
+    for (let dy = 1; dy <= trunkH; dy++) {
+      place(wx, baseY + dy, wz, trunkId, tree.trunkBlock);
+      if (tree.canopyShape === 'giant') {
+        place(wx + 1, baseY + dy, wz, trunkId, tree.trunkBlock);
+        place(wx, baseY + dy, wz + 1, trunkId, tree.trunkBlock);
+        place(wx + 1, baseY + dy, wz + 1, trunkId, tree.trunkBlock);
+      }
+    }
+
+    const topY = baseY + trunkH;
+    const maybeFruit = (gx: number, gy: number, gz: number) => {
+      if (accentId === BlockId.AIR || !tree.accentBlock) return false;
+      const r = this.nTree.hash(gx * 37 + gy * 13, gz * 53 - 7);
+      if (r > 0.86) {
+        place(gx, gy, gz, accentId, tree.accentBlock);
+        return true;
+      }
+      return false;
+    };
+
+    if (tree.canopyShape === 'pine') {
+      const tiers = Math.max(3, rad + 2);
+      for (let t = 0; t < tiers; t++) {
+        const y = topY - tiers + t + 2;
+        const r = Math.max(0, Math.round(rad * (1 - t / tiers)));
+        for (let dx = -r; dx <= r; dx++) {
+          for (let dz = -r; dz <= r; dz++) {
+            if (Math.abs(dx) + Math.abs(dz) > r + (r > 1 ? 1 : 0)) continue;
+            if (dx === 0 && dz === 0 && y <= topY) continue;
+            if (!maybeFruit(wx + dx, y, wz + dz)) {
+              place(wx + dx, y, wz + dz, leavesId, tree.leavesBlock);
+            }
+          }
+        }
+      }
+      place(wx, topY + 2, wz, leavesId, tree.leavesBlock);
+    } else if (tree.canopyShape === 'flat') {
+      for (let dy = -1; dy <= 0; dy++) {
+        const r = dy === 0 ? rad : Math.max(1, rad - 1);
+        for (let dx = -r; dx <= r; dx++) {
+          for (let dz = -r; dz <= r; dz++) {
+            if (Math.hypot(dx, dz) > r + 0.35) continue;
+            if (dx === 0 && dz === 0 && dy < 0) continue;
+            if (!maybeFruit(wx + dx, topY + dy + 1, wz + dz)) {
+              place(wx + dx, topY + dy + 1, wz + dz, leavesId, tree.leavesBlock);
+            }
+          }
+        }
+      }
+    } else if (tree.canopyShape === 'weeping') {
+      for (let dy = -1; dy <= 1; dy++) {
+        const r = dy === 1 ? Math.max(1, rad - 1) : rad;
+        for (let dx = -r; dx <= r; dx++) {
+          for (let dz = -r; dz <= r; dz++) {
+            if (Math.hypot(dx, dz) > r + 0.4) continue;
+            if (!maybeFruit(wx + dx, topY + dy, wz + dz)) {
+              place(wx + dx, topY + dy, wz + dz, leavesId, tree.leavesBlock);
+            }
+            // Hanging vines on outer rim
+            if (dy === -1 && Math.abs(Math.hypot(dx, dz) - r) < 0.7) {
+              const drop = 1 + Math.floor(this.nTree.hash((wx + dx) * 19, (wz + dz) * 23) * 3);
+              for (let v = 1; v <= drop; v++) {
+                place(wx + dx, topY - 1 - v, wz + dz, leavesId, tree.leavesBlock);
+              }
+            }
+          }
+        }
+      }
+    } else if (tree.canopyShape === 'giant') {
+      const gr = Math.max(2, rad + 1);
+      for (let dy = -2; dy <= 2; dy++) {
+        const r = dy === 2 ? Math.max(1, gr - 2) : dy === 1 || dy === -2 ? Math.max(1, gr - 1) : gr;
+        for (let dx = -r; dx <= r + 1; dx++) {
+          for (let dz = -r; dz <= r + 1; dz++) {
+            const dist = Math.hypot(dx - 0.5, dz - 0.5);
+            if (dist > r + 0.45) continue;
+            if (!maybeFruit(wx + dx, topY + dy, wz + dz)) {
+              place(wx + dx, topY + dy, wz + dz, leavesId, tree.leavesBlock);
+            }
+          }
+        }
+      }
+    } else {
+      // 'round' default canopy
+      for (let dy = -1; dy <= 2; dy++) {
+        const r = dy === 2 ? Math.max(0, rad - 2) : dy === 1 ? Math.max(1, rad - 1) : rad;
+        for (let dx = -r; dx <= r; dx++) {
+          for (let dz = -r; dz <= r; dz++) {
+            if (Math.abs(dx) === r && Math.abs(dz) === r && r >= 2 && (dy === -1 || dy === 1)) continue;
+            if (dy === 2 && Math.abs(dx) + Math.abs(dz) > r) continue;
+            if (!maybeFruit(wx + dx, topY + dy, wz + dz)) {
+              place(wx + dx, topY + dy, wz + dz, leavesId, tree.leavesBlock);
+            }
+          }
+        }
+      }
+    }
+  }
 
   private readonly chunks = new Map<string, Uint8Array>();
   private readonly modifiedKeys = new Set<string>();
@@ -765,6 +942,8 @@ export class VoxelWorld {
     if (isInNetherCoords(x, z)) return 'Volcanic Basalt';
     const customDim = findCustomDimensionAt(x, z);
     if (customDim) return customDim.name as BiomeType;
+    const customBiome = findCustomBiomeAt(x, z, this.seed);
+    if (customBiome) return customBiome.name as BiomeType;
     const { biome } = this.sampleRawClimate(Math.floor(x), Math.floor(z));
     return BIOME_NAMES[biome] ?? 'Oak Forest';
   }
@@ -1187,30 +1366,41 @@ export class VoxelWorld {
             } else if (customDim.surfaceDecor === 'pools' && roll > 0.97 && liqId !== BlockId.AIR) {
               data[this.localIdx(lx, surfaceY, lz)] = liqId;
             } else if (
-              customDim.surfaceDecor === 'trees' &&
-              roll > 0.988 &&
-              lx >= 2 &&
-              lx <= CHUNK_SIZE - 3 &&
-              lz >= 2 &&
-              lz <= CHUNK_SIZE - 3
+              (customDim.surfaceDecor === 'trees' || (customDim.treeIds && customDim.treeIds.length > 0)) &&
+              roll > 0.986 &&
+              lx >= 3 &&
+              lx <= CHUNK_SIZE - 4 &&
+              lz >= 3 &&
+              lz <= CHUNK_SIZE - 4
             ) {
-              const trunkH = 3 + (Math.floor(roll * 1000) % 3);
-              for (let dy = 1; dy <= trunkH; dy++) {
-                data[this.localIdx(lx, surfaceY + dy, lz)] = midId;
-              }
-              for (let dx = -2; dx <= 2; dx++) {
-                for (let dz = -2; dz <= 2; dz++) {
-                  const man = Math.abs(dx) + Math.abs(dz);
-                  if (man <= 2) {
-                    data[this.localIdx(lx + dx, surfaceY + trunkH, lz + dz)] = accId;
-                  }
-                  if (man <= 1 && surfaceY + trunkH + 1 < WORLD_Y) {
-                    data[this.localIdx(lx + dx, surfaceY + trunkH + 1, lz + dz)] = accId;
+              const selectedTrees = (customDim.treeIds ?? [])
+                .map((tid) => findCustomModTreeById(tid))
+                .filter((t): t is CustomModTree => Boolean(t));
+              if (selectedTrees.length > 0) {
+                const picked = selectedTrees[Math.floor(roll * 10000) % selectedTrees.length];
+                const chanceOk = (this.nTree.hash(x * 7, z * 13) * 100) <= (picked.spawnChance ?? 100);
+                if (chanceOk) {
+                  this.stampCustomTree(data, startX, startZ, x, surfaceY, z, picked);
+                }
+              } else {
+                const trunkH = 3 + (Math.floor(roll * 1000) % 3);
+                for (let dy = 1; dy <= trunkH; dy++) {
+                  data[this.localIdx(lx, surfaceY + dy, lz)] = midId;
+                }
+                for (let dx = -2; dx <= 2; dx++) {
+                  for (let dz = -2; dz <= 2; dz++) {
+                    const man = Math.abs(dx) + Math.abs(dz);
+                    if (man <= 2) {
+                      data[this.localIdx(lx + dx, surfaceY + trunkH, lz + dz)] = accId;
+                    }
+                    if (man <= 1 && surfaceY + trunkH + 1 < WORLD_Y) {
+                      data[this.localIdx(lx + dx, surfaceY + trunkH + 1, lz + dz)] = accId;
+                    }
                   }
                 }
-              }
-              if (surfaceY + trunkH + 2 < WORLD_Y) {
-                data[this.localIdx(lx, surfaceY + trunkH + 2, lz)] = accId;
+                if (surfaceY + trunkH + 2 < WORLD_Y) {
+                  data[this.localIdx(lx, surfaceY + trunkH + 2, lz)] = accId;
+                }
               }
             } else if (
               customDim.surfaceDecor === 'shrines' &&
@@ -1406,6 +1596,54 @@ export class VoxelWorld {
           data[this.localIdx(lx, y, lz)] = block;
         }
 
+        // Apply Custom Mod Biome strata & custom trees when column is inside an enabled custom biome
+        const customBiome = findCustomBiomeAt(x, z, this.seed);
+        if (customBiome) {
+          const cbTop = resolveDimensionBlockId(customBiome.topBlock);
+          const cbMid = resolveDimensionBlockId(customBiome.midBlock);
+          const cbBot = resolveDimensionBlockId(customBiome.bottomBlock);
+          const cbAcc = resolveDimensionBlockId(customBiome.accentBlock);
+          const cbLiq = resolveDimensionBlockId(customBiome.liquidBlock);
+          const accentNoise = this.nOre.value2D(x * 0.16 + 4.1, z * 0.16 - 2.3);
+          for (let y = 1; y <= surfaceY; y++) {
+            if (y === surfaceY) {
+              data[this.localIdx(lx, y, lz)] = accentNoise > 0.87 ? cbAcc : cbTop;
+            } else if (y >= surfaceY - 3) {
+              data[this.localIdx(lx, y, lz)] = cbMid;
+            } else if (y < 6) {
+              data[this.localIdx(lx, y, lz)] = cbBot;
+            }
+          }
+          if (surfaceY < WATER_Y && cbLiq !== BlockId.AIR) {
+            for (let y = surfaceY + 1; y <= WATER_Y; y++) {
+              data[this.localIdx(lx, y, lz)] = cbLiq;
+            }
+          }
+          if (
+            surfaceY >= WATER_Y &&
+            surfaceY + 12 < WORLD_Y &&
+            customBiome.treeIds.length > 0 &&
+            lx >= 3 &&
+            lx <= CHUNK_SIZE - 4 &&
+            lz >= 3 &&
+            lz <= CHUNK_SIZE - 4
+          ) {
+            const tRoll = this.nTree.hash(x * 23 + 3, z * 31 - 5);
+            if (tRoll > 0.988) {
+              const trees = customBiome.treeIds
+                .map((tid) => findCustomModTreeById(tid))
+                .filter((t): t is CustomModTree => Boolean(t));
+              if (trees.length > 0) {
+                const chosen = trees[Math.floor(tRoll * 10000) % trees.length];
+                if (this.nTree.hash(x * 11, z * 19) * 100 <= (chosen.spawnChance ?? 100)) {
+                  this.stampCustomTree(data, startX, startZ, x, surfaceY, z, chosen);
+                }
+              }
+            }
+          }
+          continue;
+        }
+
         if (surfaceY < WATER_Y) {
           for (let y = surfaceY + 1; y <= WATER_Y; y++) {
             if ((biome === 7 || biome === 61 || biome === 21 || biome === 22) && y === WATER_Y) {
@@ -1479,6 +1717,8 @@ export class VoxelWorld {
 
         // Keep spawn overlook clearing open
         if (Math.hypot(tx - 8, tz - 8) < 6.5) continue;
+        // Do not place vanilla trees inside custom mod biomes
+        if (findCustomBiomeAt(tx, tz, this.seed)) continue;
 
         const density = this.nTree.value2D(tx * 0.17, tz * 0.17);
         const { biome, surfaceY } = this.getColumnProfile(tx, tz);

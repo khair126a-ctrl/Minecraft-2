@@ -265,13 +265,16 @@ function GameShell() {
       if (!engine || !mode) return;
 
       const target = e.target as HTMLElement | null;
-      const isTypingTarget = Boolean(
-        target &&
-          (target.tagName === 'INPUT' ||
-            target.tagName === 'TEXTAREA' ||
-            target.tagName === 'SELECT' ||
-            target.isContentEditable)
-      );
+      const activeEl = document.activeElement as HTMLElement | null;
+      const isInputNode = (el: HTMLElement | null) =>
+        Boolean(
+          el &&
+            (el.tagName === 'INPUT' ||
+              el.tagName === 'TEXTAREA' ||
+              el.tagName === 'SELECT' ||
+              el.isContentEditable)
+        );
+      const isTypingTarget = isInputNode(target) || isInputNode(activeEl);
 
       if (settingsOpen || controlEditorOpen || modCreatorOpen || skinEditorOpen || emoteCreatorOpen) {
         if (e.code === 'Escape' && !isTypingTarget) {

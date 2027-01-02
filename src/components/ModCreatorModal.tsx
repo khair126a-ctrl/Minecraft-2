@@ -8,6 +8,7 @@ import {
   Globe,
   Hammer,
   Layers,
+  Mountain,
   PackagePlus,
   Pencil,
   Play,
@@ -18,20 +19,25 @@ import {
   Sparkles,
   Swords,
   Trash2,
+  Trees,
   Upload,
   X,
 } from 'lucide-react';
 import {
   BlockFaceKey,
   CustomBlockFaces,
+  CustomModBiome,
   CustomModBlock,
   CustomModDimension,
   CustomModItem,
   CustomModItemKind,
   CustomModMob,
   CustomModRecipe,
+  CustomModTree,
+  DIMENSION_PARTICLE_PRESETS,
   DIMENSION_PORTAL_BLOCK_REFS,
   DimensionMobPool,
+  DimensionParticleType,
   DimensionSurfaceDecor,
   DimensionTerrainStyle,
   DimensionTimeLock,
@@ -58,6 +64,7 @@ import {
   parseMobFileJson,
   parseModPackJson,
   saveUserMods,
+  TreeCanopyShape,
   UserMod,
 } from '../game/modStorage';
 import { ALL_ITEM_IDS, ArmorSlotKind, ITEM_DEFS } from '../game/types';
@@ -69,7 +76,7 @@ interface ModCreatorModalProps {
   onClose: () => void;
 }
 
-type StudioTab = 'items' | 'blocks' | 'dimensions' | 'mobs' | 'recipes' | 'settings';
+type StudioTab = 'items' | 'blocks' | 'dimensions' | 'trees' | 'biomes' | 'mobs' | 'recipes' | 'settings';
 
 const BLOCK_FACE_META: Array<{ key: BlockFaceKey; short: string; label: string }> = [
   { key: 'top', short: 'Top', label: 'Top (+Y)' },
@@ -244,6 +251,11 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
   const [dimPortalColor, setDimPortalColor] = useState('#2DD4BF');
   const [dimSkyColor, setDimSkyColor] = useState('#0D4F63');
   const [dimFogColor, setDimFogColor] = useState('#083344');
+  const [dimFogPercent, setDimFogPercent] = useState(35);
+  const [dimParticleType, setDimParticleType] = useState<DimensionParticleType>('sparkles');
+  const [dimParticleDensity, setDimParticleDensity] = useState(55);
+  const [dimParticleColor, setDimParticleColor] = useState('#2DD4BF');
+  const [dimTreeIds, setDimTreeIds] = useState<string[]>([]);
   const [dimTerrainStyle, setDimTerrainStyle] = useState<DimensionTerrainStyle>('hills');
   const [dimSurfaceDecor, setDimSurfaceDecor] = useState<DimensionSurfaceDecor>('pillars');
   const [dimBaseHeight, setDimBaseHeight] = useState(14);
@@ -251,6 +263,37 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
   const [dimTimeLock, setDimTimeLock] = useState<DimensionTimeLock>('day');
   const [dimMobPool, setDimMobPool] = useState<DimensionMobPool>('none');
   const dimImportRef = useRef<HTMLInputElement>(null);
+
+  // Tree Creator form
+  const [editingTreeId, setEditingTreeId] = useState<string | null>(null);
+  const [treeName, setTreeName] = useState('');
+  const [treeTrunkBlock, setTreeTrunkBlock] = useState('oak_log');
+  const [treeLeavesBlock, setTreeLeavesBlock] = useState('ruby_block');
+  const [treeAccentBlock, setTreeAccentBlock] = useState('air');
+  const [treeHeight, setTreeHeight] = useState(6);
+  const [treeCanopyRadius, setTreeCanopyRadius] = useState(2);
+  const [treeCanopyShape, setTreeCanopyShape] = useState<TreeCanopyShape>('round');
+  const [treeSpawnChance, setTreeSpawnChance] = useState(85);
+  const [treeGlowingLeaves, setTreeGlowingLeaves] = useState(false);
+
+  // Biome Creator form
+  const [editingBiomeId, setEditingBiomeId] = useState<string | null>(null);
+  const [biomeName, setBiomeName] = useState('');
+  const [biomeTopBlock, setBiomeTopBlock] = useState('ruby_block');
+  const [biomeMidBlock, setBiomeMidBlock] = useState('stone');
+  const [biomeBottomBlock, setBiomeBottomBlock] = useState('deepslate');
+  const [biomeLiquidBlock, setBiomeLiquidBlock] = useState('water');
+  const [biomeAccentBlock, setBiomeAccentBlock] = useState('glowstone');
+  const [biomeSkyColor, setBiomeSkyColor] = useState('#3B0764');
+  const [biomeFogColor, setBiomeFogColor] = useState('#1E1B4B');
+  const [biomeFogPercent, setBiomeFogPercent] = useState(40);
+  const [biomeParticleType, setBiomeParticleType] = useState<DimensionParticleType>('ash');
+  const [biomeParticleDensity, setBiomeParticleDensity] = useState(60);
+  const [biomeParticleColor, setBiomeParticleColor] = useState('#CBD5E1');
+  const [biomeTreeIds, setBiomeTreeIds] = useState<string[]>([]);
+  const [biomeMobPool, setBiomeMobPool] = useState<DimensionMobPool>('none');
+  const [biomeRarity, setBiomeRarity] = useState(5);
+  const [biomeEnabled, setBiomeEnabled] = useState(true);
 
   // Mob form (create or edit)
   const [editingMobId, setEditingMobId] = useState<string | null>(null);
@@ -415,12 +458,50 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
     setDimPortalColor('#2DD4BF');
     setDimSkyColor('#0D4F63');
     setDimFogColor('#083344');
+    setDimFogPercent(35);
+    setDimParticleType('sparkles');
+    setDimParticleDensity(55);
+    setDimParticleColor('#2DD4BF');
+    setDimTreeIds([]);
     setDimTerrainStyle('hills');
     setDimSurfaceDecor('pillars');
     setDimBaseHeight(14);
     setDimGravity(0.85);
     setDimTimeLock('day');
     setDimMobPool('none');
+  };
+
+  const resetTreeForm = () => {
+    setEditingTreeId(null);
+    setTreeName('');
+    setTreeTrunkBlock('oak_log');
+    setTreeLeavesBlock('ruby_block');
+    setTreeAccentBlock('air');
+    setTreeHeight(6);
+    setTreeCanopyRadius(2);
+    setTreeCanopyShape('round');
+    setTreeSpawnChance(85);
+    setTreeGlowingLeaves(false);
+  };
+
+  const resetBiomeForm = () => {
+    setEditingBiomeId(null);
+    setBiomeName('');
+    setBiomeTopBlock('ruby_block');
+    setBiomeMidBlock('stone');
+    setBiomeBottomBlock('deepslate');
+    setBiomeLiquidBlock('water');
+    setBiomeAccentBlock('glowstone');
+    setBiomeSkyColor('#3B0764');
+    setBiomeFogColor('#1E1B4B');
+    setBiomeFogPercent(40);
+    setBiomeParticleType('ash');
+    setBiomeParticleDensity(60);
+    setBiomeParticleColor('#CBD5E1');
+    setBiomeTreeIds([]);
+    setBiomeMobPool('none');
+    setBiomeRarity(5);
+    setBiomeEnabled(true);
   };
 
   const resetMobForm = () => {
@@ -694,6 +775,11 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
       portalColor: dimPortalColor,
       skyColor: dimSkyColor,
       fogColor: dimFogColor,
+      fogPercent: Math.max(0, Math.min(100, Math.round(dimFogPercent))),
+      particleType: dimParticleType,
+      particleDensity: Math.max(0, Math.min(100, Math.round(dimParticleDensity))),
+      particleColor: dimParticleColor,
+      treeIds: dimTreeIds,
       terrainStyle: dimTerrainStyle,
       surfaceDecor: dimSurfaceDecor,
       baseHeight: Math.max(8, Math.min(28, Number(dimBaseHeight) || 14)),
@@ -728,6 +814,11 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
     setDimPortalColor(d.portalColor);
     setDimSkyColor(d.skyColor);
     setDimFogColor(d.fogColor);
+    setDimFogPercent(d.fogPercent ?? 35);
+    setDimParticleType(d.particleType ?? 'sparkles');
+    setDimParticleDensity(d.particleDensity ?? 55);
+    setDimParticleColor(d.particleColor ?? d.portalColor);
+    setDimTreeIds(d.treeIds ?? []);
     setDimTerrainStyle(d.terrainStyle);
     setDimSurfaceDecor(d.surfaceDecor);
     setDimBaseHeight(d.baseHeight);
@@ -743,6 +834,136 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
     }));
     if (editingDimId === id) resetDimForm();
     flash('Dimension deleted');
+  };
+
+  const handleSaveTree = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedMod) return;
+    const trimmed = treeName.trim();
+    if (!trimmed) {
+      flash('Enter a tree name first.', 'err');
+      return;
+    }
+    const treeData: CustomModTree = {
+      id: editingTreeId ?? makeModId('tree'),
+      name: trimmed.slice(0, 32),
+      trunkBlock: treeTrunkBlock,
+      leavesBlock: treeLeavesBlock,
+      accentBlock: treeAccentBlock === 'air' ? undefined : treeAccentBlock,
+      height: Math.max(3, Math.min(14, Math.round(treeHeight))),
+      canopyRadius: Math.max(1, Math.min(4, Math.round(treeCanopyRadius))),
+      canopyShape: treeCanopyShape,
+      spawnChance: Math.max(5, Math.min(100, Math.round(treeSpawnChance))),
+      glowingLeaves: treeGlowingLeaves,
+    };
+    updateSelectedMod((m) => {
+      const list = m.trees ?? [];
+      return {
+        ...m,
+        trees: editingTreeId ? list.map((t) => (t.id === editingTreeId ? treeData : t)) : [treeData, ...list],
+      };
+    });
+    flash(editingTreeId ? `Updated tree "${treeData.name}"` : `Created tree "${treeData.name}"`);
+    resetTreeForm();
+  };
+
+  const startEditTree = (t: CustomModTree) => {
+    setEditingTreeId(t.id);
+    setTreeName(t.name);
+    setTreeTrunkBlock(t.trunkBlock);
+    setTreeLeavesBlock(t.leavesBlock);
+    setTreeAccentBlock(t.accentBlock ?? 'air');
+    setTreeHeight(t.height);
+    setTreeCanopyRadius(t.canopyRadius);
+    setTreeCanopyShape(t.canopyShape);
+    setTreeSpawnChance(t.spawnChance);
+    setTreeGlowingLeaves(Boolean(t.glowingLeaves));
+  };
+
+  const deleteTree = (id: string) => {
+    updateSelectedMod((m) => ({
+      ...m,
+      trees: (m.trees ?? []).filter((t) => t.id !== id),
+      dimensions: (m.dimensions ?? []).map((d) => ({
+        ...d,
+        treeIds: (d.treeIds ?? []).filter((tid) => tid !== id),
+      })),
+      biomes: (m.biomes ?? []).map((b) => ({
+        ...b,
+        treeIds: (b.treeIds ?? []).filter((tid) => tid !== id),
+      })),
+    }));
+    if (editingTreeId === id) resetTreeForm();
+    flash('Tree deleted');
+  };
+
+  const handleSaveBiome = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedMod) return;
+    const trimmed = biomeName.trim();
+    if (!trimmed) {
+      flash('Enter a biome name first.', 'err');
+      return;
+    }
+    const biomeData: CustomModBiome = {
+      id: editingBiomeId ?? makeModId('biome'),
+      name: trimmed.slice(0, 32),
+      topBlock: biomeTopBlock,
+      midBlock: biomeMidBlock,
+      bottomBlock: biomeBottomBlock,
+      liquidBlock: biomeLiquidBlock,
+      accentBlock: biomeAccentBlock,
+      skyColor: biomeSkyColor,
+      fogColor: biomeFogColor,
+      fogPercent: Math.max(0, Math.min(100, Math.round(biomeFogPercent))),
+      particleType: biomeParticleType,
+      particleDensity: Math.max(0, Math.min(100, Math.round(biomeParticleDensity))),
+      particleColor: biomeParticleColor,
+      treeIds: biomeTreeIds,
+      mobPool: biomeMobPool,
+      rarity: Math.max(1, Math.min(10, Math.round(biomeRarity))),
+      enabled: biomeEnabled,
+    };
+    updateSelectedMod((m) => {
+      const list = m.biomes ?? [];
+      return {
+        ...m,
+        biomes: editingBiomeId
+          ? list.map((b) => (b.id === editingBiomeId ? biomeData : b))
+          : [biomeData, ...list],
+      };
+    });
+    flash(editingBiomeId ? `Updated biome "${biomeData.name}"` : `Created biome "${biomeData.name}"`);
+    resetBiomeForm();
+  };
+
+  const startEditBiome = (b: CustomModBiome) => {
+    setEditingBiomeId(b.id);
+    setBiomeName(b.name);
+    setBiomeTopBlock(b.topBlock);
+    setBiomeMidBlock(b.midBlock);
+    setBiomeBottomBlock(b.bottomBlock);
+    setBiomeLiquidBlock(b.liquidBlock);
+    setBiomeAccentBlock(b.accentBlock);
+    setBiomeSkyColor(b.skyColor);
+    setBiomeFogColor(b.fogColor);
+    setBiomeFogPercent(b.fogPercent ?? 40);
+    setBiomeParticleType(b.particleType ?? 'ash');
+    setBiomeParticleDensity(b.particleDensity ?? 60);
+    setBiomeParticleColor(b.particleColor ?? '#CBD5E1');
+    setBiomeTreeIds(b.treeIds ?? []);
+    setBiomeMobPool(b.mobPool ?? 'none');
+    setBiomeRarity(b.rarity ?? 5);
+    setBiomeEnabled(b.enabled !== false);
+  };
+
+  const deleteBiome = (id: string) => {
+    updateSelectedMod((m) => ({
+      ...m,
+      biomes: (m.biomes ?? []).filter((b) => b.id !== id),
+    }));
+    if (editingBiomeId === id) resetBiomeForm();
+    flash('Biome deleted');
   };
 
   const handleImportDimension = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -933,7 +1154,12 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
   const labelCls = 'block text-[11px] font-medium text-slate-400 mb-1';
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-[#0B0F17] text-slate-100">
+    <div
+      className="fixed inset-0 z-50 flex flex-col bg-[#0B0F17] text-slate-100"
+      onKeyDown={(e) => e.stopPropagation()}
+      onKeyUp={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
       <input
         ref={importRef}
         type="file"
@@ -1202,6 +1428,8 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
                     { id: 'items', label: `Items (${selectedMod.items.length})`, Icon: Swords },
                     { id: 'blocks', label: `Blocks (${selectedMod.blocks.length})`, Icon: Box },
                     { id: 'dimensions', label: `Dimensions (${selectedMod.dimensions?.length ?? 0})`, Icon: Globe },
+                    { id: 'trees', label: `Trees (${selectedMod.trees?.length ?? 0})`, Icon: Trees },
+                    { id: 'biomes', label: `Biomes (${selectedMod.biomes?.length ?? 0})`, Icon: Mountain },
                     { id: 'mobs', label: `Entities (${selectedMod.mobs?.length ?? 0})`, Icon: Egg },
                     { id: 'recipes', label: `Recipes (${selectedMod.recipes?.length ?? 0})`, Icon: Hammer },
                     { id: 'settings', label: 'Pack Settings', Icon: Settings2 },
@@ -2351,6 +2579,113 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
                           </div>
                         </div>
 
+                        {/* Atmosphere: Fog %, Ash & Particles */}
+                        <div className="p-3 rounded-lg bg-[#0B0F17] border border-white/10 space-y-2.5">
+                          <div className="text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
+                            <Sparkles className="w-3.5 h-3.5 text-slate-300" />
+                            <span>Fog Density & Atmospheric Particles (Ash, Embers, Snow, Spores)</span>
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 items-end">
+                            <div>
+                              <label className={labelCls}>Fog % ({dimFogPercent}%)</label>
+                              <input
+                                type="range"
+                                min={0}
+                                max={100}
+                                step={1}
+                                value={dimFogPercent}
+                                onChange={(e) => setDimFogPercent(Number(e.target.value))}
+                                className="w-full accent-slate-300 cursor-pointer"
+                              />
+                            </div>
+                            <div>
+                              <label className={labelCls}>Particles</label>
+                              <select
+                                value={dimParticleType}
+                                onChange={(e) => {
+                                  const next = e.target.value as DimensionParticleType;
+                                  setDimParticleType(next);
+                                  const p = DIMENSION_PARTICLE_PRESETS.find((x) => x.id === next);
+                                  if (p && next !== 'none') setDimParticleColor(p.defaultColor);
+                                }}
+                                className={inputCls}
+                              >
+                                {DIMENSION_PARTICLE_PRESETS.map((p) => (
+                                  <option key={p.id} value={p.id}>{p.label}</option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className={labelCls}>Density ({dimParticleDensity}%)</label>
+                              <input
+                                type="range"
+                                min={0}
+                                max={100}
+                                step={5}
+                                value={dimParticleDensity}
+                                onChange={(e) => setDimParticleDensity(Number(e.target.value))}
+                                className="w-full accent-purple-400 cursor-pointer"
+                              />
+                            </div>
+                            <div>
+                              <label className={labelCls}>Particle Color</label>
+                              <input
+                                type="color"
+                                value={dimParticleColor}
+                                onChange={(e) => setDimParticleColor(e.target.value)}
+                                className="w-full h-8 rounded border border-white/15 bg-transparent cursor-pointer"
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Dimension Trees Selector */}
+                        <div className="p-3 rounded-lg bg-[#0B0F17] border border-white/10 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-emerald-300 flex items-center gap-1.5">
+                              <Trees className="w-3.5 h-3.5" />
+                              <span>Dimension Trees Selector</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('trees')}
+                              className="text-[10px] text-amber-300 hover:underline cursor-pointer"
+                            >
+                              + Create Custom Tree
+                            </button>
+                          </div>
+                          {(selectedMod.trees ?? []).length === 0 ? (
+                            <p className="text-[11px] text-slate-500">
+                              No custom trees yet. Switch to the Trees tab to make Ruby/custom-block trees!
+                            </p>
+                          ) : (
+                            <div className="flex flex-wrap gap-1.5">
+                              {(selectedMod.trees ?? []).map((t) => {
+                                const picked = dimTreeIds.includes(t.id);
+                                return (
+                                  <button
+                                    key={t.id}
+                                    type="button"
+                                    onClick={() =>
+                                      setDimTreeIds((prev) =>
+                                        prev.includes(t.id) ? prev.filter((id) => id !== t.id) : [...prev, t.id]
+                                      )
+                                    }
+                                    className={`px-2.5 py-1 rounded-md text-[11px] border cursor-pointer transition-colors ${
+                                      picked
+                                        ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                                        : 'bg-[#121722] border-white/10 text-slate-400 hover:text-white'
+                                    }`}
+                                  >
+                                    {picked ? '✓ ' : '+ '}
+                                    {t.name} ({t.canopyShape})
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
                         <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-white/10">
                           <button
                             type="submit"
@@ -2435,6 +2770,654 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
                               </div>
                             );
                           })
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {activeTab === 'trees' && (() => {
+                  const blockOptions = recipeCatalog.filter((entry) => {
+                    if (entry.custom) {
+                      return selectedMod.blocks.some((b) => `mod:${b.id}` === entry.ref);
+                    }
+                    const def = ITEM_DEFS[entry.ref];
+                    return def?.placeBlock !== undefined;
+                  });
+                  const getBlockSwatch = (ref: string) => {
+                    if (!ref || ref === 'air') return { name: 'None', color: 'transparent' };
+                    const hit = recipeLookup.get(ref);
+                    return { name: hit?.name ?? ref, color: hit?.color ?? '#64748B' };
+                  };
+                  const trunkS = getBlockSwatch(treeTrunkBlock);
+                  const leafS = getBlockSwatch(treeLeavesBlock);
+                  const accS = getBlockSwatch(treeAccentBlock);
+
+                  // Build tiny 7x8 voxel preview grid
+                  const previewCells: Array<{ x: number; y: number; color: string; glow?: boolean }> = [];
+                  const tH = treeCanopyShape === 'giant' ? 4 : Math.max(2, Math.min(4, Math.round(treeHeight / 2)));
+                  for (let y = 0; y < tH; y++) {
+                    previewCells.push({ x: 3, y: 7 - y, color: trunkS.color });
+                    if (treeCanopyShape === 'giant') {
+                      previewCells.push({ x: 4, y: 7 - y, color: trunkS.color });
+                    }
+                  }
+                  const topRow = 7 - tH;
+                  if (treeCanopyShape === 'pine') {
+                    for (let r = 0; r < 3; r++) {
+                      const span = 2 - r;
+                      for (let dx = -span; dx <= span; dx++) {
+                        previewCells.push({ x: 3 + dx, y: topRow + 1 - r, color: leafS.color, glow: treeGlowingLeaves });
+                      }
+                    }
+                    previewCells.push({ x: 3, y: Math.max(0, topRow - 2), color: leafS.color, glow: treeGlowingLeaves });
+                  } else if (treeCanopyShape === 'flat') {
+                    for (let dx = -2; dx <= 2; dx++) {
+                      previewCells.push({ x: 3 + dx, y: topRow, color: leafS.color, glow: treeGlowingLeaves });
+                    }
+                    for (let dx = -1; dx <= 1; dx++) {
+                      previewCells.push({ x: 3 + dx, y: topRow - 1, color: leafS.color, glow: treeGlowingLeaves });
+                    }
+                  } else if (treeCanopyShape === 'weeping') {
+                    for (let dx = -2; dx <= 2; dx++) {
+                      previewCells.push({ x: 3 + dx, y: topRow, color: leafS.color, glow: treeGlowingLeaves });
+                      if (Math.abs(dx) <= 1) {
+                        previewCells.push({ x: 3 + dx, y: topRow - 1, color: leafS.color, glow: treeGlowingLeaves });
+                      }
+                    }
+                    previewCells.push({ x: 1, y: topRow + 1, color: leafS.color, glow: treeGlowingLeaves });
+                    previewCells.push({ x: 1, y: topRow + 2, color: leafS.color, glow: treeGlowingLeaves });
+                    previewCells.push({ x: 5, y: topRow + 1, color: leafS.color, glow: treeGlowingLeaves });
+                    previewCells.push({ x: 5, y: topRow + 2, color: leafS.color, glow: treeGlowingLeaves });
+                  } else {
+                    for (let dx = -2; dx <= 2; dx++) {
+                      previewCells.push({ x: 3 + dx, y: topRow, color: leafS.color, glow: treeGlowingLeaves });
+                    }
+                    for (let dx = -1; dx <= 1; dx++) {
+                      previewCells.push({ x: 3 + dx, y: topRow - 1, color: leafS.color, glow: treeGlowingLeaves });
+                    }
+                    if (treeAccentBlock !== 'air') {
+                      previewCells.push({ x: 2, y: topRow, color: accS.color, glow: true });
+                      previewCells.push({ x: 4, y: topRow - 1, color: accS.color, glow: true });
+                    }
+                  }
+
+                  return (
+                    <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+                      <form
+                        onSubmit={handleSaveTree}
+                        className="xl:col-span-7 bg-[#111622] border border-white/10 rounded-lg p-5 space-y-4"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
+                          <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                            <Trees className="w-4 h-4 text-emerald-400" />
+                            <span>{editingTreeId ? 'Edit Custom Tree' : 'Trees Creator'}</span>
+                          </h2>
+                          {editingTreeId && (
+                            <button
+                              type="button"
+                              onClick={resetTreeForm}
+                              className="px-2.5 py-1 rounded text-[11px] bg-[#182030] hover:bg-[#232E44] text-slate-200 border border-white/10 cursor-pointer"
+                            >
+                              Cancel Edit
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Live Voxel Preview */}
+                        <div className="flex items-center gap-4 p-3 rounded-lg bg-[#0B0F17] border border-white/10">
+                          <div className="w-24 h-28 grid grid-cols-7 grid-rows-8 gap-0.5 p-1.5 rounded bg-[#0F172A] border border-white/10 shrink-0">
+                            {Array.from({ length: 56 }).map((_, idx) => {
+                              const cx = idx % 7;
+                              const cy = Math.floor(idx / 7);
+                              const cell = previewCells.find((c) => c.x === cx && c.y === cy);
+                              return (
+                                <div
+                                  key={idx}
+                                  className="rounded-[2px]"
+                                  style={{
+                                    backgroundColor: cell ? cell.color : 'transparent',
+                                    boxShadow: cell?.glow ? `0 0 6px ${cell.color}` : undefined,
+                                  }}
+                                />
+                              );
+                            })}
+                          </div>
+                          <div className="min-w-0 space-y-1 text-xs">
+                            <div className="font-semibold text-white truncate">
+                              {treeName.trim() || 'Ruby Crystal Tree'}
+                            </div>
+                            <div className="text-[11px] text-slate-400">
+                              Trunk: <span className="text-slate-200">{trunkS.name}</span>
+                            </div>
+                            <div className="text-[11px] text-slate-400">
+                              Leaves: <span className="text-slate-200">{leafS.name}</span>
+                            </div>
+                            <div className="text-[11px] text-emerald-300 capitalize">
+                              {treeCanopyShape} · H {treeHeight} · Radius {treeCanopyRadius} · {treeSpawnChance}% spawn
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className={labelCls}>Tree Name *</label>
+                            <input
+                              type="text"
+                              autoComplete="off"
+                              value={treeName}
+                              onChange={(e) => setTreeName(e.target.value)}
+                              onKeyDown={stopKey}
+                              placeholder="e.g. Ruby Blossom Tree"
+                              className={inputCls}
+                            />
+                          </div>
+                          <div>
+                            <label className={labelCls}>Canopy Shape</label>
+                            <select
+                              value={treeCanopyShape}
+                              onChange={(e) => setTreeCanopyShape(e.target.value as TreeCanopyShape)}
+                              className={inputCls}
+                            >
+                              <option value="round">Classic Round</option>
+                              <option value="pine">Tall Pine</option>
+                              <option value="flat">Flat Acacia</option>
+                              <option value="giant">Giant 2×2 Trunk</option>
+                              <option value="weeping">Weeping Vines</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div>
+                            <label className={labelCls}>Log / Trunk Block</label>
+                            <select
+                              value={treeTrunkBlock}
+                              onChange={(e) => setTreeTrunkBlock(e.target.value)}
+                              className={inputCls}
+                            >
+                              {blockOptions.map((o) => (
+                                <option key={`tr-${o.ref}`} value={o.ref}>
+                                  {o.custom ? `★ ${o.name}` : o.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className={labelCls}>Leaves Block (Ruby, Custom, etc.)</label>
+                            <select
+                              value={treeLeavesBlock}
+                              onChange={(e) => setTreeLeavesBlock(e.target.value)}
+                              className={inputCls}
+                            >
+                              {blockOptions.map((o) => (
+                                <option key={`lv-${o.ref}`} value={o.ref}>
+                                  {o.custom ? `★ ${o.name}` : o.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className={labelCls}>Fruit / Glow Accent</label>
+                            <select
+                              value={treeAccentBlock}
+                              onChange={(e) => setTreeAccentBlock(e.target.value)}
+                              className={inputCls}
+                            >
+                              <option value="air">None</option>
+                              {blockOptions.map((o) => (
+                                <option key={`ta-${o.ref}`} value={o.ref}>
+                                  {o.custom ? `★ ${o.name}` : o.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                          <div>
+                            <label className={labelCls}>Trunk Height ({treeHeight})</label>
+                            <input
+                              type="range"
+                              min={3}
+                              max={14}
+                              value={treeHeight}
+                              onChange={(e) => setTreeHeight(Number(e.target.value))}
+                              className="w-full accent-emerald-400 cursor-pointer"
+                            />
+                          </div>
+                          <div>
+                            <label className={labelCls}>Canopy Radius ({treeCanopyRadius})</label>
+                            <input
+                              type="range"
+                              min={1}
+                              max={4}
+                              value={treeCanopyRadius}
+                              onChange={(e) => setTreeCanopyRadius(Number(e.target.value))}
+                              className="w-full accent-emerald-400 cursor-pointer"
+                            />
+                          </div>
+                          <div>
+                            <label className={labelCls}>Spawn Chance ({treeSpawnChance}%)</label>
+                            <input
+                              type="range"
+                              min={5}
+                              max={100}
+                              step={5}
+                              value={treeSpawnChance}
+                              onChange={(e) => setTreeSpawnChance(Number(e.target.value))}
+                              className="w-full accent-amber-400 cursor-pointer"
+                            />
+                          </div>
+                        </div>
+
+                        <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={treeGlowingLeaves}
+                            onChange={(e) => setTreeGlowingLeaves(e.target.checked)}
+                            className="accent-amber-400"
+                          />
+                          <span>Glowing Canopy Preview</span>
+                        </label>
+
+                        <div className="flex justify-end pt-2 border-t border-white/10">
+                          <button
+                            type="submit"
+                            className="px-4 py-2 rounded-md text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer"
+                          >
+                            {editingTreeId ? 'Save Tree' : 'Create Tree'}
+                          </button>
+                        </div>
+                      </form>
+
+                      <div className="xl:col-span-5 bg-[#111622] border border-white/10 rounded-lg divide-y divide-white/5">
+                        {(selectedMod.trees ?? []).length === 0 ? (
+                          <div className="p-8 text-center text-xs text-slate-500 space-y-1">
+                            <div>No custom trees yet.</div>
+                            <div className="text-[11px] text-slate-600">
+                              Pick any log and leaves (like Ruby Block or your custom mod blocks) and use them in Dimensions or Biomes!
+                            </div>
+                          </div>
+                        ) : (
+                          (selectedMod.trees ?? []).map((t) => {
+                            const trS = getBlockSwatch(t.trunkBlock);
+                            const lvS = getBlockSwatch(t.leavesBlock);
+                            return (
+                              <div key={t.id} className="p-3.5 flex items-center justify-between gap-2 hover:bg-white/[0.02]">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <div className="w-9 h-9 rounded border border-white/15 shrink-0 flex flex-col overflow-hidden">
+                                    <div className="flex-1" style={{ backgroundColor: lvS.color }} />
+                                    <div className="h-3" style={{ backgroundColor: trS.color }} />
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-semibold text-white truncate">{t.name}</div>
+                                    <div className="text-[11px] text-slate-400 truncate capitalize">
+                                      {t.canopyShape} · H {t.height} · R {t.canopyRadius} · {t.spawnChance}%
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => startEditTree(t)}
+                                    className="p-1.5 rounded bg-[#182030] hover:bg-[#232E44] text-slate-200 border border-white/10 cursor-pointer"
+                                    title="Edit tree"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => deleteTree(t.id)}
+                                    className="p-1.5 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-400/30 cursor-pointer"
+                                    title="Delete tree"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {activeTab === 'biomes' && (() => {
+                  const blockOptions = recipeCatalog.filter((entry) => {
+                    if (entry.custom) {
+                      return selectedMod.blocks.some((b) => `mod:${b.id}` === entry.ref);
+                    }
+                    const def = ITEM_DEFS[entry.ref];
+                    return def?.placeBlock !== undefined || entry.ref === 'water';
+                  });
+                  const getBlockSwatch = (ref: string) => {
+                    if (ref === 'air') return { name: 'Air', color: '#0F172A' };
+                    if (ref === 'water') return { name: 'Water', color: '#0EA5E9' };
+                    const hit = recipeLookup.get(ref);
+                    return { name: hit?.name ?? ref, color: hit?.color ?? '#64748B' };
+                  };
+                  const bTop = getBlockSwatch(biomeTopBlock);
+                  const bMid = getBlockSwatch(biomeMidBlock);
+                  const bBot = getBlockSwatch(biomeBottomBlock);
+
+                  return (
+                    <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+                      <form
+                        onSubmit={handleSaveBiome}
+                        className="xl:col-span-7 bg-[#111622] border border-white/10 rounded-lg p-5 space-y-4"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
+                          <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                            <Mountain className="w-4 h-4 text-violet-400" />
+                            <span>{editingBiomeId ? 'Edit Custom Biome' : 'Biomes Creator'}</span>
+                          </h2>
+                          {editingBiomeId && (
+                            <button
+                              type="button"
+                              onClick={resetBiomeForm}
+                              className="px-2.5 py-1 rounded text-[11px] bg-[#182030] hover:bg-[#232E44] text-slate-200 border border-white/10 cursor-pointer"
+                            >
+                              Cancel Edit
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Live Biome Strata & Atmosphere Banner */}
+                        <div className="rounded-lg overflow-hidden border border-white/15">
+                          <div
+                            className="h-16 px-3 flex items-end justify-between pb-2"
+                            style={{ background: `linear-gradient(180deg, ${biomeSkyColor}, ${biomeFogColor})` }}
+                          >
+                            <span className="text-xs font-semibold text-white drop-shadow">
+                              {biomeName.trim() || 'Ashfall Ruby Woods'}
+                            </span>
+                            <span className="text-[10px] px-2 py-0.5 rounded bg-black/45 text-slate-100 border border-white/15">
+                              Fog {biomeFogPercent}% · {biomeParticleType}
+                            </span>
+                          </div>
+                          <div className="h-3" style={{ backgroundColor: bTop.color }} title={`Top: ${bTop.name}`} />
+                          <div className="h-3" style={{ backgroundColor: bMid.color }} title={`Mid: ${bMid.name}`} />
+                          <div className="h-3" style={{ backgroundColor: bBot.color }} title={`Bottom: ${bBot.name}`} />
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className={labelCls}>Biome Name *</label>
+                            <input
+                              type="text"
+                              autoComplete="off"
+                              value={biomeName}
+                              onChange={(e) => setBiomeName(e.target.value)}
+                              onKeyDown={stopKey}
+                              placeholder="e.g. Ashfall Ruby Forest"
+                              className={inputCls}
+                            />
+                          </div>
+                          <div className="flex items-end gap-3">
+                            <div className="flex-1">
+                              <label className={labelCls}>Rarity ({biomeRarity}/10)</label>
+                              <input
+                                type="range"
+                                min={1}
+                                max={10}
+                                value={biomeRarity}
+                                onChange={(e) => setBiomeRarity(Number(e.target.value))}
+                                className="w-full accent-violet-400 cursor-pointer"
+                              />
+                            </div>
+                            <label className="inline-flex items-center gap-1.5 text-xs text-slate-200 pb-1.5 cursor-pointer whitespace-nowrap">
+                              <input
+                                type="checkbox"
+                                checked={biomeEnabled}
+                                onChange={(e) => setBiomeEnabled(e.target.checked)}
+                                className="accent-emerald-400"
+                              />
+                              <span>Enabled</span>
+                            </label>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                          <div>
+                            <label className={labelCls}>Top Surface</label>
+                            <select value={biomeTopBlock} onChange={(e) => setBiomeTopBlock(e.target.value)} className={inputCls}>
+                              {blockOptions.map((o) => (
+                                <option key={`bt-${o.ref}`} value={o.ref}>
+                                  {o.custom ? `★ ${o.name}` : o.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className={labelCls}>Middle Layer</label>
+                            <select value={biomeMidBlock} onChange={(e) => setBiomeMidBlock(e.target.value)} className={inputCls}>
+                              {blockOptions.map((o) => (
+                                <option key={`bm-${o.ref}`} value={o.ref}>
+                                  {o.custom ? `★ ${o.name}` : o.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className={labelCls}>Deep Layer</label>
+                            <select value={biomeBottomBlock} onChange={(e) => setBiomeBottomBlock(e.target.value)} className={inputCls}>
+                              {blockOptions.map((o) => (
+                                <option key={`bb-${o.ref}`} value={o.ref}>
+                                  {o.custom ? `★ ${o.name}` : o.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className={labelCls}>Accent Patch</label>
+                            <select value={biomeAccentBlock} onChange={(e) => setBiomeAccentBlock(e.target.value)} className={inputCls}>
+                              {blockOptions.map((o) => (
+                                <option key={`ba-${o.ref}`} value={o.ref}>
+                                  {o.custom ? `★ ${o.name}` : o.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className={labelCls}>Water / Liquid</label>
+                            <select value={biomeLiquidBlock} onChange={(e) => setBiomeLiquidBlock(e.target.value)} className={inputCls}>
+                              <option value="water">Water</option>
+                              <option value="air">Dry (Air)</option>
+                              {blockOptions.map((o) => (
+                                <option key={`bl-${o.ref}`} value={o.ref}>
+                                  {o.custom ? `★ ${o.name}` : o.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className={labelCls}>Mob Spawns</label>
+                            <select
+                              value={biomeMobPool}
+                              onChange={(e) => setBiomeMobPool(e.target.value as DimensionMobPool)}
+                              className={inputCls}
+                            >
+                              <option value="none">Default</option>
+                              <option value="passive">Passive Animals</option>
+                              <option value="nether">Zombies & Piglins</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="p-3 rounded-lg bg-[#0B0F17] border border-white/10 space-y-2.5">
+                          <div className="text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
+                            <Sparkles className="w-3.5 h-3.5 text-slate-300" />
+                            <span>Sky, Fog Percentage & Ash / Particles</span>
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 items-end">
+                            <div>
+                              <label className={labelCls}>Sky Color</label>
+                              <input
+                                type="color"
+                                value={biomeSkyColor}
+                                onChange={(e) => setBiomeSkyColor(e.target.value)}
+                                className="w-full h-8 rounded border border-white/15 bg-transparent cursor-pointer"
+                              />
+                            </div>
+                            <div>
+                              <label className={labelCls}>Fog Color</label>
+                              <input
+                                type="color"
+                                value={biomeFogColor}
+                                onChange={(e) => setBiomeFogColor(e.target.value)}
+                                className="w-full h-8 rounded border border-white/15 bg-transparent cursor-pointer"
+                              />
+                            </div>
+                            <div>
+                              <label className={labelCls}>Fog % ({biomeFogPercent}%)</label>
+                              <input
+                                type="range"
+                                min={0}
+                                max={100}
+                                value={biomeFogPercent}
+                                onChange={(e) => setBiomeFogPercent(Number(e.target.value))}
+                                className="w-full accent-slate-300 cursor-pointer"
+                              />
+                            </div>
+                            <div>
+                              <label className={labelCls}>Particles</label>
+                              <select
+                                value={biomeParticleType}
+                                onChange={(e) => {
+                                  const next = e.target.value as DimensionParticleType;
+                                  setBiomeParticleType(next);
+                                  const p = DIMENSION_PARTICLE_PRESETS.find((x) => x.id === next);
+                                  if (p && next !== 'none') setBiomeParticleColor(p.defaultColor);
+                                }}
+                                className={inputCls}
+                              >
+                                {DIMENSION_PARTICLE_PRESETS.map((p) => (
+                                  <option key={p.id} value={p.id}>{p.label}</option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className={labelCls}>Density ({biomeParticleDensity}%)</label>
+                              <input
+                                type="range"
+                                min={0}
+                                max={100}
+                                step={5}
+                                value={biomeParticleDensity}
+                                onChange={(e) => setBiomeParticleDensity(Number(e.target.value))}
+                                className="w-full accent-violet-400 cursor-pointer"
+                              />
+                            </div>
+                            <div>
+                              <label className={labelCls}>Particle Color</label>
+                              <input
+                                type="color"
+                                value={biomeParticleColor}
+                                onChange={(e) => setBiomeParticleColor(e.target.value)}
+                                className="w-full h-8 rounded border border-white/15 bg-transparent cursor-pointer"
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="p-3 rounded-lg bg-[#0B0F17] border border-white/10 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-semibold text-emerald-300">Biome Custom Trees</span>
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('trees')}
+                              className="text-[10px] text-amber-300 hover:underline cursor-pointer"
+                            >
+                              + Create Custom Tree
+                            </button>
+                          </div>
+                          {(selectedMod.trees ?? []).length === 0 ? (
+                            <p className="text-[11px] text-slate-500">Create a tree in the Trees tab to populate this biome!</p>
+                          ) : (
+                            <div className="flex flex-wrap gap-1.5">
+                              {(selectedMod.trees ?? []).map((t) => {
+                                const picked = biomeTreeIds.includes(t.id);
+                                return (
+                                  <button
+                                    key={t.id}
+                                    type="button"
+                                    onClick={() =>
+                                      setBiomeTreeIds((prev) =>
+                                        prev.includes(t.id) ? prev.filter((id) => id !== t.id) : [...prev, t.id]
+                                      )
+                                    }
+                                    className={`px-2.5 py-1 rounded-md text-[11px] border cursor-pointer ${
+                                      picked
+                                        ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                                        : 'bg-[#121722] border-white/10 text-slate-400 hover:text-white'
+                                    }`}
+                                  >
+                                    {picked ? '✓ ' : '+ '}
+                                    {t.name}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex justify-end pt-2 border-t border-white/10">
+                          <button
+                            type="submit"
+                            className="px-4 py-2 rounded-md text-xs font-semibold bg-violet-500 hover:bg-violet-400 text-white cursor-pointer"
+                          >
+                            {editingBiomeId ? 'Save Biome' : 'Create Biome'}
+                          </button>
+                        </div>
+                      </form>
+
+                      <div className="xl:col-span-5 bg-[#111622] border border-white/10 rounded-lg divide-y divide-white/5">
+                        {(selectedMod.biomes ?? []).length === 0 ? (
+                          <div className="p-8 text-center text-xs text-slate-500 space-y-1">
+                            <div>No custom biomes yet.</div>
+                            <div className="text-[11px] text-slate-600">
+                              Enabled custom biomes automatically generate across your Overworld outside spawn!
+                            </div>
+                          </div>
+                        ) : (
+                          (selectedMod.biomes ?? []).map((b) => (
+                            <div key={b.id} className="p-3.5 flex items-center justify-between gap-2 hover:bg-white/[0.02]">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div
+                                  className="w-9 h-9 rounded border border-white/15 shrink-0"
+                                  style={{ background: `linear-gradient(135deg, ${b.skyColor}, ${b.fogColor})` }}
+                                />
+                                <div className="min-w-0">
+                                  <div className="text-xs font-semibold text-white truncate">
+                                    {b.name} {!b.enabled && <span className="text-slate-500">(Off)</span>}
+                                  </div>
+                                  <div className="text-[11px] text-slate-400 truncate">
+                                    Fog {b.fogPercent}% · {b.particleType} · Rarity {b.rarity}/10
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => startEditBiome(b)}
+                                  className="p-1.5 rounded bg-[#182030] hover:bg-[#232E44] text-slate-200 border border-white/10 cursor-pointer"
+                                  title="Edit biome"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => deleteBiome(b.id)}
+                                  className="p-1.5 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-400/30 cursor-pointer"
+                                  title="Delete biome"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ))
                         )}
                       </div>
                     </div>

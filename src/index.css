@@ -28,6 +28,11 @@
     user-select: text;
     -webkit-touch-callout: default;
     touch-action: auto;
+    pointer-events: auto;
+    cursor: text;
+  }
+  select {
+    cursor: pointer;
   }
 }
 

@@ -45,6 +45,8 @@ import {
 } from './textures';
 import {
   CustomModDimension,
+  DIMENSION_PARTICLE_PRESETS,
+  DimensionParticleType,
   getEnabledModDimensions,
   resolveDimensionBlockId,
 } from './modStorage';
@@ -71,6 +73,7 @@ import {
   BED_DIR_VECTORS,
   CHUNK_SIZE,
   chunkKey,
+  findCustomBiomeAt,
   findCustomDimensionAt,
   getCustomDimCenter,
   isInNetherCoords,
@@ -262,6 +265,7 @@ export class VoxelGameEngine {
   private portalCooldown = 0;
   private lastOverworldPos: [number, number, number] = [8, 18, 8];
   private portalDimMap = new Map<string, string>();
+  private portalGlowMeshes = new Map<string, THREE.Mesh>();
   private modBlockOverlays = new Map<string, THREE.Mesh>();
   private modBlockRecords = new Map<string, ItemId>();
   private activeStation: 'anvil' | 'furnace' | 'brewing' | null = null;
@@ -295,6 +299,7 @@ export class VoxelGameEngine {
   }> = [];
   private dimParticles: THREE.Points | null = null;
   private dimParticleMat: THREE.PointsMaterial | null = null;
+  private dimParticleTime = 0;
   private portalTintLight: THREE.PointLight | null = null;
   private starveTimer = 0;
   private regenTimer = 0;
@@ -1435,6 +1440,15 @@ export class VoxelGameEngine {
       }
       this.allTorchPositions = torches;
     }
+
+    const genModOverlays = this.world.consumePendingModOverlays();
+    if (genModOverlays.length > 0) {
+      for (const ov of genModOverlays) {
+        if (!this.modBlockOverlays.has(`${ov.x},${ov.y},${ov.z}`)) {
+          this.upsertModBlockOverlay(ov.x, ov.y, ov.z, ov.itemId, false);
+        }
+      }
+    }
   }
 
   private bindEvents(): void {
@@ -1649,16 +1663,26 @@ export class VoxelGameEngine {
 
   private handleKeyDown(e: KeyboardEvent): void {
     const target = e.target as HTMLElement | null;
+    const activeEl = document.activeElement as HTMLElement | null;
+    const isInput = (el: HTMLElement | null) =>
+      Boolean(
+        el &&
+          (el.tagName === 'INPUT' ||
+            el.tagName === 'TEXTAREA' ||
+            el.tagName === 'SELECT' ||
+            el.isContentEditable)
+      );
+    if (isInput(target) || isInput(activeEl)) {
+      return;
+    }
     if (
-      target &&
-      (target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.tagName === 'SELECT' ||
-        target.isContentEditable)
+      this.commandBarOpen ||
+      this.mode !== 'playing' ||
+      this.activeStation !== null ||
+      this.tradingVillager
     ) {
       return;
     }
-    if (this.commandBarOpen) return;
     this.keys.add(e.code);
 
     if (e.code === 'Space' && this.mode === 'playing') {
@@ -2074,7 +2098,8 @@ export class VoxelGameEngine {
   }
 
   private handleMouseDown(e: MouseEvent): void {
-    if (this.mode !== 'playing') return;
+    if (this.mode !== 'playing' || this.activeStation !== null || this.tradingVillager) return;
+    if (e.target !== this.renderer.domElement) return;
     if (this.isTouchMouseBlocked(e)) return;
     if (this.boneGizmoDragging || (this.boneGizmo?.enabled && this.boneGizmo.axis !== null)) return;
 
@@ -3435,8 +3460,30 @@ export class VoxelGameEngine {
       (this.scene.background as THREE.Color).copy(_cFogTarget);
       if (this.scene.fog instanceof THREE.Fog) {
         this.scene.fog.color.copy(_cFogTarget);
-        this.scene.fog.near = 10;
-        this.scene.fog.far = Math.max(30, this.settings.renderDistance * CHUNK_SIZE * 0.85);
+        const maxFar = Math.max(36, this.settings.renderDistance * CHUNK_SIZE * 1.05);
+        const fogPct = Math.max(0, Math.min(100, activeCustomDim.fogPercent ?? 35)) / 100;
+        this.scene.fog.near = Math.max(1.5, maxFar * 0.58 * (1 - fogPct * 0.92));
+        this.scene.fog.far = Math.max(14, maxFar * (1 - fogPct * 0.84));
+      }
+      return;
+    }
+
+    // Custom Mod Biome sky/fog & fog percentage override when exploring custom biomes
+    const activeCustomBiome = findCustomBiomeAt(this.playerPos.x, this.playerPos.z, this.world.seed);
+    if (activeCustomBiome) {
+      _cFogTarget.set(activeCustomBiome.fogColor || '#334155');
+      _cZenithTarget.set(activeCustomBiome.skyColor || '#1E293B');
+      if (this.skyUniforms) {
+        this.skyUniforms.uTopColor.value.lerp(_cZenithTarget, 0.35);
+        this.skyUniforms.uHorizonColor.value.lerp(_cFogTarget, 0.35);
+      }
+      (this.scene.background as THREE.Color).copy(_cFogTarget);
+      if (this.scene.fog instanceof THREE.Fog) {
+        this.scene.fog.color.copy(_cFogTarget);
+        const maxFar = Math.max(36, this.settings.renderDistance * CHUNK_SIZE * 1.05);
+        const fogPct = Math.max(0, Math.min(100, activeCustomBiome.fogPercent ?? 35)) / 100;
+        this.scene.fog.near = Math.max(1.5, maxFar * 0.58 * (1 - fogPct * 0.92));
+        this.scene.fog.far = Math.max(14, maxFar * (1 - fogPct * 0.84));
       }
       return;
     }
@@ -4560,6 +4607,82 @@ export class VoxelGameEngine {
     this.emitHud();
   }
 
+  private upsertPortalGlowMesh(
+    x: number,
+    y: number,
+    z: number,
+    colorHex: string,
+    axis: 0 | 1
+  ): void {
+    const key = `${x},${y},${z}`;
+    this.removePortalGlowMesh(x, y, z);
+    const geo = new THREE.PlaneGeometry(1.01, 1.01);
+    const mat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(colorHex || '#A855F7'),
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x + 0.5, y + 0.5, z + 0.5);
+    if (axis === 1) {
+      mesh.rotation.y = Math.PI / 2;
+    }
+    mesh.renderOrder = 3;
+    this.scene.add(mesh);
+    this.portalGlowMeshes.set(key, mesh);
+  }
+
+  private removePortalGlowMesh(x: number, y: number, z: number): void {
+    const key = `${x},${y},${z}`;
+    const existing = this.portalGlowMeshes.get(key);
+    if (!existing) return;
+    this.scene.remove(existing);
+    existing.geometry.dispose();
+    (existing.material as THREE.Material).dispose();
+    this.portalGlowMeshes.delete(key);
+  }
+
+  private savePortalPersistence(): void {
+    try {
+      const list = Array.from(this.portalDimMap.entries()).map(([key, dimId]) => ({
+        key,
+        dimId,
+      }));
+      localStorage.setItem(`minecraft2_portals_${this.world.seed}`, JSON.stringify(list));
+    } catch {
+      // Ignore quota errors
+    }
+  }
+
+  private loadPortalPersistence(): void {
+    try {
+      const raw = localStorage.getItem(`minecraft2_portals_${this.world.seed}`);
+      if (!raw) return;
+      const list = JSON.parse(raw) as Array<{ key: string; dimId: string }>;
+      if (!Array.isArray(list)) return;
+      const dims = getEnabledModDimensions();
+      for (const entry of list) {
+        if (!entry?.key || !entry?.dimId) continue;
+        const [x, y, z] = entry.key.split(',').map(Number);
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+        this.portalDimMap.set(entry.key, entry.dimId);
+        const dim = dims.find((d) => d.id === entry.dimId);
+        if (dim) {
+          const hasNeighborX =
+            this.world.getBlock(x - 1, y, z) === BlockId.NETHER_PORTAL ||
+            this.world.getBlock(x + 1, y, z) === BlockId.NETHER_PORTAL;
+          const axis: 0 | 1 = hasNeighborX ? 0 : 1;
+          this.upsertPortalGlowMesh(x, y, z, dim.portalColor, axis);
+        }
+      }
+    } catch {
+      // Ignore parse errors
+    }
+  }
+
   private ensureCustomReturnPortal(cx: number, floorY: number, cz: number, dim: CustomModDimension): void {
     const frameId = resolveDimensionBlockId(dim.portalFrameRef);
     const safeFrame = frameId === BlockId.AIR ? BlockId.OBSIDIAN : frameId;
@@ -4574,11 +4697,14 @@ export class VoxelGameEngine {
       this.world.setBlock(cx + 1, floorY + dy, cz, BlockId.NETHER_PORTAL, true);
       this.portalDimMap.set(`${cx},${floorY + dy},${cz}`, dim.id);
       this.portalDimMap.set(`${cx + 1},${floorY + dy},${cz}`, dim.id);
+      this.upsertPortalGlowMesh(cx, floorY + dy, cz, dim.portalColor, 0);
+      this.upsertPortalGlowMesh(cx + 1, floorY + dy, cz, dim.portalColor, 0);
     }
+    this.savePortalPersistence();
   }
 
-  private upsertModBlockOverlay(x: number, y: number, z: number, itemId: ItemId): void {
-    this.removeModBlockOverlay(x, y, z);
+  private upsertModBlockOverlay(x: number, y: number, z: number, itemId: ItemId, persist = true): void {
+    this.removeModBlockOverlay(x, y, z, persist);
     const faces = getModBlockFaces(itemId);
     const fallbackUrl = getModIconDataUrl(itemId);
     if (!faces && !fallbackUrl) return;
@@ -4618,11 +4744,13 @@ export class VoxelGameEngine {
     mesh.position.set(x + 0.5, y + 0.5, z + 0.5);
     this.scene.add(mesh);
     this.modBlockOverlays.set(`${x},${y},${z}`, mesh);
-    this.modBlockRecords.set(`${x},${y},${z}`, itemId);
-    this.saveModBlockPersistence();
+    if (persist) {
+      this.modBlockRecords.set(`${x},${y},${z}`, itemId);
+      this.saveModBlockPersistence();
+    }
   }
 
-  private removeModBlockOverlay(x: number, y: number, z: number): void {
+  private removeModBlockOverlay(x: number, y: number, z: number, persist = true): void {
     const key = `${x},${y},${z}`;
     const existing = this.modBlockOverlays.get(key);
     if (!existing) return;
@@ -4635,8 +4763,10 @@ export class VoxelGameEngine {
       sm.dispose();
     });
     this.modBlockOverlays.delete(key);
-    this.modBlockRecords.delete(key);
-    this.saveModBlockPersistence();
+    if (persist) {
+      this.modBlockRecords.delete(key);
+      this.saveModBlockPersistence();
+    }
   }
 
   private saveModBlockPersistence(): void {
@@ -4652,6 +4782,7 @@ export class VoxelGameEngine {
   }
 
   private loadModBlockPersistence(): void {
+    this.loadPortalPersistence();
     try {
       const raw = localStorage.getItem(`minecraft2_mod_blocks_${this.world.seed}`);
       if (!raw) return;
@@ -5229,13 +5360,33 @@ export class VoxelGameEngine {
   }
 
   private updateDimensionAtmosphere(dt: number): void {
+    this.dimParticleTime += dt;
+    // Animate glowing custom portal planes so they shimmer with the exact chosen portalColor
+    if (this.portalGlowMeshes.size > 0) {
+      const pulse = 0.62 + Math.sin(this.dimParticleTime * 3.8) * 0.16;
+      for (const mesh of this.portalGlowMeshes.values()) {
+        const m = mesh.material as THREE.MeshBasicMaterial;
+        m.opacity = pulse;
+      }
+    }
+
     const dim = findCustomDimensionAt(this.playerPos.x, this.playerPos.z);
-    if (!dim) {
+    const biome = !dim ? findCustomBiomeAt(this.playerPos.x, this.playerPos.z, this.world.seed) : null;
+    const pType: DimensionParticleType =
+      dim?.particleType ?? biome?.particleType ?? (dim ? 'sparkles' : 'none');
+
+    if ((!dim && !biome) || pType === 'none') {
       if (this.dimParticles) this.dimParticles.visible = false;
       return;
     }
+
+    const preset = DIMENSION_PARTICLE_PRESETS.find((p) => p.id === pType);
+    const pColor =
+      dim?.particleColor || biome?.particleColor || (pType === 'sparkles' ? dim?.portalColor : undefined) || preset?.defaultColor || '#CBD5E1';
+    const density = Math.max(0, Math.min(100, dim?.particleDensity ?? biome?.particleDensity ?? 55));
+
     if (!this.dimParticles) {
-      const count = 180;
+      const count = 260;
       const pos = new Float32Array(count * 3);
       for (let i = 0; i < count; i++) {
         pos[i * 3] = (Math.random() - 0.5) * 34;
@@ -5248,21 +5399,62 @@ export class VoxelGameEngine {
         size: 0.22,
         transparent: true,
         opacity: 0.85,
-        color: dim.portalColor || '#C084FC',
+        color: pColor,
+        depthWrite: false,
       });
       this.dimParticles = new THREE.Points(geo, this.dimParticleMat);
       this.scene.add(this.dimParticles);
     }
-    this.dimParticles.visible = true;
-    this.dimParticles.position.set(this.playerPos.x, this.playerPos.y - 4, this.playerPos.z);
+
+    const activeCount = Math.max(12, Math.round((density / 100) * 260));
+    this.dimParticles.geometry.setDrawRange(0, activeCount);
+    this.dimParticles.visible = density > 0;
+    this.dimParticles.position.set(this.playerPos.x, this.playerPos.y - 6, this.playerPos.z);
+
     if (this.dimParticleMat) {
-      this.dimParticleMat.color.set(dim.portalColor || '#C084FC');
+      this.dimParticleMat.color.set(pColor);
+      this.dimParticleMat.size =
+        pType === 'ash' ? 0.19 : pType === 'snow' ? 0.25 : pType === 'embers' ? 0.18 : pType === 'spores' ? 0.24 : 0.21;
+      this.dimParticleMat.opacity =
+        pType === 'ash' ? 0.72 : pType === 'spores' ? 0.82 : pType === 'void' ? 0.65 : 0.88;
     }
+
     const attr = this.dimParticles.geometry.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < attr.count; i++) {
-      let py = attr.getY(i) - dt * 2.4;
-      if (py < 0) py = 20;
-      attr.setY(i, py);
+    const t = this.dimParticleTime;
+    for (let i = 0; i < activeCount; i++) {
+      let px = attr.getX(i);
+      let py = attr.getY(i);
+      let pz = attr.getZ(i);
+      if (pType === 'embers') {
+        py += dt * (2.8 + (i % 5) * 0.45);
+        px += Math.sin(t * 2.1 + i) * dt * 0.9;
+        pz += Math.cos(t * 1.8 + i * 0.7) * dt * 0.9;
+        if (py > 20) py = 0;
+      } else if (pType === 'ash') {
+        py -= dt * (0.95 + (i % 4) * 0.22);
+        px += Math.sin(t * 0.85 + i * 0.37) * dt * 1.3 + dt * 0.35;
+        pz += Math.cos(t * 0.75 + i * 0.51) * dt * 1.1;
+        if (py < 0) py = 20;
+      } else if (pType === 'snow') {
+        py -= dt * (1.25 + (i % 3) * 0.25);
+        px += Math.sin(t * 1.1 + i) * dt * 0.7;
+        pz += Math.cos(t * 0.9 + i) * dt * 0.65;
+        if (py < 0) py = 20;
+      } else if (pType === 'spores') {
+        py += Math.sin(t * 1.3 + i * 0.9) * dt * 0.65;
+        px += Math.cos(t * 0.6 + i * 0.4) * dt * 0.5;
+        pz += Math.sin(t * 0.5 + i * 0.6) * dt * 0.5;
+        if (py < 0) py = 18;
+        if (py > 20) py = 2;
+      } else {
+        py -= dt * (pType === 'void' ? 1.7 : 2.3);
+        if (py < 0) py = 20;
+      }
+      if (px > 17) px -= 34;
+      if (px < -17) px += 34;
+      if (pz > 17) pz -= 34;
+      if (pz < -17) pz += 34;
+      attr.setXYZ(i, px, py, pz);
     }
     attr.needsUpdate = true;
   }
@@ -5328,11 +5520,14 @@ export class VoxelGameEngine {
             this.world.setBlock(tx, ty, tz, BlockId.NETHER_PORTAL, true);
             if (candidate.dim) {
               this.portalDimMap.set(`${tx},${ty},${tz}`, candidate.dim.id);
+              this.upsertPortalGlowMesh(tx, ty, tz, candidate.dim.portalColor, axis);
             } else {
               this.portalDimMap.delete(`${tx},${ty},${tz}`);
+              this.removePortalGlowMesh(tx, ty, tz);
             }
           }
         }
+        this.savePortalPersistence();
         this.swingTimer = 0.9;
         soundEngine.playBell(true);
         this.showToast(
@@ -5381,6 +5576,8 @@ export class VoxelGameEngine {
       this.world.setBlock(hit.bx, hit.by, hit.bz, BlockId.AIR, true);
       this.removeModBlockOverlay(hit.bx, hit.by, hit.bz);
       this.portalDimMap.delete(`${hit.bx},${hit.by},${hit.bz}`);
+      this.removePortalGlowMesh(hit.bx, hit.by, hit.bz);
+      this.savePortalPersistence();
       this.bbs?.recordBlockEvent('break', hit.bx, hit.by, hit.bz, brokenId, BlockId.AIR);
     }
     soundEngine.playBreak(brokenId);
@@ -6630,7 +6827,11 @@ export class VoxelGameEngine {
     }
     for (const key of Array.from(this.modBlockOverlays.keys())) {
       const [ox, oy, oz] = key.split(',').map(Number);
-      this.removeModBlockOverlay(ox, oy, oz);
+      this.removeModBlockOverlay(ox, oy, oz, false);
+    }
+    for (const key of Array.from(this.portalGlowMeshes.keys())) {
+      const [px, py, pz] = key.split(',').map(Number);
+      this.removePortalGlowMesh(px, py, pz);
     }
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);

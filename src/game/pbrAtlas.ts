@@ -463,12 +463,73 @@ function getTileSpec(tile: TileIndex): TileMaterialSpec {
     case TileIndex.SEA_LANTERN:
     case TileIndex.FIRE:
     case TileIndex.NETHER_PORTAL:
+    case TileIndex.REDSTONE_LAMP_ON:
+    case TileIndex.BOSS_ALTAR_TOP:
+    case TileIndex.BOSS_ALTAR_SIDE:
       return {
         cls: 'emissive_warm',
         roughness: tile === TileIndex.NETHER_PORTAL ? 40 : 120,
         normalStrength: 1.0,
         saturation: 1.25,
         contrast: 1.18,
+        smoothUpscale: false,
+      };
+
+    // Anvil, gems, netherite, bricks & interactive stations (128..154)
+    case TileIndex.ANVIL_SIDE:
+    case TileIndex.ANVIL_TOP:
+    case TileIndex.NETHERITE_BLOCK:
+    case TileIndex.RAIL:
+      return {
+        cls: 'metal',
+        roughness: 92,
+        normalStrength: 1.45,
+        saturation: 1.1,
+        contrast: 1.2,
+        smoothUpscale: false,
+      };
+    case TileIndex.RUBY_BLOCK:
+    case TileIndex.SAPPHIRE_BLOCK:
+    case TileIndex.CRYING_OBSIDIAN:
+      return {
+        cls: 'crystal',
+        roughness: 46,
+        normalStrength: 1.35,
+        saturation: 1.28,
+        contrast: 1.18,
+        smoothUpscale: false,
+      };
+    case TileIndex.EMERALD_BRICKS:
+    case TileIndex.GILDED_BLACKSTONE:
+    case TileIndex.BASALT_BRICKS:
+    case TileIndex.ANCIENT_DEBRIS:
+    case TileIndex.CHISELED_QUARTZ:
+    case TileIndex.PRISMARINE_BRICKS:
+    case TileIndex.DARK_PRISMARINE:
+    case TileIndex.FURNACE_FRONT:
+    case TileIndex.FURNACE_SIDE:
+    case TileIndex.FURNACE_TOP:
+    case TileIndex.REDSTONE_LAMP:
+    case TileIndex.PISTON_SIDE:
+    case TileIndex.PISTON_TOP:
+      return {
+        cls: 'brick',
+        roughness: 175,
+        normalStrength: 1.4,
+        saturation: 1.16,
+        contrast: 1.16,
+        smoothUpscale: false,
+      };
+    case TileIndex.OAK_DOOR:
+    case TileIndex.OAK_TRAPDOOR:
+    case TileIndex.BREWING_STAND:
+    case TileIndex.LEVER:
+      return {
+        cls: 'detail_prop',
+        roughness: 185,
+        normalStrength: 1.2,
+        saturation: 1.16,
+        contrast: 1.15,
         smoothUpscale: false,
       };
 
@@ -556,7 +617,8 @@ export function buildPbrAtlasesFromBase(
   // Reusable per-tile heightfield (32x32)
   const heightField = new Float32Array(PBR_TILE_PX * PBR_TILE_PX);
 
-  const maxTile = TileIndex.NETHER_PORTAL;
+  const maxTilesInAtlas = Math.floor(baseW / TILE_PX) * Math.floor(baseCanvas.height / TILE_PX) - 1;
+  const maxTile = Math.max(TileIndex.PISTON_TOP, Math.min(255, maxTilesInAtlas));
   for (let tileIdx = 0; tileIdx <= maxTile; tileIdx++) {
     const col = tileIdx % ATLAS_TILES_PER_ROW;
     const row = Math.floor(tileIdx / ATLAS_TILES_PER_ROW);

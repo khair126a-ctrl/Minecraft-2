@@ -141,6 +141,49 @@ export type DimensionTerrainStyle = 'hills' | 'islands' | 'flat' | 'cavern';
 export type DimensionSurfaceDecor = 'none' | 'pillars' | 'crystals' | 'pools' | 'trees' | 'shrines';
 export type DimensionTimeLock = 'cycle' | 'day' | 'sunset' | 'night';
 export type DimensionMobPool = 'none' | 'passive' | 'nether';
+export type DimensionParticleType =
+  | 'none'
+  | 'sparkles'
+  | 'ash'
+  | 'embers'
+  | 'snow'
+  | 'spores'
+  | 'void';
+
+export type TreeCanopyShape = 'round' | 'pine' | 'flat' | 'giant' | 'weeping';
+
+export interface CustomModTree {
+  id: string;
+  name: string;
+  trunkBlock: string; // vanilla block itemId or "mod:<blockId>"
+  leavesBlock: string; // vanilla block itemId or "mod:<blockId>"
+  accentBlock?: string; // optional glowing/fruit block inside canopy
+  height: number; // 3..14
+  canopyRadius: number; // 1..4
+  canopyShape: TreeCanopyShape;
+  spawnChance: number; // 5..100
+  glowingLeaves?: boolean;
+}
+
+export interface CustomModBiome {
+  id: string;
+  name: string;
+  topBlock: string;
+  midBlock: string;
+  bottomBlock: string;
+  liquidBlock: string;
+  accentBlock: string;
+  skyColor: string;
+  fogColor: string;
+  fogPercent: number; // 0..100
+  particleType: DimensionParticleType;
+  particleDensity: number; // 0..100
+  particleColor?: string;
+  treeIds: string[];
+  mobPool: DimensionMobPool;
+  rarity: number; // 1..10 (higher = more common)
+  enabled: boolean;
+}
 
 export interface CustomModDimension {
   id: string;
@@ -155,6 +198,11 @@ export interface CustomModDimension {
   portalColor: string;
   skyColor: string;
   fogColor: string;
+  fogPercent?: number; // 0..100
+  particleType?: DimensionParticleType;
+  particleDensity?: number; // 0..100
+  particleColor?: string;
+  treeIds?: string[];
   terrainStyle: DimensionTerrainStyle;
   surfaceDecor: DimensionSurfaceDecor;
   baseHeight: number; // 8..28
@@ -185,6 +233,8 @@ export interface UserMod {
   mobs?: CustomModMob[];
   recipes?: CustomModRecipe[];
   dimensions?: CustomModDimension[];
+  trees?: CustomModTree[];
+  biomes?: CustomModBiome[];
 }
 
 export interface M2modPackFile {
@@ -242,6 +292,8 @@ function normalizeMod(raw: unknown): UserMod | null {
     mobs: Array.isArray(m.mobs) ? m.mobs : [],
     recipes: Array.isArray(m.recipes) ? m.recipes : [],
     dimensions: Array.isArray(m.dimensions) ? m.dimensions : [],
+    trees: Array.isArray(m.trees) ? m.trees : [],
+    biomes: Array.isArray(m.biomes) ? m.biomes : [],
   };
 }
 
@@ -1150,6 +1202,46 @@ export function getEnabledModDimensions(): CustomModDimension[] {
   return out;
 }
 
+export function getEnabledModTrees(): CustomModTree[] {
+  const mods = loadUserMods().filter((m) => m.enabled);
+  const out: CustomModTree[] = [];
+  for (const mod of mods) {
+    for (const tree of mod.trees ?? []) {
+      out.push(tree);
+    }
+  }
+  return out;
+}
+
+export function getEnabledModBiomes(): CustomModBiome[] {
+  const mods = loadUserMods().filter((m) => m.enabled);
+  const out: CustomModBiome[] = [];
+  for (const mod of mods) {
+    for (const biome of mod.biomes ?? []) {
+      if (biome.enabled !== false) out.push(biome);
+    }
+  }
+  return out;
+}
+
+export function findCustomModTreeById(id: string): CustomModTree | undefined {
+  return getEnabledModTrees().find((t) => t.id === id);
+}
+
+export const DIMENSION_PARTICLE_PRESETS: Array<{
+  id: DimensionParticleType;
+  label: string;
+  defaultColor: string;
+}> = [
+  { id: 'sparkles', label: 'Portal Sparkles', defaultColor: '#C084FC' },
+  { id: 'ash', label: 'Drifting Ash', defaultColor: '#CBD5E1' },
+  { id: 'embers', label: 'Rising Embers', defaultColor: '#FB923C' },
+  { id: 'snow', label: 'Snow Flakes', defaultColor: '#F8FAFC' },
+  { id: 'spores', label: 'Glowing Spores', defaultColor: '#4ADE80' },
+  { id: 'void', label: 'Void Dust', defaultColor: '#A78BFA' },
+  { id: 'none', label: 'None', defaultColor: '#FFFFFF' },
+];
+
 export function getNextDimensionSlotIndex(modsInput?: UserMod[]): number {
   const mods = modsInput ?? loadUserMods();
   const used = new Set<number>();
@@ -1178,6 +1270,15 @@ export function parseDimensionFileJson(
     if (!raw || typeof raw.name !== 'string' || !raw.name.trim()) {
       return { ok: false, error: 'Invalid .m2dim file: dimension name missing.' };
     }
+    const validParticles: DimensionParticleType[] = [
+      'none',
+      'sparkles',
+      'ash',
+      'embers',
+      'snow',
+      'spores',
+      'void',
+    ];
     const dim: CustomModDimension = {
       id: makeModId('dim'),
       name: raw.name.slice(0, 32),
@@ -1191,6 +1292,19 @@ export function parseDimensionFileJson(
       portalColor: typeof raw.portalColor === 'string' ? raw.portalColor : '#A855F7',
       skyColor: typeof raw.skyColor === 'string' ? raw.skyColor : '#1E1B4B',
       fogColor: typeof raw.fogColor === 'string' ? raw.fogColor : '#312E81',
+      fogPercent:
+        typeof raw.fogPercent === 'number'
+          ? Math.max(0, Math.min(100, Math.round(raw.fogPercent)))
+          : 35,
+      particleType: validParticles.includes(raw.particleType) ? raw.particleType : 'sparkles',
+      particleDensity:
+        typeof raw.particleDensity === 'number'
+          ? Math.max(0, Math.min(100, Math.round(raw.particleDensity)))
+          : 55,
+      particleColor: typeof raw.particleColor === 'string' ? raw.particleColor : undefined,
+      treeIds: Array.isArray(raw.treeIds)
+        ? raw.treeIds.filter((x: unknown): x is string => typeof x === 'string')
+        : [],
       terrainStyle:
         raw.terrainStyle === 'islands' || raw.terrainStyle === 'flat' || raw.terrainStyle === 'cavern'
           ? raw.terrainStyle
