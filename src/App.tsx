@@ -20,6 +20,10 @@ import { CommandBar } from './components/CommandBar';
 import { ControlLayoutEditor } from './components/ControlLayoutEditor';
 import { EmoteCreatorModal } from './components/EmoteCreatorModal';
 import { EmoteWheelModal } from './components/EmoteWheelModal';
+import { AnvilModal } from './components/AnvilModal';
+import { BrewingModal } from './components/BrewingModal';
+import { FurnaceModal } from './components/FurnaceModal';
+import { TradeModal } from './components/TradeModal';
 import { GameHud } from './components/GameHud';
 import { GameModals } from './components/GameModals';
 import { InventoryModal } from './components/InventoryModal';
@@ -691,8 +695,54 @@ function GameShell() {
             onQuickCraft={(recipeIndex) =>
               engineRef.current?.handleQuickCraft(recipeIndex, CRAFTING_RECIPES)
             }
+            onCraftModRecipe={(inputs, outputId, outputCount) => {
+              const res = engineRef.current?.craftModRecipe(inputs, outputId, outputCount);
+              if (res && !res.ok) {
+                engineRef.current?.showToast(res.message, 2.0);
+              }
+            }}
             onGiveItem={(itemId, count) => engineRef.current?.giveItem(itemId, count)}
             onClose={() => engineRef.current?.setMode('playing')}
+          />
+        )}
+
+        {hud && hud.activeStation === 'anvil' && (
+          <AnvilModal
+            heldSlot={hud.hotbar[hud.selectedHotbarIndex]}
+            onApply={(customName, enchantment, repair) => {
+              engineRef.current?.applyAnvilEdit(customName, enchantment, repair);
+            }}
+            onClose={() => engineRef.current?.closeStation()}
+          />
+        )}
+
+        {hud && hud.activeStation === 'furnace' && (
+          <FurnaceModal
+            onSmelt={(inputId, fuelId) =>
+              engineRef.current?.smeltInFurnace(inputId, fuelId) ?? { ok: false, message: 'Engine unavailable' }
+            }
+            onClose={() => engineRef.current?.closeStation()}
+          />
+        )}
+
+        {hud && hud.activeStation === 'brewing' && (
+          <BrewingModal
+            onBrew={(potionId) =>
+              engineRef.current?.brewPotion(potionId) ?? { ok: false, message: 'Engine unavailable' }
+            }
+            onClose={() => engineRef.current?.closeStation()}
+          />
+        )}
+
+        {hud && hud.tradingVillager && (
+          <TradeModal
+            onTrade={(costItem, costCount, rewardItem, rewardCount) =>
+              engineRef.current?.tradeWithVillager(costItem, costCount, rewardItem, rewardCount) ?? {
+                ok: false,
+                message: 'Engine unavailable',
+              }
+            }
+            onClose={() => engineRef.current?.closeTrading()}
           />
         )}
 

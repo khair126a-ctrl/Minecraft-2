@@ -36,11 +36,18 @@ import {
   createCrackTextures,
   createVoxelPbrAtlases,
   getItemIconDataUrl,
+  getModBlockFaces,
+  getModIconDataUrl,
   getTextureRevision,
   setActiveTexturePack,
   subscribeTextureReady,
   VoxelPbrAtlasSet,
 } from './textures';
+import {
+  CustomModDimension,
+  getEnabledModDimensions,
+  resolveDimensionBlockId,
+} from './modStorage';
 import { getShaderPreset, getTexturePack } from './visualPresets';
 import {
   BiomeType,
@@ -64,6 +71,8 @@ import {
   BED_DIR_VECTORS,
   CHUNK_SIZE,
   chunkKey,
+  findCustomDimensionAt,
+  getCustomDimCenter,
   isInNetherCoords,
   NETHER_CENTER_X,
   NETHER_CENTER_Z,
@@ -252,6 +261,41 @@ export class VoxelGameEngine {
   private fireDamageTimer = 0;
   private portalCooldown = 0;
   private lastOverworldPos: [number, number, number] = [8, 18, 8];
+  private portalDimMap = new Map<string, string>();
+  private modBlockOverlays = new Map<string, THREE.Mesh>();
+  private modBlockRecords = new Map<string, ItemId>();
+  private activeStation: 'anvil' | 'furnace' | 'brewing' | null = null;
+  private xpTotal = 0;
+  private xpLevel = 0;
+  private xpProgress = 0;
+  private activeEffects: Array<{ id: string; label: string; seconds: number; color: string }> = [];
+  private effectRegenAccum = 0;
+  private openDoors = new Set<string>();
+  private tradingVillager = false;
+  private ridingVehicle: 'boat' | 'minecart' | null = null;
+  private vehicleMesh: THREE.Group | null = null;
+  private fishingActive = false;
+  private fishingBite = false;
+  private fishingTimer = 0;
+  private fishingBobber: THREE.Mesh | null = null;
+  private fishingLine: THREE.Line | null = null;
+  private lightningBoltMesh: THREE.Mesh | null = null;
+  private lightningBoltTimer = 0;
+  private villagerSpawnChecked = false;
+  private spyglassActive = false;
+  private shieldBlocking = false;
+  private shieldTimer = 0;
+  private projectiles: Array<{
+    kind: 'arrow' | 'ender_pearl' | 'fireball' | 'enemy_arrow';
+    mesh: THREE.Mesh;
+    pos: THREE.Vector3;
+    vel: THREE.Vector3;
+    damage: number;
+    life: number;
+  }> = [];
+  private dimParticles: THREE.Points | null = null;
+  private dimParticleMat: THREE.PointsMaterial | null = null;
+  private portalTintLight: THREE.PointLight | null = null;
   private starveTimer = 0;
   private regenTimer = 0;
   private sprintExhaustTimer = 0;
@@ -259,6 +303,7 @@ export class VoxelGameEngine {
   private fallPeakY = 0;
   private trackingFall = false;
   private boundSkinModelUpdated: ((e: Event) => void) | null = null;
+  private boundEnterDimension: ((e: Event) => void) | null = null;
   private textureRevision = getTextureRevision();
   private unsubWebTex: (() => void) | null = null;
 
@@ -837,6 +882,11 @@ export class VoxelGameEngine {
       this.applyCustomSkinModel(custom);
     };
     window.addEventListener('minecraft2-skin-model-updated', this.boundSkinModelUpdated);
+    this.boundEnterDimension = (ev: Event) => {
+      const dim = (ev as CustomEvent<CustomModDimension>).detail;
+      if (dim) this.enterCustomDimension(dim);
+    };
+    window.addEventListener('minecraft2-enter-dimension', this.boundEnterDimension);
     this.scene.add(this.steveRig.root);
 
     // Held view-model arm attached to camera
@@ -1094,6 +1144,7 @@ export class VoxelGameEngine {
     const pcx = Math.floor(this.playerPos.x / CHUNK_SIZE);
     const pcz = Math.floor(this.playerPos.z / CHUNK_SIZE);
     this.updateChunkStreaming(pcx, pcz, true);
+    this.loadModBlockPersistence();
 
     if (autoSave) {
       void this.saveCurrentWorld();
@@ -1193,6 +1244,7 @@ export class VoxelGameEngine {
     const pcx = Math.floor(this.playerPos.x / CHUNK_SIZE);
     const pcz = Math.floor(this.playerPos.z / CHUNK_SIZE);
     this.updateChunkStreaming(pcx, pcz, true);
+    this.loadModBlockPersistence();
     this.emitHud();
   }
 
@@ -1473,10 +1525,25 @@ export class VoxelGameEngine {
 
   private applyPlayerDamage(amount: number, reason: string): void {
     if (this.isCreative || this.isFlying || amount <= 0) return;
-    const rounded = Math.max(1, Math.round(amount));
+    let effective = amount;
+    if (this.shieldBlocking || this.inventory.getHeldItem()?.itemId === 'shield' && this.shieldTimer > 0) {
+      effective = Math.max(1, Math.round(amount * 0.25));
+      soundEngine.playBell(false);
+      this.showToast('Blocked with Shield!', 1.2);
+    }
+    const rounded = Math.max(1, Math.round(effective));
     this.health = Math.max(0, this.health - rounded);
     soundEngine.playLand(BlockId.STONE, Math.min(18, 8 + rounded * 1.6));
     if (this.health <= 0) {
+      if (this.inventory.getItemCount('totem_of_undying') > 0 && !this.isCreative) {
+        this.inventory.consumeItemById('totem_of_undying', 1);
+        this.health = 12;
+        this.hunger = Math.max(this.hunger, 14);
+        soundEngine.playBell(true);
+        this.showToast('Totem of Undying saved you!', 2.8);
+        this.emitHud();
+        return;
+      }
       this.respawnPlayer(`You died (${reason}) — Respawned!`);
       return;
     }
@@ -1772,7 +1839,14 @@ export class VoxelGameEngine {
       if (this.lightningTimer <= 0) {
         this.lightningFlash = 1.0;
         this.lightningTimer = 4.5 + Math.random() * 5.0;
+        this.spawnLightningBolt();
         soundEngine.playThunder();
+      }
+    }
+    if (this.lightningBoltTimer > 0) {
+      this.lightningBoltTimer -= dt;
+      if (this.lightningBoltTimer <= 0 && this.lightningBoltMesh) {
+        this.lightningBoltMesh.visible = false;
       }
     }
     if (this.lightningFlash > 0) {
@@ -2278,7 +2352,7 @@ export class VoxelGameEngine {
     this.emitHud();
   }
 
-  private showToast(msg: string, duration = 2.6): void {
+  public showToast(msg: string, duration = 2.6): void {
     this.statusToast = msg;
     this.statusToastTimer = duration;
     this.emitHud();
@@ -3016,7 +3090,33 @@ export class VoxelGameEngine {
       this.updateDroppedItems(dt, elapsedSec);
       const mobTick = this.entityManager.update(dt, this.world, this.playerPos);
       if (mobTick.playerDamage > 0) {
-        this.applyPlayerDamage(mobTick.playerDamage, mobTick.attackerName || 'Nether Mob');
+        this.applyPlayerDamage(mobTick.playerDamage, mobTick.attackerName || 'Hostile Mob');
+      }
+      for (const exp of mobTick.explosions) {
+        this.triggerExplosionAt(exp.x, exp.y, exp.z, exp.radius);
+      }
+      for (const ep of mobTick.enemyProjectiles) {
+        this.spawnProjectile(ep.kind === 'fireball' ? 'fireball' : 'enemy_arrow', ep.origin, ep.dir, ep.damage);
+      }
+      this.updateProjectiles(dt);
+      this.updateDimensionAtmosphere(dt);
+      this.updateActiveEffects(dt);
+      this.updateFishing(dt);
+      if (!this.villagerSpawnChecked && this.mode === 'playing') {
+        this.villagerSpawnChecked = true;
+        const vy = this.world.getSurfaceY(13, 12);
+        this.entityManager.ensureSpawnVillager(13.5, Math.max(WATER_Y + 1, vy), 12.5);
+      }
+      if (this.ridingVehicle && this.vehicleMesh) {
+        this.vehicleMesh.position.set(this.playerPos.x, this.playerPos.y + 0.16, this.playerPos.z);
+        this.vehicleMesh.rotation.y = this.yaw;
+      }
+      if (this.shieldTimer > 0) {
+        this.shieldTimer = Math.max(0, this.shieldTimer - dt);
+        if (this.shieldTimer <= 0) this.shieldBlocking = false;
+      }
+      if (this.spyglassActive && this.inventory.getHeldItem()?.itemId !== 'spyglass') {
+        this.spyglassActive = false;
       }
       const streamCx = bbsFreeCam ? Math.floor(this.camera.position.x / CHUNK_SIZE) : pcx;
       const streamCz = bbsFreeCam ? Math.floor(this.camera.position.z / CHUNK_SIZE) : pcz;
@@ -3302,6 +3402,45 @@ export class VoxelGameEngine {
       return;
     }
 
+    // Custom Dimension Sky / Fog / Time Lock atmosphere override
+    const activeCustomDim = findCustomDimensionAt(this.playerPos.x, this.playerPos.z);
+    if (activeCustomDim) {
+      _cFogTarget.set(activeCustomDim.fogColor || '#1E1B4B');
+      _cZenithTarget.set(activeCustomDim.skyColor || '#312E81');
+      const lightLevel =
+        activeCustomDim.timeLock === 'day'
+          ? 1.15
+          : activeCustomDim.timeLock === 'sunset'
+            ? 0.85
+            : activeCustomDim.timeLock === 'night'
+              ? 0.55
+              : Math.max(0.45, Math.sin(progress * Math.PI * 2) * 0.65 + 0.65);
+      this.sunLight.color.set(
+        activeCustomDim.timeLock === 'sunset' ? '#FB923C' : activeCustomDim.skyColor || '#E0E7FF'
+      );
+      this.sunLight.intensity = lightLevel;
+      this.hemiLight.color.set(activeCustomDim.skyColor || '#C7D2FE');
+      this.hemiLight.groundColor.set(activeCustomDim.fogColor || '#0F172A');
+      this.hemiLight.intensity = Math.max(0.45, lightLevel * 0.75);
+      this.sunDisc.visible = activeCustomDim.timeLock === 'day' || activeCustomDim.timeLock === 'sunset';
+      this.starField.visible = activeCustomDim.timeLock === 'night';
+      if (this.cloudMat) {
+        this.cloudMat.opacity = activeCustomDim.terrainStyle === 'cavern' ? 0 : 0.45;
+      }
+      if (this.skyUniforms) {
+        this.skyUniforms.uTopColor.value.copy(_cZenithTarget);
+        this.skyUniforms.uHorizonColor.value.copy(_cFogTarget);
+        this.skyUniforms.uSunStrength.value = activeCustomDim.timeLock === 'night' ? 0 : 0.65;
+      }
+      (this.scene.background as THREE.Color).copy(_cFogTarget);
+      if (this.scene.fog instanceof THREE.Fog) {
+        this.scene.fog.color.copy(_cFogTarget);
+        this.scene.fog.near = 10;
+        this.scene.fog.far = Math.max(30, this.settings.renderDistance * CHUNK_SIZE * 0.85);
+      }
+      return;
+    }
+
     (this.scene.background as THREE.Color).copy(_cFogTarget);
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.copy(_cFogTarget);
@@ -3340,10 +3479,40 @@ export class VoxelGameEngine {
         tl.intensity = 0;
       }
     }
+
+    // Dynamic Portal Color Tint Light (tints nearest custom portal with its portalColor!)
+    if (!this.portalTintLight) {
+      this.portalTintLight = new THREE.PointLight('#A855F7', 0, 18, 1.5);
+      this.scene.add(this.portalTintLight);
+    }
+    let bestKey: string | null = null;
+    let bestD2 = 225;
+    for (const key of this.portalDimMap.keys()) {
+      const [kx, ky, kz] = key.split(',').map(Number);
+      const d2 = (kx - px) ** 2 + (ky - py) ** 2 + (kz - pz) ** 2;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestKey = key;
+      }
+    }
+    if (bestKey) {
+      const dimId = this.portalDimMap.get(bestKey);
+      const dim = getEnabledModDimensions().find((d) => d.id === dimId);
+      const [kx, ky, kz] = bestKey.split(',').map(Number);
+      this.portalTintLight.color.set(dim?.portalColor || '#A855F7');
+      this.portalTintLight.position.set(kx + 0.5, ky + 0.5, kz + 0.5);
+      this.portalTintLight.intensity = 3.2;
+    } else {
+      this.portalTintLight.intensity = 0;
+    }
   }
 
   private isBlockSolidAt(x: number, y: number, z: number): boolean {
     const b = this.world.getBlock(x, y, z);
+    if (b === BlockId.RAIL || b === BlockId.LEVER) return false;
+    if ((b === BlockId.OAK_DOOR || b === BlockId.OAK_TRAPDOOR) && this.openDoors.has(`${x},${y},${z}`)) {
+      return false;
+    }
     return Boolean(BLOCK_DEFS[b]?.solid);
   }
 
@@ -3453,7 +3622,15 @@ export class VoxelGameEngine {
     _vMove.addScaledVector(_vRight, strafeInput);
     if (_vMove.lengthSq() > 1) _vMove.normalize();
 
-    const targetSpeed = this.isFlying
+    const speedBoost = this.hasEffect('speed') ? 1.52 : 1.0;
+    const onRail = feetBlock === BlockId.RAIL || this.world.getBlock(bx, Math.floor(this.playerPos.y - 0.1), bz) === BlockId.RAIL;
+    const vehicleBoost =
+      this.ridingVehicle === 'boat' && inWater
+        ? 2.25
+        : this.ridingVehicle === 'minecart' && onRail
+          ? 2.15
+          : 1.0;
+    const targetSpeed = (this.isFlying
       ? sprinting
         ? 21.6
         : 10.8
@@ -3465,7 +3642,7 @@ export class VoxelGameEngine {
           ? 2.1
           : sprinting
             ? 7.2
-            : 4.8;
+            : 4.8) * speedBoost * vehicleBoost;
     const accel = this.isFlying
       ? _vMove.lengthSq() > 0.01
         ? 10
@@ -3574,9 +3751,23 @@ export class VoxelGameEngine {
         this.playerVel.y = THREE.MathUtils.damp(this.playerVel.y, buoyancy, 4.5, dt);
       }
     } else {
-      this.playerVel.y -= 24 * dt;
+      const dimGrav = findCustomDimensionAt(this.playerPos.x, this.playerPos.z)?.gravityScale ?? 1.0;
+      const hasElytra =
+        this.inventory.armor[1]?.itemId === 'elytra' ||
+        this.inventory.getHeldItem()?.itemId === 'elytra';
+      const gliding = hasElytra && !this.onGround && (this.keys.has('Space') || this.touchJumpHeld) && this.playerVel.y < -0.5;
+      if (gliding) {
+        this.playerVel.y = Math.max(-2.6, this.playerVel.y - 4.2 * dt);
+        const glideBoost = 11.5;
+        this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, -Math.sin(this.yaw) * glideBoost, 2.2, dt);
+        this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, -Math.cos(this.yaw) * glideBoost, 2.2, dt);
+        this.trackingFall = false;
+      } else {
+        this.playerVel.y -= 24 * dimGrav * dt;
+      }
       if (this.jumpBuffer > 0 && this.coyoteTimer > 0) {
-        this.playerVel.y = 8.6;
+        const jumpBoost = this.hasEffect('jump') ? 1.38 : 1.0;
+        this.playerVel.y = (dimGrav < 0.7 ? 9.8 : 8.6) * jumpBoost;
         this.onGround = false;
         this.coyoteTimer = 0;
         this.jumpBuffer = 0;
@@ -3740,7 +3931,16 @@ export class VoxelGameEngine {
       );
       if ((feetBlock === BlockId.NETHER_PORTAL || bodyBlock === BlockId.NETHER_PORTAL) && this.portalCooldown <= 0) {
         this.portalCooldown = 2.4;
-        if (isInNetherCoords(this.playerPos.x, this.playerPos.z)) {
+        const pbx = Math.floor(this.playerPos.x);
+        const pbyFeet = Math.floor(this.playerPos.y + 0.4);
+        const pbyBody = Math.floor(this.playerPos.y + 1.1);
+        const pbz = Math.floor(this.playerPos.z);
+        const linkedDimId =
+          this.portalDimMap.get(`${pbx},${pbyFeet},${pbz}`) ??
+          this.portalDimMap.get(`${pbx},${pbyBody},${pbz}`);
+        const curCustomDim = findCustomDimensionAt(this.playerPos.x, this.playerPos.z);
+
+        if (isInNetherCoords(this.playerPos.x, this.playerPos.z) || curCustomDim) {
           // Return to Overworld
           this.playerPos.set(
             this.lastOverworldPos[0],
@@ -3753,6 +3953,11 @@ export class VoxelGameEngine {
           this.showToast('Returned to the Overworld', 2.2);
           soundEngine.playBell(true);
           this.emitHud();
+        } else if (linkedDimId) {
+          const targetDim = getEnabledModDimensions().find((d) => d.id === linkedDimId);
+          if (targetDim) {
+            this.enterCustomDimension(targetDim);
+          }
         } else {
           // Save Overworld position and enter the Nether with a lit return portal!
           this.lastOverworldPos = [this.playerPos.x, this.playerPos.y + 0.5, this.playerPos.z];
@@ -3767,8 +3972,8 @@ export class VoxelGameEngine {
         }
       }
 
-      // Light contact damage from Fire
-      if (!this.isCreative && !this.isFlying && (feetBlock === BlockId.FIRE || bodyBlock === BlockId.FIRE)) {
+      // Light contact damage from Fire (immune with Fire Resistance potion)
+      if (!this.isCreative && !this.isFlying && !this.hasEffect('fire_res') && (feetBlock === BlockId.FIRE || bodyBlock === BlockId.FIRE)) {
         this.fireDamageTimer += dt;
         if (this.fireDamageTimer >= 0.85) {
           this.fireDamageTimer = 0;
@@ -3996,9 +4201,11 @@ export class VoxelGameEngine {
         ? 6.5
         : 0;
     const flyFovBoost = this.isFlying ? (this.isSprinting ? 7.5 : 3.5) : 0;
-    const desiredFov = Math.min(132, baseFov + Math.max(sprintFovBoost, flyFovBoost));
+    const desiredFov = this.spyglassActive
+      ? 24
+      : Math.min(132, baseFov + Math.max(sprintFovBoost, flyFovBoost));
     if (Math.abs(this.camera.fov - desiredFov) > 0.05) {
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, desiredFov, 12, dt);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, desiredFov, this.spyglassActive ? 16 : 12, dt);
       this.camera.updateProjectionMatrix();
     }
 
@@ -4088,7 +4295,10 @@ export class VoxelGameEngine {
               itemId === 'stone_axe' ? 4 :
               itemId === 'wood_axe' || itemId === 'gold_axe' ? 3 :
               2;
-        const poke = this.entityManager.pokeMobAtRay(_vEyeOrigin, _vRayDir, 4.2, dmg);
+        const heldEnch = this.inventory.getHeldItem()?.enchantments ?? [];
+        const sharpBonus = heldEnch.filter((e) => e.toLowerCase().includes('sharpness')).length * 3;
+        const fireBonus = heldEnch.some((e) => e.toLowerCase().includes('fire')) ? 2 : 0;
+        const poke = this.entityManager.pokeMobAtRay(_vEyeOrigin, _vRayDir, 4.2, dmg + sharpBonus + fireBonus);
         if (poke.hit) {
           this.swingTimer = 0.85;
           this.hitSoundCooldown = 0.32;
@@ -4099,8 +4309,9 @@ export class VoxelGameEngine {
             drops.push(`+${poke.woolDropped} Wool`);
           }
           if (poke.meatDropped > 0) {
-            this.inventory.addItem('cooked_beef', poke.meatDropped);
-            drops.push(`+${poke.meatDropped} Steak`);
+            const meatId: ItemId = poke.kind === 'cow' ? 'raw_beef' : 'raw_porkchop';
+            this.inventory.addItem(meatId, poke.meatDropped);
+            drops.push(`+${poke.meatDropped} ${ITEM_DEFS[meatId]?.name ?? 'Meat'}`);
           }
           if (poke.leatherDropped > 0) {
             this.inventory.addItem('leather', poke.leatherDropped);
@@ -4114,7 +4325,14 @@ export class VoxelGameEngine {
             this.inventory.addItem('gold_nugget', poke.goldNuggetDropped);
             drops.push(`+${poke.goldNuggetDropped} Gold Nugget`);
           }
+          if (poke.extraDrops && poke.extraDrops.length > 0) {
+            for (const ed of poke.extraDrops) {
+              this.inventory.addItem(ed.itemId, ed.count);
+              drops.push(`+${ed.count} ${ITEM_DEFS[ed.itemId]?.name ?? ed.itemId}`);
+            }
+          }
           if (poke.killed && poke.pos) {
+            this.grantXp(poke.kind === 'dimension_boss' ? 85 : poke.kind === 'blaze' || poke.kind === 'creeper' || poke.kind === 'skeleton' ? 14 : 6);
             this.spawnBlockParticles(
               Math.floor(poke.pos.x),
               Math.floor(poke.pos.y + 0.5),
@@ -4126,7 +4344,7 @@ export class VoxelGameEngine {
           }
           if (drops.length > 0) {
             this.refreshHeldModel();
-            this.showToast(drops.join(' · '), 2.0);
+            this.showToast(drops.join(' · '), 2.2);
           }
           return;
         }
@@ -4179,7 +4397,17 @@ export class VoxelGameEngine {
       }
       if (this.mouseRightJustPressed) {
         this.mouseRightJustPressed = false;
-        this.tryEatHeldFood();
+        if (this.ridingVehicle) {
+          this.dismountVehicle();
+        } else {
+          this.getPlayerAimDirection(_vRayDir);
+          const entHit = this.entityManager.interactEntityAtRay(this.camera.position, _vRayDir, this.inventory.getHeldItem()?.itemId ?? null);
+          if (entHit.hit) {
+            this.handleEntityInteractResult(entHit);
+          } else if (!this.tryUseFunctionalHeldItem()) {
+            this.tryEatHeldFood();
+          }
+        }
       }
       return;
     }
@@ -4250,14 +4478,50 @@ export class VoxelGameEngine {
 
     if (this.mouseRightJustPressed) {
       this.mouseRightJustPressed = false;
-      if (hit.blockId === BlockId.CRAFTING_TABLE) {
+      const heldId = this.inventory.getHeldItem()?.itemId ?? null;
+      // Check friendly entity interaction (Villager trading, Wolf/Cat taming) first
+      this.getPlayerAimDirection(_vRayDir);
+      const entHit = this.entityManager.interactEntityAtRay(this.camera.position, _vRayDir, heldId);
+      if (entHit.hit) {
+        this.handleEntityInteractResult(entHit);
+      } else if (this.ridingVehicle) {
+        this.dismountVehicle();
+      } else if (hit.blockId === BlockId.CRAFTING_TABLE) {
         this.openCraftingTable();
       } else if (hit.blockId === BlockId.CHEST) {
         this.openChestAt(hit.bx, hit.by, hit.bz);
+      } else if (hit.blockId === BlockId.ANVIL) {
+        this.openStation('anvil');
+      } else if (hit.blockId === BlockId.FURNACE) {
+        this.openStation('furnace');
+      } else if (hit.blockId === BlockId.BREWING_STAND) {
+        this.openStation('brewing');
+      } else if (hit.blockId === BlockId.BOSS_ALTAR) {
+        this.summonDimensionBossAt(hit.bx, hit.by, hit.bz);
+      } else if (hit.blockId === BlockId.OAK_DOOR || hit.blockId === BlockId.OAK_TRAPDOOR) {
+        this.toggleDoorOrTrapdoorAt(hit.bx, hit.by, hit.bz);
+      } else if (hit.blockId === BlockId.LEVER) {
+        this.toggleLeverAt(hit.bx, hit.by, hit.bz);
+      } else if (hit.blockId === BlockId.TNT && heldId === 'flint_and_steel') {
+        this.triggerExplosionAt(hit.bx + 0.5, hit.by + 0.5, hit.bz + 0.5, 3.8);
       } else if (hit.blockId === BlockId.BED || hit.blockId === BlockId.BED_HEAD) {
         this.sleepInBed();
-      } else if (this.inventory.getHeldItem()?.itemId === 'flint_and_steel') {
+      } else if (heldId === 'wooden_hoe' && (hit.blockId === BlockId.GRASS || hit.blockId === BlockId.DIRT)) {
+        this.world.setBlock(hit.bx, hit.by, hit.bz, BlockId.FARMLAND, true);
+        soundEngine.playPlace(BlockId.DIRT);
+        this.showToast('Tilled Farmland', 1.2);
+      } else if (heldId === 'wheat_seeds' && hit.blockId === BlockId.FARMLAND) {
+        if (this.world.getBlock(hit.bx, hit.by + 1, hit.bz) === BlockId.AIR) {
+          this.world.setBlock(hit.bx, hit.by + 1, hit.bz, BlockId.WHEAT_CROP, true);
+          if (!this.isCreative) this.inventory.consumeHeldItem(1);
+          soundEngine.playPlace(BlockId.WHEAT_CROP);
+          this.refreshHeldModel();
+          this.showToast('Planted Wheat!', 1.2);
+        }
+      } else if (heldId === 'flint_and_steel') {
         this.tryUseFlintAndSteel(hit);
+      } else if (this.tryUseFunctionalHeldItem()) {
+        // handled (bow/crossbow/ender pearl/spyglass/shield/fire charge/fishing rod/potions/boat/minecart)
       } else if (!this.tryEatHeldFood()) {
         this.tryPlaceBlockAt(hit);
       }
@@ -4278,61 +4542,808 @@ export class VoxelGameEngine {
     }
   }
 
-  private tryIgniteNetherPortalAt(sx: number, sy: number, sz: number): boolean {
-    // Check both X-aligned (axis=0) and Z-aligned (axis=1) Obsidian rectangular frames
-    for (const axis of [0, 1] as const) {
-      const dx = axis === 0 ? 1 : 0;
-      const dz = axis === 1 ? 1 : 0;
-      const getAt = (u: number, v: number) => this.world.getBlock(sx + u * dx, sy + v, sz + u * dz);
-      const isEmpty = (b: BlockId) => b === BlockId.AIR || b === BlockId.FIRE;
-      if (!isEmpty(getAt(0, 0))) continue;
+  public enterCustomDimension(dim: CustomModDimension): void {
+    const curCustom = findCustomDimensionAt(this.playerPos.x, this.playerPos.z);
+    if (!isInNetherCoords(this.playerPos.x, this.playerPos.z) && !curCustom) {
+      this.lastOverworldPos = [this.playerPos.x, this.playerPos.y + 0.5, this.playerPos.z];
+    }
+    const [dimCx, dimCz] = getCustomDimCenter(dim.slotIndex);
+    const floorY = Math.max(8, Math.min(28, Math.round(dim.baseHeight || 14))) + 1;
+    this.portalCooldown = 2.6;
+    this.playerPos.set(dimCx + 0.5, floorY + 0.15, dimCz + 3.5);
+    this.playerVel.set(0, 0, 0);
+    this.lastStreamChunkX = Number.NaN;
+    this.lastStreamChunkZ = Number.NaN;
+    this.ensureCustomReturnPortal(dimCx, floorY, dimCz, dim);
+    this.showToast(`Entered ${dim.name}!`, 2.6);
+    soundEngine.playBell(true);
+    this.emitHud();
+  }
 
-      // Measure horizontal span inside frame
-      let minU = 0;
-      while (minU > -12 && isEmpty(getAt(minU - 1, 0))) minU--;
-      let maxU = 0;
-      while (maxU < 12 && isEmpty(getAt(maxU + 1, 0))) maxU++;
-      const width = maxU - minU + 1;
-      if (width < 2 || width > 12) continue;
+  private ensureCustomReturnPortal(cx: number, floorY: number, cz: number, dim: CustomModDimension): void {
+    const frameId = resolveDimensionBlockId(dim.portalFrameRef);
+    const safeFrame = frameId === BlockId.AIR ? BlockId.OBSIDIAN : frameId;
+    for (let dx = -1; dx <= 2; dx++) {
+      this.world.setBlock(cx + dx, floorY - 1, cz, safeFrame, true);
+      this.world.setBlock(cx + dx, floorY + 3, cz, safeFrame, true);
+    }
+    for (let dy = 0; dy <= 2; dy++) {
+      this.world.setBlock(cx - 1, floorY + dy, cz, safeFrame, true);
+      this.world.setBlock(cx + 2, floorY + dy, cz, safeFrame, true);
+      this.world.setBlock(cx, floorY + dy, cz, BlockId.NETHER_PORTAL, true);
+      this.world.setBlock(cx + 1, floorY + dy, cz, BlockId.NETHER_PORTAL, true);
+      this.portalDimMap.set(`${cx},${floorY + dy},${cz}`, dim.id);
+      this.portalDimMap.set(`${cx + 1},${floorY + dy},${cz}`, dim.id);
+    }
+  }
 
-      // Measure vertical span inside frame
-      let minV = 0;
-      while (minV > -12 && isEmpty(getAt(0, minV - 1))) minV--;
-      let maxV = 0;
-      while (maxV < 12 && isEmpty(getAt(0, maxV + 1))) maxV++;
-      const height = maxV - minV + 1;
-      if (height < 3 || height > 12) continue;
+  private upsertModBlockOverlay(x: number, y: number, z: number, itemId: ItemId): void {
+    this.removeModBlockOverlay(x, y, z);
+    const faces = getModBlockFaces(itemId);
+    const fallbackUrl = getModIconDataUrl(itemId);
+    if (!faces && !fallbackUrl) return;
+    const def = ITEM_DEFS[itemId];
+    const makeMat = (url: string | null | undefined) => {
+      let tex: THREE.Texture | null = null;
+      if (url) {
+        const img = new Image();
+        tex = new THREE.Texture(img);
+        tex.magFilter = THREE.NearestFilter;
+        tex.minFilter = THREE.NearestFilter;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        img.onload = () => {
+          if (tex) tex.needsUpdate = true;
+        };
+        img.src = url;
+      }
+      return new THREE.MeshStandardMaterial({
+        color: tex ? 0xffffff : new THREE.Color(def?.accentColor || '#8B5CF6'),
+        map: tex ?? undefined,
+        emissive: def?.modGlowing ? new THREE.Color(def.accentColor || '#FACC15') : new THREE.Color(0x000000),
+        emissiveIntensity: def?.modGlowing ? 0.35 : 0,
+        roughness: 0.78,
+        metalness: 0.05,
+      });
+    };
+    // BoxGeometry order: +X east, -X west, +Y top, -Y bottom, +Z south, -Z north
+    const mats = [
+      makeMat(faces?.east || fallbackUrl),
+      makeMat(faces?.west || fallbackUrl),
+      makeMat(faces?.top || fallbackUrl),
+      makeMat(faces?.bottom || fallbackUrl),
+      makeMat(faces?.south || fallbackUrl),
+      makeMat(faces?.north || fallbackUrl),
+    ];
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1.006, 1.006, 1.006), mats);
+    mesh.position.set(x + 0.5, y + 0.5, z + 0.5);
+    this.scene.add(mesh);
+    this.modBlockOverlays.set(`${x},${y},${z}`, mesh);
+    this.modBlockRecords.set(`${x},${y},${z}`, itemId);
+    this.saveModBlockPersistence();
+  }
 
-      // Validate Obsidian border and empty interior
-      let valid = true;
-      for (let u = minU; u <= maxU && valid; u++) {
-        if (getAt(u, minV - 1) !== BlockId.OBSIDIAN || getAt(u, maxV + 1) !== BlockId.OBSIDIAN) {
-          valid = false;
+  private removeModBlockOverlay(x: number, y: number, z: number): void {
+    const key = `${x},${y},${z}`;
+    const existing = this.modBlockOverlays.get(key);
+    if (!existing) return;
+    this.scene.remove(existing);
+    existing.geometry.dispose();
+    const mats = Array.isArray(existing.material) ? existing.material : [existing.material];
+    mats.forEach((m) => {
+      const sm = m as THREE.MeshStandardMaterial;
+      sm.map?.dispose();
+      sm.dispose();
+    });
+    this.modBlockOverlays.delete(key);
+    this.modBlockRecords.delete(key);
+    this.saveModBlockPersistence();
+  }
+
+  private saveModBlockPersistence(): void {
+    try {
+      const list = Array.from(this.modBlockRecords.entries()).map(([k, itemId]) => {
+        const [x, y, z] = k.split(',').map(Number);
+        return { x, y, z, itemId };
+      });
+      localStorage.setItem(`minecraft2_mod_blocks_${this.world.seed}`, JSON.stringify(list));
+    } catch {
+      // Ignore quota errors
+    }
+  }
+
+  private loadModBlockPersistence(): void {
+    try {
+      const raw = localStorage.getItem(`minecraft2_mod_blocks_${this.world.seed}`);
+      if (!raw) return;
+      const list = JSON.parse(raw) as Array<{ x: number; y: number; z: number; itemId: ItemId }>;
+      if (!Array.isArray(list)) return;
+      for (const entry of list) {
+        if (entry && typeof entry.x === 'number' && typeof entry.y === 'number' && typeof entry.z === 'number' && entry.itemId) {
+          this.upsertModBlockOverlay(entry.x, entry.y, entry.z, entry.itemId);
         }
       }
-      for (let v = minV; v <= maxV && valid; v++) {
-        if (getAt(minU - 1, v) !== BlockId.OBSIDIAN || getAt(maxU + 1, v) !== BlockId.OBSIDIAN) {
-          valid = false;
-        }
-      }
-      for (let u = minU; u <= maxU && valid; u++) {
-        for (let v = minV; v <= maxV && valid; v++) {
-          if (!isEmpty(getAt(u, v))) valid = false;
-        }
-      }
-      if (!valid) continue;
+    } catch {
+      // Ignore parse errors
+    }
+  }
 
-      // Ignite the entire portal interior!
-      for (let u = minU; u <= maxU; u++) {
-        for (let v = minV; v <= maxV; v++) {
-          this.world.setBlock(sx + u * dx, sy + v, sz + u * dz, BlockId.NETHER_PORTAL, true);
-        }
+  public openStation(station: 'anvil' | 'furnace' | 'brewing'): void {
+    this.activeStation = station;
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.emitHud();
+  }
+
+  public closeStation(): void {
+    if (!this.activeStation) return;
+    this.activeStation = null;
+    this.requestPointerLock();
+    this.emitHud();
+  }
+
+  public closeTrading(): void {
+    if (!this.tradingVillager) return;
+    this.tradingVillager = false;
+    this.requestPointerLock();
+    this.emitHud();
+  }
+
+  public tradeWithVillager(
+    costItem: ItemId,
+    costCount: number,
+    rewardItem: ItemId,
+    rewardCount: number
+  ): { ok: boolean; message: string } {
+    if (!this.isCreative && this.inventory.getItemCount(costItem) < costCount) {
+      return { ok: false, message: `Need ${costCount}× ${ITEM_DEFS[costItem]?.name ?? costItem}.` };
+    }
+    if (!this.isCreative) this.inventory.consumeItemById(costItem, costCount);
+    this.inventory.addItem(rewardItem, rewardCount);
+    this.grantXp(4);
+    soundEngine.playItemPop(0.08);
+    this.refreshHeldModel();
+    this.emitHud();
+    return { ok: true, message: `Traded for ${rewardCount}× ${ITEM_DEFS[rewardItem]?.name ?? rewardItem}!` };
+  }
+
+  public brewPotion(potionId: ItemId): { ok: boolean; message: string } {
+    const RECIPES: Record<string, { ingredient: ItemId; label: string }> = {
+      potion_speed: { ingredient: 'coal', label: 'Speed' },
+      potion_healing: { ingredient: 'apple', label: 'Healing' },
+      potion_fire_res: { ingredient: 'magma_block', label: 'Fire Resistance' },
+      potion_jump: { ingredient: 'emerald', label: 'Jump Boost' },
+      potion_regen: { ingredient: 'golden_apple', label: 'Regeneration' },
+    };
+    const rec = RECIPES[potionId];
+    if (!rec) return { ok: false, message: 'Unknown potion.' };
+    if (!this.isCreative) {
+      if (this.inventory.getItemCount('glass_bottle') < 1) {
+        return { ok: false, message: 'Need a Glass Bottle.' };
       }
-      this.swingTimer = 0.9;
+      if (this.inventory.getItemCount(rec.ingredient) < 1) {
+        return { ok: false, message: `Need ${ITEM_DEFS[rec.ingredient]?.name ?? rec.ingredient}.` };
+      }
+      this.inventory.consumeItemById('glass_bottle', 1);
+      this.inventory.consumeItemById(rec.ingredient, 1);
+    }
+    this.inventory.addItem(potionId, 1);
+    this.grantXp(8);
+    soundEngine.playBell(false);
+    this.refreshHeldModel();
+    this.emitHud();
+    return { ok: true, message: `Brewed Potion of ${rec.label}!` };
+  }
+
+  private grantXp(amount: number): void {
+    if (amount <= 0) return;
+    this.xpTotal += amount;
+    let remaining = this.xpTotal;
+    let lvl = 0;
+    let need = 30;
+    while (remaining >= need) {
+      remaining -= need;
+      lvl++;
+      need = 30 + lvl * 12;
+    }
+    if (lvl > this.xpLevel) {
       soundEngine.playBell(true);
-      this.showToast('Nether Portal ignited! Step inside!', 2.5);
+      this.showToast(`Level Up! Lv. ${lvl}`, 2.0);
+    }
+    this.xpLevel = lvl;
+    this.xpProgress = remaining / need;
+  }
+
+  private hasEffect(id: string): boolean {
+    return this.activeEffects.some((e) => e.id === id && e.seconds > 0);
+  }
+
+  private applyEffect(id: string, label: string, seconds: number, color: string): void {
+    const existing = this.activeEffects.find((e) => e.id === id);
+    if (existing) existing.seconds = Math.max(existing.seconds, seconds);
+    else this.activeEffects.push({ id, label, seconds, color });
+    this.emitHud();
+  }
+
+  private updateActiveEffects(dt: number): void {
+    if (this.activeEffects.length === 0) return;
+    let changed = false;
+    for (let i = this.activeEffects.length - 1; i >= 0; i--) {
+      this.activeEffects[i].seconds -= dt;
+      if (this.activeEffects[i].seconds <= 0) {
+        this.activeEffects.splice(i, 1);
+        changed = true;
+      }
+    }
+    if (this.hasEffect('regen') && this.health < this.maxHealth) {
+      this.effectRegenAccum += dt;
+      if (this.effectRegenAccum >= 2.0) {
+        this.effectRegenAccum = 0;
+        this.health = Math.min(this.maxHealth, this.health + 1);
+        changed = true;
+      }
+    }
+    if (changed) this.emitHud();
+  }
+
+  private handleEntityInteractResult(res: { hit: boolean; kind?: 'villager' | 'wolf' | 'cat'; tamed?: boolean; alreadyTamed?: boolean; name?: string }): void {
+    if (res.kind === 'villager') {
+      this.tradingVillager = true;
+      if (document.pointerLockElement) document.exitPointerLock();
+      this.emitHud();
+    } else if (res.tamed) {
+      if (!this.isCreative) this.inventory.consumeHeldItem(1);
+      this.grantXp(6);
+      this.showToast(`Tamed ${res.name}!`, 2.4);
+      this.refreshHeldModel();
+      this.emitHud();
+    } else if (res.alreadyTamed) {
+      this.showToast(`${res.name} is already loyal to you!`, 1.4);
+    }
+  }
+
+  private toggleDoorOrTrapdoorAt(bx: number, by: number, bz: number): void {
+    const key = `${bx},${by},${bz}`;
+    if (this.openDoors.has(key)) {
+      this.openDoors.delete(key);
+      this.showToast('Closed', 0.9);
+    } else {
+      this.openDoors.add(key);
+      this.showToast('Opened — walk through!', 1.2);
+    }
+    soundEngine.playPlace(BlockId.OAK_PLANKS);
+  }
+
+  private toggleLeverAt(bx: number, by: number, bz: number): void {
+    soundEngine.playUiClick(1.2, 0.14);
+    let toggled = 0;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          const nx = bx + dx;
+          const ny = by + dy;
+          const nz = bz + dz;
+          const b = this.world.getBlock(nx, ny, nz);
+          if (b === BlockId.REDSTONE_LAMP) {
+            this.world.setBlock(nx, ny, nz, BlockId.REDSTONE_LAMP_ON, true);
+            toggled++;
+          } else if (b === BlockId.REDSTONE_LAMP_ON) {
+            this.world.setBlock(nx, ny, nz, BlockId.REDSTONE_LAMP, true);
+            toggled++;
+          } else if (b === BlockId.OAK_DOOR || b === BlockId.OAK_TRAPDOOR) {
+            this.toggleDoorOrTrapdoorAt(nx, ny, nz);
+            toggled++;
+          }
+        }
+      }
+    }
+    this.showToast(toggled > 0 ? 'Lever flipped!' : 'Lever clicked', 1.2);
+  }
+
+  private toggleFishingRod(): void {
+    if (!this.fishingActive) {
+      this.fishingActive = true;
+      this.fishingBite = false;
+      this.fishingTimer = 2.6 + Math.random() * 2.2;
+      this.getPlayerAimDirection(_vRayDir);
+      const target = this.camera.position.clone().addScaledVector(_vRayDir, 6.5);
+      target.y = Math.max(WATER_Y + 0.08, this.playerPos.y - 0.2);
+      if (!this.fishingBobber) {
+        const geo = new THREE.BoxGeometry(0.18, 0.22, 0.18);
+        const mat = new THREE.MeshStandardMaterial({ color: '#EF4444', emissive: '#991B1B', emissiveIntensity: 0.35 });
+        this.fishingBobber = new THREE.Mesh(geo, mat);
+        this.scene.add(this.fishingBobber);
+      }
+      this.fishingBobber.position.copy(target);
+      this.fishingBobber.visible = true;
+      if (!this.fishingLine) {
+        const lGeo = new THREE.BufferGeometry().setFromPoints([this.camera.position.clone(), target]);
+        const lMat = new THREE.LineBasicMaterial({ color: 0xe5e7eb });
+        this.fishingLine = new THREE.Line(lGeo, lMat);
+        this.scene.add(this.fishingLine);
+      }
+      this.fishingLine.visible = true;
+      soundEngine.playSplash(0.45);
+      this.showToast('Cast line — wait for bite!', 1.8);
+    } else {
+      if (this.fishingBite) {
+        const lootPool: ItemId[] = ['raw_fish', 'raw_fish', 'raw_fish', 'emerald', 'diamond', 'gold_ingot', 'ender_pearl', 'bow'];
+        const prize = lootPool[Math.floor(Math.random() * lootPool.length)];
+        this.inventory.addItem(prize, 1);
+        this.grantXp(10);
+        soundEngine.playItemPop(0.08);
+        this.showToast(`Caught 1× ${ITEM_DEFS[prize]?.name ?? prize}!`, 2.4);
+        this.refreshHeldModel();
+      } else {
+        this.showToast('Reeled in line', 1.1);
+      }
+      this.fishingActive = false;
+      this.fishingBite = false;
+      if (this.fishingBobber) this.fishingBobber.visible = false;
+      if (this.fishingLine) this.fishingLine.visible = false;
+    }
+    this.emitHud();
+  }
+
+  private updateFishing(dt: number): void {
+    if (!this.fishingActive || !this.fishingBobber) return;
+    this.fishingTimer -= dt;
+    if (!this.fishingBite && this.fishingTimer <= 0) {
+      this.fishingBite = true;
+      soundEngine.playSplash(0.85);
+      this.showToast('Fish bite! Right-click to reel in!', 2.2);
+      this.emitHud();
+    }
+    const bobOffset = this.fishingBite ? Math.sin(performance.now() * 0.025) * 0.14 - 0.14 : Math.sin(performance.now() * 0.004) * 0.04;
+    this.fishingBobber.position.y = Math.max(WATER_Y + 0.05, this.playerPos.y - 0.2) + bobOffset;
+    if (this.fishingLine) {
+      const posAttr = this.fishingLine.geometry.attributes.position as THREE.BufferAttribute;
+      posAttr.setXYZ(0, this.playerPos.x, this.playerPos.y + 1.15, this.playerPos.z);
+      posAttr.setXYZ(1, this.fishingBobber.position.x, this.fishingBobber.position.y, this.fishingBobber.position.z);
+      posAttr.needsUpdate = true;
+    }
+  }
+
+  private mountVehicle(kind: 'boat' | 'minecart'): void {
+    this.ridingVehicle = kind;
+    if (this.vehicleMesh) {
+      this.scene.remove(this.vehicleMesh);
+      this.vehicleMesh = null;
+    }
+    const g = new THREE.Group();
+    const color = kind === 'boat' ? '#8B5A2B' : '#64748B';
+    const base = new THREE.Mesh(
+      new THREE.BoxGeometry(kind === 'boat' ? 1.25 : 0.96, 0.28, kind === 'boat' ? 1.85 : 1.2),
+      new THREE.MeshStandardMaterial({ color, roughness: kind === 'boat' ? 0.8 : 0.35, metalness: kind === 'minecart' ? 0.65 : 0.05 })
+    );
+    g.add(base);
+    this.scene.add(g);
+    this.vehicleMesh = g;
+    soundEngine.playPlace(kind === 'boat' ? BlockId.OAK_PLANKS : BlockId.IRON_ORE);
+    this.showToast(`Mounted ${kind === 'boat' ? 'Boat' : 'Minecart'} — Right-click to dismount`, 2.2);
+    this.emitHud();
+  }
+
+  private dismountVehicle(): void {
+    if (!this.ridingVehicle) return;
+    this.ridingVehicle = null;
+    if (this.vehicleMesh) {
+      this.scene.remove(this.vehicleMesh);
+      this.vehicleMesh = null;
+    }
+    this.showToast('Dismounted', 1.2);
+    this.emitHud();
+  }
+
+  private spawnLightningBolt(): void {
+    const angle = Math.random() * Math.PI * 2;
+    const dist = 12 + Math.random() * 22;
+    const lx = this.playerPos.x + Math.cos(angle) * dist;
+    const lz = this.playerPos.z + Math.sin(angle) * dist;
+    if (!this.lightningBoltMesh) {
+      const geo = new THREE.BoxGeometry(0.45, 58, 0.45);
+      const mat = new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.95 });
+      this.lightningBoltMesh = new THREE.Mesh(geo, mat);
+      this.scene.add(this.lightningBoltMesh);
+    }
+    this.lightningBoltMesh.position.set(lx, this.playerPos.y + 24, lz);
+    this.lightningBoltMesh.visible = true;
+    this.lightningBoltTimer = 0.28;
+  }
+
+  public applyAnvilEdit(customName: string, enchantment: string | null, repair: boolean): boolean {
+    const slot = this.inventory.getHeldItem();
+    if (!slot) return false;
+    if (enchantment && !this.isCreative && this.xpLevel < 1) {
+      this.showToast('Need Lv. 1 XP to enchant!', 2.0);
+      return false;
+    }
+    if (customName.trim()) {
+      slot.customName = customName.trim().slice(0, 28);
+    }
+    if (enchantment) {
+      const cur = slot.enchantments ?? [];
+      if (!cur.includes(enchantment)) {
+        slot.enchantments = [...cur, enchantment];
+        if (!this.isCreative) {
+          this.xpLevel = Math.max(0, this.xpLevel - 1);
+          this.xpTotal = Math.max(0, this.xpTotal - 30);
+        }
+      }
+    }
+    if (repair) {
+      this.showToast(`Forged & repaired ${slot.customName || ITEM_DEFS[slot.itemId]?.name || slot.itemId}!`, 2.2);
+    } else {
+      this.showToast(`Updated ${slot.customName || ITEM_DEFS[slot.itemId]?.name || slot.itemId}!`, 2.2);
+    }
+    soundEngine.playBell(true);
+    this.emitHud();
+    return true;
+  }
+
+  public smeltInFurnace(inputId: ItemId, fuelId: ItemId): { ok: boolean; message: string } {
+    const SMELT_MAP: Record<string, ItemId> = {
+      ancient_debris: 'netherite_scrap',
+      raw_iron: 'iron_ingot',
+      raw_gold: 'gold_ingot',
+      raw_copper: 'copper_ingot',
+      sand: 'glass',
+      cobblestone: 'stone',
+      oak_log: 'charcoal',
+      raw_beef: 'cooked_beef',
+      raw_porkchop: 'cooked_porkchop',
+    };
+    const outId = SMELT_MAP[inputId];
+    if (!outId) return { ok: false, message: 'Item cannot be smelted.' };
+    if (!this.isCreative) {
+      if (this.inventory.getItemCount(inputId) < 1) {
+        return { ok: false, message: `Need ${ITEM_DEFS[inputId]?.name ?? inputId}.` };
+      }
+      if (this.inventory.getItemCount(fuelId) < 1) {
+        return { ok: false, message: `Need fuel (${ITEM_DEFS[fuelId]?.name ?? fuelId}).` };
+      }
+      this.inventory.consumeItemById(inputId, 1);
+      this.inventory.consumeItemById(fuelId, 1);
+    }
+    this.inventory.addItem(outId, 1);
+    soundEngine.playPlace(BlockId.FIRE);
+    this.refreshHeldModel();
+    this.emitHud();
+    return { ok: true, message: `Smelted 1× ${ITEM_DEFS[outId]?.name ?? outId}!` };
+  }
+
+  public craftModRecipe(inputIds: ItemId[], outputId: ItemId, outputCount: number): { ok: boolean; message: string } {
+    if (!this.isCreative) {
+      const counts = new Map<ItemId, number>();
+      for (const id of inputIds) counts.set(id, (counts.get(id) ?? 0) + 1);
+      for (const [id, need] of counts.entries()) {
+        if (this.inventory.getItemCount(id) < need) {
+          return { ok: false, message: `Missing ${ITEM_DEFS[id]?.name ?? id}` };
+        }
+      }
+      for (const [id, need] of counts.entries()) {
+        this.inventory.consumeItemById(id, need);
+      }
+    }
+    this.inventory.addItem(outputId, Math.max(1, outputCount));
+    soundEngine.playItemPop(0.08);
+    this.refreshHeldModel();
+    this.emitHud();
+    return { ok: true, message: `Crafted ${outputCount}× ${ITEM_DEFS[outputId]?.name ?? outputId}!` };
+  }
+
+  private summonDimensionBossAt(x: number, y: number, z: number): void {
+    const dim = findCustomDimensionAt(x, z);
+    const inNether = isInNetherCoords(x, z);
+    const bossName = dim ? `${dim.name} Guardian` : inNether ? 'Infernal Sovereign' : 'Overworld Warden';
+    const bossColor = dim?.portalColor || (inNether ? '#F97316' : '#A855F7');
+    this.entityManager.spawnBossAt(x + 0.5, y + 1, z + 0.5, bossName, bossColor);
+    soundEngine.playBell(true);
+    this.showToast(`${bossName} has awakened!`, 3.0);
+    this.emitHud();
+  }
+
+  private tryUseFunctionalHeldItem(): boolean {
+    const held = this.inventory.getHeldItem();
+    if (!held) return false;
+    const id = held.itemId;
+    if (id === 'bow' || id === 'crossbow') {
+      if (!this.isCreative && this.inventory.getItemCount('arrow') < 1) {
+        this.showToast('Need Arrows to shoot!', 1.5);
+        return true;
+      }
+      if (!this.isCreative) this.inventory.consumeItemById('arrow', 1);
+      this.getPlayerAimDirection(_vRayDir);
+      const origin = this.camera.position.clone().addScaledVector(_vRayDir, 0.7);
+      this.spawnProjectile('arrow', origin, _vRayDir.clone(), id === 'crossbow' ? 11 : 7);
+      soundEngine.playItemPop(0.18);
+      this.swingTimer = 0.7;
       this.emitHud();
       return true;
+    }
+    if (id === 'ender_pearl') {
+      if (!this.isCreative) this.inventory.consumeHeldItem(1);
+      this.getPlayerAimDirection(_vRayDir);
+      const origin = this.camera.position.clone().addScaledVector(_vRayDir, 0.7);
+      this.spawnProjectile('ender_pearl', origin, _vRayDir.clone(), 0);
+      soundEngine.playJump();
+      this.refreshHeldModel();
+      this.emitHud();
+      return true;
+    }
+    if (id === 'fire_charge') {
+      if (!this.isCreative) this.inventory.consumeHeldItem(1);
+      this.getPlayerAimDirection(_vRayDir);
+      const origin = this.camera.position.clone().addScaledVector(_vRayDir, 0.7);
+      this.spawnProjectile('arrow', origin, _vRayDir.clone(), 12);
+      soundEngine.playPlace(BlockId.FIRE);
+      this.refreshHeldModel();
+      this.emitHud();
+      return true;
+    }
+    if (id === 'spyglass') {
+      this.spyglassActive = !this.spyglassActive;
+      this.showToast(this.spyglassActive ? 'Spyglass Zoom ON' : 'Spyglass Zoom OFF', 1.1);
+      this.emitHud();
+      return true;
+    }
+    if (id === 'shield') {
+      this.shieldBlocking = true;
+      this.shieldTimer = 1.1;
+      soundEngine.playBell(false);
+      this.emitHud();
+      return true;
+    }
+    if (id === 'fishing_rod') {
+      this.toggleFishingRod();
+      return true;
+    }
+    if (id === 'boat' || id === 'minecart') {
+      this.mountVehicle(id as 'boat' | 'minecart');
+      return true;
+    }
+    if (id === 'potion_speed' || id === 'potion_healing' || id === 'potion_fire_res' || id === 'potion_jump' || id === 'potion_regen') {
+      if (!this.isCreative) this.inventory.consumeHeldItem(1);
+      if (id === 'potion_healing') {
+        this.health = Math.min(this.maxHealth, this.health + 10);
+        this.hunger = Math.min(this.maxHunger, this.hunger + 6);
+        this.showToast('Restored +5 Hearts!', 1.8);
+      } else if (id === 'potion_speed') {
+        this.applyEffect('speed', 'Speed', 45, '#38BDF8');
+        this.showToast('Speed Boost (45s)', 1.8);
+      } else if (id === 'potion_fire_res') {
+        this.applyEffect('fire_res', 'Fire Res', 60, '#F97316');
+        this.showToast('Fire Resistance (60s)', 1.8);
+      } else if (id === 'potion_jump') {
+        this.applyEffect('jump', 'Jump Boost', 45, '#4ADE80');
+        this.showToast('Jump Boost (45s)', 1.8);
+      } else if (id === 'potion_regen') {
+        this.applyEffect('regen', 'Regen', 30, '#EC4899');
+        this.showToast('Regeneration (30s)', 1.8);
+      }
+      soundEngine.playItemPop(0.12);
+      this.refreshHeldModel();
+      this.emitHud();
+      return true;
+    }
+    return false;
+  }
+
+  private spawnProjectile(
+    kind: 'arrow' | 'ender_pearl' | 'fireball' | 'enemy_arrow',
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    damage: number
+  ): void {
+    const geo =
+      kind === 'ender_pearl' || kind === 'fireball'
+        ? new THREE.SphereGeometry(kind === 'fireball' ? 0.22 : 0.16, 8, 8)
+        : new THREE.BoxGeometry(0.08, 0.08, 0.65);
+    const mat = new THREE.MeshStandardMaterial({
+      color: kind === 'ender_pearl' ? '#14B8A6' : kind === 'fireball' ? '#F97316' : '#CBD5E1',
+      emissive: kind === 'ender_pearl' ? '#14B8A6' : kind === 'fireball' ? '#EA580C' : '#000000',
+      emissiveIntensity: kind === 'ender_pearl' || kind === 'fireball' ? 0.9 : 0,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(origin);
+    mesh.lookAt(origin.clone().add(dir));
+    this.scene.add(mesh);
+    const speed = kind === 'arrow' ? 28 : kind === 'ender_pearl' ? 20 : kind === 'fireball' ? 14 : 18;
+    this.projectiles.push({
+      kind,
+      mesh,
+      pos: origin.clone(),
+      vel: dir.clone().normalize().multiplyScalar(speed),
+      damage,
+      life: 4.5,
+    });
+  }
+
+  private updateProjectiles(dt: number): void {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.life -= dt;
+      if (p.kind !== 'fireball') p.vel.y -= 12 * dt;
+      p.pos.addScaledVector(p.vel, dt);
+      p.mesh.position.copy(p.pos);
+      if (p.vel.lengthSq() > 0.1) p.mesh.lookAt(p.pos.clone().add(p.vel));
+
+      const b = this.world.getBlock(Math.floor(p.pos.x), Math.floor(p.pos.y), Math.floor(p.pos.z));
+      let remove = p.life <= 0 || Boolean(BLOCK_DEFS[b]?.solid);
+
+      if (p.kind === 'arrow') {
+        const drops = this.entityManager.damageMobsInRadius(p.pos, 1.1, p.damage);
+        if (drops.length > 0) {
+          for (const d of drops) this.inventory.addItem(d.itemId, d.count);
+          soundEngine.playMobHit();
+          remove = true;
+        }
+      } else if (p.kind === 'enemy_arrow' || p.kind === 'fireball') {
+        if (p.pos.distanceTo(this.playerPos.clone().add(new THREE.Vector3(0, 1.0, 0))) < 1.15) {
+          this.applyPlayerDamage(p.damage, p.kind === 'fireball' ? 'Blaze Fireball' : 'Skeleton Arrow');
+          remove = true;
+        }
+      }
+
+      if (remove) {
+        if (p.kind === 'ender_pearl' && p.life > 0) {
+          this.playerPos.set(p.pos.x, p.pos.y + 0.6, p.pos.z);
+          this.playerVel.set(0, 0, 0);
+          soundEngine.playBell(true);
+          this.showToast('Warped with Ender Pearl!', 1.4);
+        }
+        this.scene.remove(p.mesh);
+        p.mesh.geometry.dispose();
+        (p.mesh.material as THREE.Material).dispose();
+        this.projectiles.splice(i, 1);
+      }
+    }
+  }
+
+  private triggerExplosionAt(x: number, y: number, z: number, radius: number): void {
+    const r = Math.max(1.5, Math.min(4.8, radius));
+    const ri = Math.ceil(r);
+    const cx = Math.floor(x);
+    const cy = Math.floor(y);
+    const cz = Math.floor(z);
+    for (let dx = -ri; dx <= ri; dx++) {
+      for (let dy = -ri; dy <= ri; dy++) {
+        for (let dz = -ri; dz <= ri; dz++) {
+          if (dx * dx + dy * dy + dz * dz <= r * r && cy + dy > 1) {
+            const bid = this.world.getBlock(cx + dx, cy + dy, cz + dz);
+            if (bid !== BlockId.AIR && bid !== BlockId.OBSIDIAN && bid !== BlockId.NETHER_PORTAL) {
+              this.world.setBlock(cx + dx, cy + dy, cz + dz, BlockId.AIR, true);
+              this.removeModBlockOverlay(cx + dx, cy + dy, cz + dz);
+            }
+          }
+        }
+      }
+    }
+    this.spawnBlockParticles(cx, cy, cz, BlockId.TNT, 18);
+    soundEngine.playBreak(BlockId.TNT);
+    const drops = this.entityManager.damageMobsInRadius(new THREE.Vector3(x, y, z), r + 1.5, 16);
+    for (const d of drops) this.inventory.addItem(d.itemId, d.count);
+    const pDist = this.playerPos.distanceTo(new THREE.Vector3(x, y, z));
+    if (pDist < r + 2.2) {
+      this.applyPlayerDamage(Math.round((1 - pDist / (r + 2.5)) * 11), 'Explosion');
+    }
+    this.emitHud();
+  }
+
+  private updateDimensionAtmosphere(dt: number): void {
+    const dim = findCustomDimensionAt(this.playerPos.x, this.playerPos.z);
+    if (!dim) {
+      if (this.dimParticles) this.dimParticles.visible = false;
+      return;
+    }
+    if (!this.dimParticles) {
+      const count = 180;
+      const pos = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        pos[i * 3] = (Math.random() - 0.5) * 34;
+        pos[i * 3 + 1] = Math.random() * 20;
+        pos[i * 3 + 2] = (Math.random() - 0.5) * 34;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      this.dimParticleMat = new THREE.PointsMaterial({
+        size: 0.22,
+        transparent: true,
+        opacity: 0.85,
+        color: dim.portalColor || '#C084FC',
+      });
+      this.dimParticles = new THREE.Points(geo, this.dimParticleMat);
+      this.scene.add(this.dimParticles);
+    }
+    this.dimParticles.visible = true;
+    this.dimParticles.position.set(this.playerPos.x, this.playerPos.y - 4, this.playerPos.z);
+    if (this.dimParticleMat) {
+      this.dimParticleMat.color.set(dim.portalColor || '#C084FC');
+    }
+    const attr = this.dimParticles.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < attr.count; i++) {
+      let py = attr.getY(i) - dt * 2.4;
+      if (py < 0) py = 20;
+      attr.setY(i, py);
+    }
+    attr.needsUpdate = true;
+  }
+
+  private tryIgniteNetherPortalAt(sx: number, sy: number, sz: number): boolean {
+    // Check custom dimension portal frames first, then Obsidian -> Nether
+    const customDims = getEnabledModDimensions();
+    const candidates: Array<{ frameBlockId: BlockId; dim: CustomModDimension | null }> = [];
+    for (const d of customDims) {
+      const fid = resolveDimensionBlockId(d.portalFrameRef);
+      if (fid !== BlockId.AIR) {
+        candidates.push({ frameBlockId: fid, dim: d });
+      }
+    }
+    candidates.push({ frameBlockId: BlockId.OBSIDIAN, dim: null });
+
+    for (const candidate of candidates) {
+      const frameId = candidate.frameBlockId;
+      for (const axis of [0, 1] as const) {
+        const dx = axis === 0 ? 1 : 0;
+        const dz = axis === 1 ? 1 : 0;
+        const getAt = (u: number, v: number) => this.world.getBlock(sx + u * dx, sy + v, sz + u * dz);
+        const isEmpty = (b: BlockId) => b === BlockId.AIR || b === BlockId.FIRE;
+        if (!isEmpty(getAt(0, 0))) continue;
+
+        let minU = 0;
+        while (minU > -12 && isEmpty(getAt(minU - 1, 0))) minU--;
+        let maxU = 0;
+        while (maxU < 12 && isEmpty(getAt(maxU + 1, 0))) maxU++;
+        const width = maxU - minU + 1;
+        if (width < 2 || width > 12) continue;
+
+        let minV = 0;
+        while (minV > -12 && isEmpty(getAt(0, minV - 1))) minV--;
+        let maxV = 0;
+        while (maxV < 12 && isEmpty(getAt(0, maxV + 1))) maxV++;
+        const height = maxV - minV + 1;
+        if (height < 3 || height > 12) continue;
+
+        let valid = true;
+        for (let u = minU; u <= maxU && valid; u++) {
+          if (getAt(u, minV - 1) !== frameId || getAt(u, maxV + 1) !== frameId) {
+            valid = false;
+          }
+        }
+        for (let v = minV; v <= maxV && valid; v++) {
+          if (getAt(minU - 1, v) !== frameId || getAt(maxU + 1, v) !== frameId) {
+            valid = false;
+          }
+        }
+        for (let u = minU; u <= maxU && valid; u++) {
+          for (let v = minV; v <= maxV && valid; v++) {
+            if (!isEmpty(getAt(u, v))) valid = false;
+          }
+        }
+        if (!valid) continue;
+
+        for (let u = minU; u <= maxU; u++) {
+          for (let v = minV; v <= maxV; v++) {
+            const tx = sx + u * dx;
+            const ty = sy + v;
+            const tz = sz + u * dz;
+            this.world.setBlock(tx, ty, tz, BlockId.NETHER_PORTAL, true);
+            if (candidate.dim) {
+              this.portalDimMap.set(`${tx},${ty},${tz}`, candidate.dim.id);
+            } else {
+              this.portalDimMap.delete(`${tx},${ty},${tz}`);
+            }
+          }
+        }
+        this.swingTimer = 0.9;
+        soundEngine.playBell(true);
+        this.showToast(
+          candidate.dim
+            ? `${candidate.dim.name} Portal ignited! Step inside!`
+            : 'Nether Portal ignited! Step inside!',
+          2.6
+        );
+        this.emitHud();
+        return true;
+      }
     }
     return false;
   }
@@ -4368,6 +5379,8 @@ export class VoxelGameEngine {
       this.bbs?.recordBlockEvent('break', hit.bx, hit.by, hit.bz, brokenId, BlockId.AIR);
     } else {
       this.world.setBlock(hit.bx, hit.by, hit.bz, BlockId.AIR, true);
+      this.removeModBlockOverlay(hit.bx, hit.by, hit.bz);
+      this.portalDimMap.delete(`${hit.bx},${hit.by},${hit.bz}`);
       this.bbs?.recordBlockEvent('break', hit.bx, hit.by, hit.bz, brokenId, BlockId.AIR);
     }
     soundEngine.playBreak(brokenId);
@@ -4394,6 +5407,9 @@ export class VoxelGameEngine {
       brokenId === BlockId.DIAMOND_ORE
     ) {
       this.goals.stoneMined += 1;
+      if (brokenId === BlockId.COAL_ORE) this.grantXp(4);
+      else if (brokenId === BlockId.IRON_ORE) this.grantXp(7);
+      else if (brokenId === BlockId.DIAMOND_ORE) this.grantXp(18);
     }
     this.checkChallengeCompletion();
     this.emitHud();
@@ -4452,6 +5468,11 @@ export class VoxelGameEngine {
         this.world.initEmptyChest(px, py, pz);
       }
       this.world.setBlock(px, py, pz, placeId, true);
+      if (itemDef.isModEntry && itemDef.modKind === 'block') {
+        this.upsertModBlockOverlay(px, py, pz, held.itemId);
+      } else {
+        this.removeModBlockOverlay(px, py, pz);
+      }
       this.bbs?.recordBlockEvent('place', px, py, pz, targetExisting, placeId);
     }
 
@@ -5577,6 +6598,17 @@ export class VoxelGameEngine {
       inNether: isInNetherCoords(this.playerPos.x, this.playerPos.z),
       statusToast: this.statusToast,
       textureRevision: this.textureRevision,
+      activeStation: this.activeStation,
+      spyglassActive: this.spyglassActive,
+      shieldBlocking: this.shieldBlocking,
+      activeBoss: this.entityManager.getActiveBossSnapshot(),
+      xpLevel: this.xpLevel,
+      xpProgress: this.xpProgress,
+      activeEffects: this.activeEffects.map((e) => ({ ...e, seconds: Math.ceil(e.seconds) })),
+      tradingVillager: this.tradingVillager,
+      ridingVehicle: this.ridingVehicle,
+      fishingActive: this.fishingActive,
+      fishingBite: this.fishingBite,
     };
   }
 
@@ -5591,6 +6623,14 @@ export class VoxelGameEngine {
     if (this.boundSkinModelUpdated) {
       window.removeEventListener('minecraft2-skin-model-updated', this.boundSkinModelUpdated);
       this.boundSkinModelUpdated = null;
+    }
+    if (this.boundEnterDimension) {
+      window.removeEventListener('minecraft2-enter-dimension', this.boundEnterDimension);
+      this.boundEnterDimension = null;
+    }
+    for (const key of Array.from(this.modBlockOverlays.keys())) {
+      const [ox, oy, oz] = key.split(',').map(Number);
+      this.removeModBlockOverlay(ox, oy, oz);
     }
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);

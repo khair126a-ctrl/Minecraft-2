@@ -679,6 +679,12 @@ export class SteveCharacterRig {
       netherite: { base: '#494246', light: '#746A70', dark: '#241F22', trim: '#5B4D54', metal: 0.68, rough: 0.36 },
       chainmail: { base: '#8D959E', light: '#BAC2CA', dark: '#545B63', trim: '#3D434A', metal: 0.80, rough: 0.42 },
       leather:   { base: '#8B5734', light: '#B4794E', dark: '#53301A', trim: '#6B4022', metal: 0.08, rough: 0.78 },
+      emerald:   { base: '#22C55E', light: '#86EFAC', dark: '#14532D', trim: '#16A34A', metal: 0.62, rough: 0.24 },
+      sapphire:  { base: '#2563EB', light: '#93C5FD', dark: '#1E3A8A', trim: '#3B82F6', metal: 0.66, rough: 0.22 },
+      amethyst:  { base: '#A855F7', light: '#E9D5FF', dark: '#581C87', trim: '#9333EA', metal: 0.56, rough: 0.26 },
+      obsidian:  { base: '#2E1A47', light: '#6B21A8', dark: '#140821', trim: '#4C1D95', metal: 0.72, rough: 0.30 },
+      ruby:      { base: '#E11D48', light: '#FDA4AF', dark: '#881337', trim: '#F43F5E', metal: 0.65, rough: 0.24 },
+      elytra:    { base: '#64748B', light: '#CBD5E1', dark: '#334155', trim: '#475569', metal: 0.25, rough: 0.68 },
     };
     for (const [key, t] of Object.entries(tiers)) {
       const tex = buildArmorPlateTexture(t.base, t.light, t.dark, t.trim);
@@ -956,10 +962,16 @@ export class SteveCharacterRig {
 
   private getArmorTierFromItemId(itemId: string): string {
     if (itemId.startsWith('netherite_')) return 'netherite';
-    if (itemId.startsWith('gold_')) return 'gold';
+    if (itemId.startsWith('gold_') || itemId === 'royal_crown') return 'gold';
     if (itemId.startsWith('iron_')) return 'iron';
     if (itemId.startsWith('chainmail_')) return 'chainmail';
     if (itemId.startsWith('leather_')) return 'leather';
+    if (itemId.startsWith('emerald_')) return 'emerald';
+    if (itemId.startsWith('sapphire_')) return 'sapphire';
+    if (itemId.startsWith('amethyst_')) return 'amethyst';
+    if (itemId.startsWith('obsidian_')) return 'obsidian';
+    if (itemId.startsWith('ruby_')) return 'ruby';
+    if (itemId === 'elytra') return 'elytra';
     return 'diamond';
   }
 

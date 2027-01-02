@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import { ATLAS_TILES_PER_ROW, FaceDir, getBlockTile, TileIndex } from './textures';
 import { BiomeType, BLOCK_DEFS, BlockId, NullableSlot } from './types';
 import { getBiomeStructureCategory, pickStructureForCell, stampStructureDef } from './structures';
+import {
+  CustomModDimension,
+  getEnabledModDimensions,
+  resolveDimensionBlockId,
+} from './modStorage';
 
 export const CHUNK_SIZE = 16;
 export const WORLD_Y = 96;
@@ -9,6 +14,27 @@ export const WATER_Y = 12;
 export const NETHER_CENTER_X = 20000;
 export const NETHER_CENTER_Z = 20000;
 export const NETHER_HALF_SPAN = 900;
+
+export const DIM_ORIGIN_X = 40000;
+export const DIM_ORIGIN_Z = 40000;
+export const DIM_STRIDE_X = 3000;
+export const DIM_HALF_SPAN = 900;
+
+export function getCustomDimCenter(slotIndex: number): [number, number] {
+  return [DIM_ORIGIN_X + slotIndex * DIM_STRIDE_X, DIM_ORIGIN_Z];
+}
+
+export function findCustomDimensionAt(x: number, z: number): CustomModDimension | null {
+  if (Math.abs(z - DIM_ORIGIN_Z) >= DIM_HALF_SPAN) return null;
+  const dims = getEnabledModDimensions();
+  for (const dim of dims) {
+    const [cx, cz] = getCustomDimCenter(dim.slotIndex);
+    if (Math.abs(x - cx) < DIM_HALF_SPAN && Math.abs(z - cz) < DIM_HALF_SPAN) {
+      return dim;
+    }
+  }
+  return null;
+}
 
 export function isInNetherCoords(x: number, z: number): boolean {
   return (
@@ -737,6 +763,8 @@ export class VoxelWorld {
 
   public getBiomeAt(x: number, z: number): BiomeType {
     if (isInNetherCoords(x, z)) return 'Volcanic Basalt';
+    const customDim = findCustomDimensionAt(x, z);
+    if (customDim) return customDim.name as BiomeType;
     const { biome } = this.sampleRawClimate(Math.floor(x), Math.floor(z));
     return BIOME_NAMES[biome] ?? 'Oak Forest';
   }
@@ -1026,6 +1054,183 @@ export class VoxelWorld {
               }
             } else if (roll > 0.985 && roll <= 0.988) {
               data[this.localIdx(lx, surfaceY + 1, lz)] = BlockId.FIRE;
+            }
+          }
+        }
+      }
+
+      // Nether Fortress bridge/outpost segment (elevated NETHER_BRICKS walkway + pillars + lanterns + loot chest + Boss Altar)
+      const fortRoll = this.nTree.hash(cx * 37 + 11, cz * 53 - 7);
+      if (Math.hypot(startX + 8 - NETHER_CENTER_X, startZ + 8 - NETHER_CENTER_Z) > 22 && fortRoll > 0.935) {
+        const deckY = Math.min(WORLD_Y - 10, 22);
+        // Support pillars down to floor
+        const corners: Array<[number, number]> = [[2, 2], [13, 2], [2, 13], [13, 13]];
+        for (const [px, pz] of corners) {
+          for (let py = 3; py <= deckY + 3; py++) {
+            data[this.localIdx(px, py, pz)] = BlockId.NETHER_BRICKS;
+          }
+          data[this.localIdx(px, deckY + 4, pz)] = BlockId.LANTERN;
+        }
+        // Deck floor & battlements
+        for (let lx = 2; lx <= 13; lx++) {
+          for (let lz = 2; lz <= 13; lz++) {
+            const onEdge = lx === 2 || lx === 13 || lz === 2 || lz === 13;
+            data[this.localIdx(lx, deckY, lz)] = BlockId.NETHER_BRICKS;
+            for (let airY = deckY + 1; airY <= deckY + 4; airY++) {
+              if (!onEdge || airY > deckY + 2) {
+                data[this.localIdx(lx, airY, lz)] = BlockId.AIR;
+              }
+            }
+            if (onEdge && ((lx + lz) % 2 === 0)) {
+              data[this.localIdx(lx, deckY + 1, lz)] = BlockId.NETHER_BRICKS;
+            }
+          }
+        }
+        // Connecting bridge arms across chunk borders
+        for (let i = 0; i < CHUNK_SIZE; i++) {
+          for (let w = 6; w <= 9; w++) {
+            data[this.localIdx(i, deckY, w)] = BlockId.NETHER_BRICKS;
+            data[this.localIdx(w, deckY, i)] = BlockId.NETHER_BRICKS;
+          }
+        }
+        // Loot chest & occasional Boss Altar
+        data[this.localIdx(7, deckY + 1, 7)] = fortRoll > 0.975 ? BlockId.BOSS_ALTAR : BlockId.CHEST;
+        data[this.localIdx(8, deckY + 1, 7)] = BlockId.LANTERN;
+      }
+
+      return data;
+    }
+
+    // Custom Dimension Generator (Upper / Middle / Lowest layers, portal clearing, islands/hills/flat/cavern)
+    const customDim = findCustomDimensionAt(startX + 8, startZ + 8);
+    if (customDim) {
+      const [dimCx, dimCz] = getCustomDimCenter(customDim.slotIndex);
+      const topId = resolveDimensionBlockId(customDim.topBlock);
+      const midId = resolveDimensionBlockId(customDim.midBlock);
+      const botId = resolveDimensionBlockId(customDim.bottomBlock);
+      const accId = resolveDimensionBlockId(customDim.accentBlock);
+      const liqId = resolveDimensionBlockId(customDim.liquidBlock);
+      const baseH = Math.max(8, Math.min(28, Math.round(customDim.baseHeight || 14)));
+      const midDepth = 4;
+
+      for (let lz = 0; lz < CHUNK_SIZE; lz++) {
+        const z = startZ + lz;
+        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+          const x = startX + lx;
+          const distCenter = Math.hypot(x - dimCx, z - dimCz);
+          const n1 = this.nHeight.fbm(x * 0.032 + customDim.slotIndex * 11.3, z * 0.032 - 4.7, 3);
+          const n2 = this.nOre.value2D(x * 0.12 + customDim.slotIndex * 5.1, z * 0.12 + 2.3);
+
+          let surfaceY = baseH;
+          let minY = 0;
+
+          if (customDim.terrainStyle === 'flat') {
+            surfaceY = baseH;
+          } else if (customDim.terrainStyle === 'islands') {
+            const islandMask = this.nHeight.fbm(x * 0.025 + 2.4, z * 0.025 + 7.1, 2);
+            const isSpawnPad = distCenter < 11;
+            if (!isSpawnPad && islandMask < -0.05) {
+              // Empty sky gap between floating islands
+              continue;
+            }
+            surfaceY = isSpawnPad ? baseH : Math.max(8, Math.min(34, Math.round(baseH + n1 * 7)));
+            minY = isSpawnPad ? Math.max(2, baseH - 7) : Math.max(2, surfaceY - 5 - Math.floor(n2 * 4));
+          } else {
+            surfaceY =
+              distCenter < 11
+                ? baseH
+                : Math.max(5, Math.min(38, Math.round(baseH + n1 * 9 + (n2 > 0.78 ? 2 : 0))));
+          }
+
+          for (let y = minY; y <= surfaceY; y++) {
+            let block: BlockId;
+            if (y === surfaceY) {
+              block = distCenter >= 10 && n2 > 0.86 ? accId : topId;
+            } else if (y >= surfaceY - midDepth) {
+              block = midId;
+            } else {
+              block = botId;
+            }
+            data[this.localIdx(lx, y, lz)] = block;
+          }
+
+          // Basin liquid fill for hills / cavern
+          if (
+            (customDim.terrainStyle === 'hills' || customDim.terrainStyle === 'cavern') &&
+            liqId !== BlockId.AIR &&
+            surfaceY < baseH - 1
+          ) {
+            for (let y = surfaceY + 1; y <= baseH - 1; y++) {
+              data[this.localIdx(lx, y, lz)] = liqId;
+            }
+          }
+
+          // Cavern roof shell (upper ceiling made of lowest & middle layer blocks)
+          if (customDim.terrainStyle === 'cavern') {
+            const ceilBottom = Math.min(WORLD_Y - 8, baseH + 14 + Math.round(n1 * 4));
+            for (let y = ceilBottom; y <= Math.min(WORLD_Y - 2, ceilBottom + 4); y++) {
+              data[this.localIdx(lx, y, lz)] = y === ceilBottom ? accId : y === ceilBottom + 1 ? midId : botId;
+            }
+          }
+
+          // Surface decorations (pillars / crystals / pools / trees / shrines)
+          if (distCenter > 11 && surfaceY + 7 < WORLD_Y) {
+            const roll = this.nTree.hash(x * 23 + customDim.slotIndex, z * 31 - 9);
+            if (customDim.surfaceDecor === 'pillars' && roll > 0.992) {
+              const h = 3 + Math.floor((roll - 0.992) * 500);
+              for (let dy = 1; dy <= Math.min(6, h); dy++) {
+                data[this.localIdx(lx, surfaceY + dy, lz)] = dy === Math.min(6, h) ? accId : midId;
+              }
+            } else if (customDim.surfaceDecor === 'crystals' && roll > 0.985) {
+              data[this.localIdx(lx, surfaceY + 1, lz)] = accId;
+              if (roll > 0.994) data[this.localIdx(lx, surfaceY + 2, lz)] = accId;
+            } else if (customDim.surfaceDecor === 'pools' && roll > 0.97 && liqId !== BlockId.AIR) {
+              data[this.localIdx(lx, surfaceY, lz)] = liqId;
+            } else if (
+              customDim.surfaceDecor === 'trees' &&
+              roll > 0.988 &&
+              lx >= 2 &&
+              lx <= CHUNK_SIZE - 3 &&
+              lz >= 2 &&
+              lz <= CHUNK_SIZE - 3
+            ) {
+              const trunkH = 3 + (Math.floor(roll * 1000) % 3);
+              for (let dy = 1; dy <= trunkH; dy++) {
+                data[this.localIdx(lx, surfaceY + dy, lz)] = midId;
+              }
+              for (let dx = -2; dx <= 2; dx++) {
+                for (let dz = -2; dz <= 2; dz++) {
+                  const man = Math.abs(dx) + Math.abs(dz);
+                  if (man <= 2) {
+                    data[this.localIdx(lx + dx, surfaceY + trunkH, lz + dz)] = accId;
+                  }
+                  if (man <= 1 && surfaceY + trunkH + 1 < WORLD_Y) {
+                    data[this.localIdx(lx + dx, surfaceY + trunkH + 1, lz + dz)] = accId;
+                  }
+                }
+              }
+              if (surfaceY + trunkH + 2 < WORLD_Y) {
+                data[this.localIdx(lx, surfaceY + trunkH + 2, lz)] = accId;
+              }
+            } else if (
+              customDim.surfaceDecor === 'shrines' &&
+              roll > 0.996 &&
+              lx >= 2 &&
+              lx <= CHUNK_SIZE - 3 &&
+              lz >= 2 &&
+              lz <= CHUNK_SIZE - 3
+            ) {
+              for (let dx = -2; dx <= 2; dx++) {
+                for (let dz = -2; dz <= 2; dz++) {
+                  data[this.localIdx(lx + dx, surfaceY, lz + dz)] = botId;
+                  if (Math.abs(dx) === 2 && Math.abs(dz) === 2) {
+                    for (let dy = 1; dy <= 3; dy++) {
+                      data[this.localIdx(lx + dx, surfaceY + dy, lz + dz)] = dy === 3 ? accId : midId;
+                    }
+                  }
+                }
+              }
+              data[this.localIdx(lx, surfaceY + 1, lz)] = BlockId.BOSS_ALTAR;
             }
           }
         }
@@ -1660,6 +1865,46 @@ export class VoxelWorld {
     // 4. Rare single-chunk lone Structures (drastically reduced to fix block spam)
     if (!stampedSettlement) {
       this.tryStampChunkStructure(data, cx, cz, startX, startZ);
+    }
+
+    // 5. Ruined Portals in Overworld (obsidian + crying obsidian arch + magma + loot chest)
+    const rpRoll = this.nTree.hash(cx * 71 + 17, cz * 43 - 19);
+    if (!stampedSettlement && (Math.abs(cx) > 1 || Math.abs(cz) > 1) && rpRoll > 0.972) {
+      const rx = 6;
+      const rz = 7;
+      let groundY = -1;
+      for (let y = WORLD_Y - 12; y > WATER_Y + 1; y--) {
+        const b = data[this.localIdx(rx + 1, y, rz)];
+        if (b !== BlockId.AIR && b !== BlockId.WATER && b !== BlockId.OAK_LEAVES && b !== BlockId.BIRCH_LEAVES && b !== BlockId.CHERRY_LEAVES) {
+          groundY = y;
+          break;
+        }
+      }
+      if (groundY > WATER_Y + 1 && groundY + 7 < WORLD_Y) {
+        // Netherrack/magma base patch
+        for (let dx = -1; dx <= 4; dx++) {
+          for (let dz = -2; dz <= 2; dz++) {
+            const lx = rx + dx;
+            const lz = rz + dz;
+            if (lx < 1 || lx >= CHUNK_SIZE - 1 || lz < 1 || lz >= CHUNK_SIZE - 1) continue;
+            if (Math.abs(dx - 1.5) + Math.abs(dz) <= 2.9) {
+              data[this.localIdx(lx, groundY, lz)] = (dx + dz) % 3 === 0 ? BlockId.MAGMA_BLOCK : BlockId.NETHERRACK;
+              data[this.localIdx(lx, groundY + 1, lz)] = BlockId.AIR;
+            }
+          }
+        }
+        // Broken Obsidian + Crying Obsidian frame
+        const frameCoords: Array<[number, number, BlockId]> = [
+          [0, 1, BlockId.OBSIDIAN], [1, 1, BlockId.OBSIDIAN], [2, 1, BlockId.CRYING_OBSIDIAN], [3, 1, BlockId.OBSIDIAN],
+          [0, 2, BlockId.OBSIDIAN], [0, 3, BlockId.CRYING_OBSIDIAN], [0, 4, BlockId.OBSIDIAN],
+          [3, 2, BlockId.OBSIDIAN], [3, 3, BlockId.OBSIDIAN],
+          [0, 5, BlockId.OBSIDIAN], [1, 5, BlockId.CRYING_OBSIDIAN],
+        ];
+        for (const [fx, fy, bid] of frameCoords) {
+          data[this.localIdx(rx + fx, groundY + fy, rz)] = bid;
+        }
+        data[this.localIdx(rx + 2, groundY + 1, rz + 2)] = BlockId.CHEST;
+      }
     }
 
     return data;
@@ -3099,6 +3344,58 @@ export class VoxelWorld {
             pushFace(false, x, y, z, [[x1, 0, z0], [x0, 0, z0], [x0, h, z0], [x1, h, z0]], [0, 0, -1], TileIndex.TORCH_SHAFT, [1, 1, 1, 1], 1.05);
             pushFace(false, x, y, z, [[x1, 0, z1], [x1, 0, z0], [x1, h, z0], [x1, h, z1]], [1, 0, 0], TileIndex.TORCH_SHAFT, [1, 1, 1, 1], 1.0);
             pushFace(false, x, y, z, [[x0, 0, z0], [x0, 0, z1], [x0, h, z1], [x0, h, z0]], [-1, 0, 0], TileIndex.TORCH_SHAFT, [1, 1, 1, 1], 1.0);
+            continue;
+          }
+
+          const pushBox = (
+            x0: number, y0: number, z0: number,
+            x1: number, y1: number, z1: number,
+            topTile: TileIndex, sideTile: TileIndex, botTile: TileIndex = sideTile
+          ) => {
+            pushFace(false, x, y, z, [[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], [0, 1, 0], topTile, [1, 1, 1, 1], 1.0);
+            pushFace(false, x, y, z, [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], [0, -1, 0], botTile, [1, 1, 1, 1], 0.65);
+            pushFace(false, x, y, z, [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], [0, 0, 1], sideTile, [1, 1, 1, 1], 0.9);
+            pushFace(false, x, y, z, [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], [0, 0, -1], sideTile, [1, 1, 1, 1], 0.9);
+            pushFace(false, x, y, z, [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], [1, 0, 0], sideTile, [1, 1, 1, 1], 0.8);
+            pushFace(false, x, y, z, [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], [-1, 0, 0], sideTile, [1, 1, 1, 1], 0.8);
+          };
+
+          if (blockId === BlockId.OAK_SLAB) {
+            pushBox(0, 0, 0, 1, 0.5, 1, TileIndex.OAK_PLANKS, TileIndex.OAK_PLANKS);
+            continue;
+          }
+          if (blockId === BlockId.OAK_STAIRS) {
+            pushBox(0, 0, 0, 1, 0.5, 1, TileIndex.OAK_PLANKS, TileIndex.OAK_PLANKS);
+            pushBox(0, 0.5, 0, 1, 1.0, 0.5, TileIndex.OAK_PLANKS, TileIndex.OAK_PLANKS);
+            continue;
+          }
+          if (blockId === BlockId.OAK_FENCE) {
+            pushBox(0.375, 0, 0.375, 0.625, 1, 0.625, TileIndex.OAK_PLANKS, TileIndex.OAK_PLANKS);
+            pushBox(0.05, 0.3, 0.44, 0.95, 0.46, 0.56, TileIndex.OAK_PLANKS, TileIndex.OAK_PLANKS);
+            pushBox(0.05, 0.68, 0.44, 0.95, 0.84, 0.56, TileIndex.OAK_PLANKS, TileIndex.OAK_PLANKS);
+            continue;
+          }
+          if (blockId === BlockId.OAK_DOOR) {
+            pushBox(0, 0, 0.42, 1, 1, 0.58, TileIndex.OAK_PLANKS, TileIndex.OAK_DOOR);
+            continue;
+          }
+          if (blockId === BlockId.OAK_TRAPDOOR) {
+            pushBox(0, 0, 0, 1, 0.18, 1, TileIndex.OAK_TRAPDOOR, TileIndex.OAK_PLANKS);
+            continue;
+          }
+          if (blockId === BlockId.RAIL) {
+            pushFace(false, x, y, z, [[0, 0.05, 1], [1, 0.05, 1], [1, 0.05, 0], [0, 0.05, 0]], [0, 1, 0], TileIndex.RAIL, [1, 1, 1, 1], 1.0);
+            continue;
+          }
+          if (blockId === BlockId.LEVER) {
+            pushBox(0.32, 0, 0.32, 0.68, 0.22, 0.68, TileIndex.COBBLESTONE, TileIndex.COBBLESTONE);
+            pushBox(0.45, 0.2, 0.45, 0.55, 0.68, 0.55, TileIndex.LEVER, TileIndex.LEVER);
+            continue;
+          }
+          if (blockId === BlockId.BREWING_STAND) {
+            pushBox(0.15, 0, 0.15, 0.85, 0.16, 0.85, TileIndex.COBBLESTONE, TileIndex.COBBLESTONE);
+            pushBox(0.42, 0.16, 0.42, 0.58, 0.92, 0.58, TileIndex.BREWING_STAND, TileIndex.BREWING_STAND);
+            pushBox(0.18, 0.45, 0.46, 0.82, 0.56, 0.54, TileIndex.BREWING_STAND, TileIndex.BREWING_STAND);
             continue;
           }
 

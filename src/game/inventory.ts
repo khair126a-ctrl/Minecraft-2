@@ -127,6 +127,30 @@ export class InventoryManager {
     return total;
   }
 
+  public consumeItemById(itemId: ItemId, amount = 1): boolean {
+    if (this.getItemCount(itemId) < amount) return false;
+    let rem = amount;
+    for (let i = 0; i < this.hotbar.length && rem > 0; i++) {
+      const s = this.hotbar[i];
+      if (s && s.itemId === itemId) {
+        const take = Math.min(rem, s.count);
+        s.count -= take;
+        rem -= take;
+        if (s.count <= 0) this.hotbar[i] = null;
+      }
+    }
+    for (let i = 0; i < this.bag.length && rem > 0; i++) {
+      const s = this.bag[i];
+      if (s && s.itemId === itemId) {
+        const take = Math.min(rem, s.count);
+        s.count -= take;
+        rem -= take;
+        if (s.count <= 0) this.bag[i] = null;
+      }
+    }
+    return rem === 0;
+  }
+
   public matchRecipe(usingCraftingTable = true): CraftingRecipe | null {
     for (const recipe of CRAFTING_RECIPES) {
       if (recipe.requiresTable && !usingCraftingTable) continue;

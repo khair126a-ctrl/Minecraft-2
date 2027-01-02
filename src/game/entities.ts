@@ -1,7 +1,64 @@
 import * as THREE from 'three';
 import { soundEngine } from './audio';
-import { BLOCK_DEFS, BlockId } from './types';
-import { CHUNK_SIZE, chunkKey, isInNetherCoords, VoxelWorld, WATER_Y } from './world';
+import { CustomModMob, getEnabledModMobs, resolveModItemRef } from './modStorage';
+import { BLOCK_DEFS, BlockId, ItemId } from './types';
+import { CHUNK_SIZE, chunkKey, findCustomDimensionAt, isInNetherCoords, VoxelWorld, WATER_Y } from './world';
+
+export type SpecialMobKind = 'blaze' | 'creeper' | 'skeleton' | 'dimension_boss' | 'villager' | 'wolf' | 'cat' | 'custom';
+
+export interface MobDropItem {
+  itemId: ItemId;
+  count: number;
+}
+
+export interface MobUpdateEvent {
+  playerDamage: number;
+  attackerName: string;
+  explosions: Array<{ x: number; y: number; z: number; radius: number }>;
+  enemyProjectiles: Array<{
+    kind: 'fireball' | 'arrow';
+    origin: THREE.Vector3;
+    dir: THREE.Vector3;
+    damage: number;
+  }>;
+}
+
+interface SpecialMobEntity {
+  id: string;
+  kind: SpecialMobKind;
+  name: string;
+  chunkKey: string;
+  root: THREE.Group;
+  orbitGroup?: THREE.Group;
+  legs: THREE.Mesh[];
+  meshes: THREE.Mesh[];
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  yaw: number;
+  targetYaw: number;
+  hp: number;
+  maxHp: number;
+  speed: number;
+  attackDamage: number;
+  behavior: 'passive' | 'neutral' | 'hostile';
+  aggro: boolean;
+  hurtTimer: number;
+  attackCooldown: number;
+  fuseTimer: number;
+  stateTimer: number;
+  walkPhase: number;
+  dying: boolean;
+  deathTimer: number;
+  bossColor: string;
+  hoverHeight: number;
+  hitRadius: number;
+  hitHeight: number;
+  customMob?: CustomModMob;
+  tamed?: boolean;
+  collarMesh?: THREE.Mesh;
+  phase2?: boolean;
+  shockwaveTimer?: number;
+}
 
 export type AnimalKind = 'pig' | 'cow' | 'sheep' | 'zombie' | 'zombified_piglin';
 export type MobAIState = 'idle' | 'wander' | 'flee' | 'chase';
@@ -624,6 +681,7 @@ export class EntityManager {
     zombified_piglin: [],
   };
   private readonly spawnedChunkKeys = new Set<string>();
+  private readonly specialMobs: SpecialMobEntity[] = [];
   private shadowsEnabled = false;
   private nextEntitySeq = 1;
 
@@ -1272,7 +1330,495 @@ export class EntityManager {
       this.releaseEntity(entity);
     }
     this.entities.length = 0;
+    for (const sm of this.specialMobs) {
+      this.disposeSpecialMob(sm);
+    }
+    this.specialMobs.length = 0;
     this.spawnedChunkKeys.clear();
+  }
+
+  private disposeSpecialMob(sm: SpecialMobEntity): void {
+    this.scene.remove(sm.root);
+    sm.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material.dispose();
+      }
+    });
+  }
+
+  private setSpecialHurt(sm: SpecialMobEntity, hurt: boolean): void {
+    for (const m of sm.meshes) {
+      const mat = m.material as THREE.MeshStandardMaterial;
+      if (!mat || !('emissive' in mat)) continue;
+      if (hurt) {
+        if (m.userData.origEmissive === undefined) {
+          m.userData.origEmissive = mat.emissive.getHex();
+          m.userData.origEmissiveInt = mat.emissiveIntensity;
+        }
+        mat.emissive.setHex(0xff2222);
+        mat.emissiveIntensity = 0.72;
+      } else if (m.userData.origEmissive !== undefined) {
+        mat.emissive.setHex(m.userData.origEmissive);
+        mat.emissiveIntensity = m.userData.origEmissiveInt ?? 0;
+      }
+    }
+  }
+
+  private makeBoxPart(
+    w: number,
+    h: number,
+    d: number,
+    color: string,
+    x: number,
+    y: number,
+    z: number,
+    emissive = false
+  ): THREE.Mesh {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    const mat = new THREE.MeshStandardMaterial({
+      color,
+      roughness: emissive ? 0.35 : 0.8,
+      metalness: emissive ? 0.15 : 0.05,
+      emissive: emissive ? color : '#000000',
+      emissiveIntensity: emissive ? 0.75 : 0,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = this.shadowsEnabled;
+    return mesh;
+  }
+
+  private buildSpecialMob(
+    kind: SpecialMobKind,
+    pos: THREE.Vector3,
+    ck: string,
+    opts?: { name?: string; color?: string; customMob?: CustomModMob }
+  ): SpecialMobEntity {
+    const root = new THREE.Group();
+    const legs: THREE.Mesh[] = [];
+    let orbitGroup: THREE.Group | undefined;
+    let maxHp = 20;
+    let speed = 2.0;
+    let attackDamage = 3;
+    let behavior: 'passive' | 'neutral' | 'hostile' = 'hostile';
+    let name = opts?.name ?? kind;
+    let bossColor = opts?.color ?? '#A855F7';
+    let hoverHeight = 0;
+    let hitRadius = 0.9;
+    let hitHeight = 1.1;
+
+    if (kind === 'blaze') {
+      name = 'Blaze';
+      maxHp = 20;
+      speed = 1.65;
+      attackDamage = 4;
+      hoverHeight = 1.35;
+      hitHeight = 1.4;
+      const core = this.makeBoxPart(0.55, 0.55, 0.55, '#F59E0B', 0, 1.35, 0, true);
+      const eyeL = this.makeBoxPart(0.11, 0.08, 0.06, '#FEF08A', -0.14, 1.38, 0.28, true);
+      const eyeR = this.makeBoxPart(0.11, 0.08, 0.06, '#FEF08A', 0.14, 1.38, 0.28, true);
+      root.add(core, eyeL, eyeR);
+      orbitGroup = new THREE.Group();
+      orbitGroup.position.set(0, 1.0, 0);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const r = i < 4 ? 0.56 : 0.36;
+        const yOff = i < 4 ? 0.1 : -0.45;
+        const rod = this.makeBoxPart(0.11, 0.65, 0.11, '#FBBF24', Math.cos(a) * r, yOff, Math.sin(a) * r, true);
+        orbitGroup.add(rod);
+      }
+      root.add(orbitGroup);
+    } else if (kind === 'creeper') {
+      name = 'Creeper';
+      maxHp = 18;
+      speed = 2.05;
+      attackDamage = 8;
+      hitHeight = 1.0;
+      root.add(this.makeBoxPart(0.52, 0.82, 0.32, '#22C55E', 0, 0.86, 0));
+      root.add(this.makeBoxPart(0.52, 0.52, 0.52, '#4ADE80', 0, 1.52, 0));
+      root.add(this.makeBoxPart(0.12, 0.12, 0.04, '#111827', -0.13, 1.6, 0.26));
+      root.add(this.makeBoxPart(0.12, 0.12, 0.04, '#111827', 0.13, 1.6, 0.26));
+      root.add(this.makeBoxPart(0.16, 0.14, 0.04, '#111827', 0, 1.44, 0.26));
+      root.add(this.makeBoxPart(0.08, 0.12, 0.04, '#111827', -0.1, 1.38, 0.26));
+      root.add(this.makeBoxPart(0.08, 0.12, 0.04, '#111827', 0.1, 1.38, 0.26));
+      const offsets: Array<[number, number]> = [[-0.17, 0.2], [0.17, 0.2], [-0.17, -0.2], [0.17, -0.2]];
+      for (const [lx, lz] of offsets) {
+        const leg = this.makeBoxPart(0.22, 0.45, 0.22, '#16A34A', lx, 0.22, lz);
+        root.add(leg);
+        legs.push(leg);
+      }
+    } else if (kind === 'skeleton') {
+      name = 'Skeleton';
+      maxHp = 16;
+      speed = 1.95;
+      attackDamage = 3;
+      hitHeight = 1.15;
+      root.add(this.makeBoxPart(0.46, 0.72, 0.26, '#E5E7EB', 0, 1.06, 0));
+      root.add(this.makeBoxPart(0.46, 0.46, 0.46, '#F3F4F6', 0, 1.66, 0));
+      root.add(this.makeBoxPart(0.1, 0.08, 0.04, '#111827', -0.11, 1.7, 0.23));
+      root.add(this.makeBoxPart(0.1, 0.08, 0.04, '#111827', 0.11, 1.7, 0.23));
+      root.add(this.makeBoxPart(0.18, 0.05, 0.04, '#1F2937', 0, 1.54, 0.23));
+      const armL = this.makeBoxPart(0.14, 0.68, 0.14, '#D1D5DB', -0.32, 1.06, 0.12);
+      const armR = this.makeBoxPart(0.14, 0.68, 0.14, '#D1D5DB', 0.32, 1.06, 0.18);
+      armL.rotation.x = -Math.PI * 0.42;
+      armR.rotation.x = -Math.PI * 0.42;
+      const bow = this.makeBoxPart(0.08, 0.72, 0.12, '#92400E', 0.34, 1.14, 0.44);
+      root.add(armL, armR, bow);
+      const legL = this.makeBoxPart(0.15, 0.72, 0.15, '#D1D5DB', -0.12, 0.36, 0);
+      const legR = this.makeBoxPart(0.15, 0.72, 0.15, '#D1D5DB', 0.12, 0.36, 0);
+      root.add(legL, legR);
+      legs.push(legL, legR);
+    } else if (kind === 'dimension_boss') {
+      maxHp = 220;
+      speed = 2.45;
+      attackDamage = 7;
+      hitRadius = 1.65;
+      hitHeight = 2.2;
+      root.add(this.makeBoxPart(1.15, 1.55, 0.72, '#1E1B4B', 0, 1.75, 0));
+      root.add(this.makeBoxPart(0.85, 0.85, 0.85, '#312E81', 0, 2.95, 0));
+      // Glowing eyes & rune chest core
+      root.add(this.makeBoxPart(0.5, 0.5, 0.16, bossColor, 0, 1.9, 0.36, true));
+      root.add(this.makeBoxPart(0.2, 0.14, 0.08, bossColor, -0.2, 3.05, 0.44, true));
+      root.add(this.makeBoxPart(0.2, 0.14, 0.08, bossColor, 0.2, 3.05, 0.44, true));
+      // Golden Crown
+      root.add(this.makeBoxPart(0.95, 0.2, 0.95, '#FACC15', 0, 3.45, 0, true));
+      root.add(this.makeBoxPart(0.2, 0.32, 0.2, '#FDE047', -0.35, 3.68, 0.35, true));
+      root.add(this.makeBoxPart(0.2, 0.38, 0.2, '#FDE047', 0, 3.72, 0.38, true));
+      root.add(this.makeBoxPart(0.2, 0.32, 0.2, '#FDE047', 0.35, 3.68, 0.35, true));
+      // Arms & Pauldrons
+      root.add(this.makeBoxPart(0.58, 0.42, 0.62, bossColor, -0.82, 2.38, 0, true));
+      root.add(this.makeBoxPart(0.58, 0.42, 0.62, bossColor, 0.82, 2.38, 0, true));
+      root.add(this.makeBoxPart(0.4, 1.32, 0.4, '#3730A3', -0.82, 1.56, 0));
+      root.add(this.makeBoxPart(0.4, 1.32, 0.4, '#3730A3', 0.82, 1.56, 0));
+      const legL = this.makeBoxPart(0.44, 1.0, 0.46, '#1E1B4B', -0.3, 0.5, 0);
+      const legR = this.makeBoxPart(0.44, 1.0, 0.46, '#1E1B4B', 0.3, 0.5, 0);
+      root.add(legL, legR);
+      legs.push(legL, legR);
+      orbitGroup = new THREE.Group();
+      orbitGroup.position.set(0, 2.2, 0);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        orbitGroup.add(this.makeBoxPart(0.24, 0.55, 0.24, bossColor, Math.cos(a) * 1.85, Math.sin(i * 2) * 0.4, Math.sin(a) * 1.85, true));
+      }
+      root.add(orbitGroup);
+    } else if (kind === 'villager') {
+      name = 'Villager';
+      maxHp = 24;
+      speed = 1.25;
+      attackDamage = 0;
+      behavior = 'passive';
+      bossColor = '#10B981';
+      hitRadius = 0.72;
+      hitHeight = 1.25;
+      // Robe body & apron
+      root.add(this.makeBoxPart(0.56, 1.02, 0.36, '#7C4A27', 0, 0.72, 0));
+      root.add(this.makeBoxPart(0.58, 0.14, 0.38, '#10B981', 0, 0.96, 0));
+      // Folded arms
+      root.add(this.makeBoxPart(0.68, 0.24, 0.26, '#5E361A', 0, 1.02, 0.22));
+      // Head, unibrow, green eyes, classic big nose
+      root.add(this.makeBoxPart(0.48, 0.56, 0.48, '#D8A382', 0, 1.54, 0));
+      root.add(this.makeBoxPart(0.42, 0.08, 0.05, '#4A2C18', 0, 1.66, 0.25));
+      root.add(this.makeBoxPart(0.09, 0.08, 0.05, '#10B981', -0.12, 1.58, 0.25));
+      root.add(this.makeBoxPart(0.09, 0.08, 0.05, '#10B981', 0.12, 1.58, 0.25));
+      root.add(this.makeBoxPart(0.14, 0.24, 0.16, '#C28A68', 0, 1.46, 0.31));
+      const legL = this.makeBoxPart(0.22, 0.38, 0.24, '#4A2E1B', -0.14, 0.19, 0);
+      const legR = this.makeBoxPart(0.22, 0.38, 0.24, '#4A2E1B', 0.14, 0.19, 0);
+      root.add(legL, legR);
+      legs.push(legL, legR);
+    } else if (kind === 'wolf') {
+      name = 'Wolf';
+      maxHp = 18;
+      speed = 2.65;
+      attackDamage = 4;
+      behavior = 'neutral';
+      bossColor = '#E2E8F0';
+      hitRadius = 0.7;
+      hitHeight = 0.55;
+      root.add(this.makeBoxPart(0.42, 0.38, 0.72, '#CBD5E1', 0, 0.52, -0.04));
+      root.add(this.makeBoxPart(0.48, 0.44, 0.36, '#E2E8F0', 0, 0.56, 0.22));
+      root.add(this.makeBoxPart(0.36, 0.34, 0.34, '#E2E8F0', 0, 0.62, 0.52));
+      root.add(this.makeBoxPart(0.18, 0.16, 0.22, '#94A3B8', 0, 0.54, 0.74));
+      root.add(this.makeBoxPart(0.08, 0.14, 0.08, '#94A3B8', -0.12, 0.84, 0.48));
+      root.add(this.makeBoxPart(0.08, 0.14, 0.08, '#94A3B8', 0.12, 0.84, 0.48));
+      root.add(this.makeBoxPart(0.07, 0.07, 0.04, '#111827', -0.1, 0.66, 0.7));
+      root.add(this.makeBoxPart(0.07, 0.07, 0.04, '#111827', 0.1, 0.66, 0.7));
+      root.add(this.makeBoxPart(0.1, 0.1, 0.48, '#CBD5E1', 0, 0.62, -0.58));
+      const collar = this.makeBoxPart(0.44, 0.12, 0.14, '#EF4444', 0, 0.58, 0.36, true);
+      collar.visible = false;
+      root.add(collar);
+      root.userData.collarMesh = collar;
+      const wLegs: Array<[number, number]> = [[-0.14, 0.22], [0.14, 0.22], [-0.14, -0.26], [0.14, -0.26]];
+      for (const [lx, lz] of wLegs) {
+        const l = this.makeBoxPart(0.12, 0.36, 0.12, '#94A3B8', lx, 0.18, lz);
+        root.add(l);
+        legs.push(l);
+      }
+    } else if (kind === 'cat') {
+      name = 'Cat';
+      maxHp = 12;
+      speed = 2.55;
+      attackDamage = 0;
+      behavior = 'passive';
+      bossColor = '#F59E0B';
+      hitRadius = 0.6;
+      hitHeight = 0.42;
+      root.add(this.makeBoxPart(0.28, 0.26, 0.58, '#F59E0B', 0, 0.34, 0));
+      root.add(this.makeBoxPart(0.28, 0.24, 0.24, '#FBBF24', 0, 0.42, 0.36));
+      root.add(this.makeBoxPart(0.14, 0.1, 0.12, '#FDE68A', 0, 0.36, 0.5));
+      root.add(this.makeBoxPart(0.07, 0.12, 0.06, '#D97706', -0.09, 0.57, 0.36));
+      root.add(this.makeBoxPart(0.07, 0.12, 0.06, '#D97706', 0.09, 0.57, 0.36));
+      root.add(this.makeBoxPart(0.06, 0.06, 0.04, '#10B981', -0.07, 0.44, 0.49));
+      root.add(this.makeBoxPart(0.06, 0.06, 0.04, '#10B981', 0.07, 0.44, 0.49));
+      root.add(this.makeBoxPart(0.07, 0.07, 0.42, '#D97706', 0, 0.46, -0.44));
+      const collar = this.makeBoxPart(0.32, 0.08, 0.1, '#EF4444', 0, 0.38, 0.24, true);
+      collar.visible = false;
+      root.add(collar);
+      root.userData.collarMesh = collar;
+      const cLegs: Array<[number, number]> = [[-0.09, 0.2], [0.09, 0.2], [-0.09, -0.2], [0.09, -0.2]];
+      for (const [lx, lz] of cLegs) {
+        const l = this.makeBoxPart(0.08, 0.24, 0.08, '#D97706', lx, 0.12, lz);
+        root.add(l);
+        legs.push(l);
+      }
+    } else if (kind === 'custom' && opts?.customMob) {
+      const cm = opts.customMob;
+      name = cm.name;
+      maxHp = Math.max(4, cm.maxHp || 16);
+      speed = Math.max(0.6, Math.min(4.2, cm.speed || 1.8));
+      attackDamage = Math.max(1, cm.attackDamage || 3);
+      behavior = cm.behavior;
+      bossColor = cm.color || '#38BDF8';
+      const sc = Math.max(0.4, Math.min(3.0, cm.scale || 1));
+      const parts = cm.modelParts && cm.modelParts.length > 0
+        ? cm.modelParts
+        : [
+            { id: 'b', name: 'Body', size: [0.6, 0.7, 0.4] as [number, number, number], pos: [0, 0.8, 0] as [number, number, number], rot: [0, 0, 0] as [number, number, number], color: bossColor },
+            { id: 'h', name: 'Head', size: [0.45, 0.45, 0.45] as [number, number, number], pos: [0, 1.4, 0] as [number, number, number], rot: [0, 0, 0] as [number, number, number], color: bossColor },
+          ];
+      for (const p of parts) {
+        const mesh = this.makeBoxPart(
+          Math.max(0.05, p.size[0]),
+          Math.max(0.05, p.size[1]),
+          Math.max(0.05, p.size[2]),
+          p.color || bossColor,
+          p.pos[0],
+          p.pos[1],
+          p.pos[2],
+          Boolean(p.glow)
+        );
+        mesh.rotation.set(p.rot[0], p.rot[1], p.rot[2]);
+        root.add(mesh);
+        if (p.name.toLowerCase().includes('leg')) legs.push(mesh);
+      }
+      root.scale.set(sc, sc, sc);
+      hitRadius = 0.85 * sc;
+      hitHeight = 1.0 * sc;
+    }
+
+    const meshes: THREE.Mesh[] = [];
+    root.traverse((o) => {
+      if (o instanceof THREE.Mesh) meshes.push(o);
+    });
+    root.position.copy(pos);
+    this.scene.add(root);
+
+    const sm: SpecialMobEntity = {
+      id: `sm_${this.nextEntitySeq++}`,
+      kind,
+      name,
+      chunkKey: ck,
+      root,
+      orbitGroup,
+      legs,
+      meshes,
+      pos: pos.clone(),
+      vel: new THREE.Vector3(),
+      yaw: Math.random() * Math.PI * 2,
+      targetYaw: Math.random() * Math.PI * 2,
+      hp: maxHp,
+      maxHp,
+      speed,
+      attackDamage,
+      behavior,
+      aggro: behavior === 'hostile',
+      hurtTimer: 0,
+      attackCooldown: 1.2,
+      fuseTimer: 0,
+      stateTimer: 2,
+      walkPhase: Math.random() * Math.PI * 2,
+      dying: false,
+      deathTimer: 0,
+      bossColor,
+      hoverHeight,
+      hitRadius,
+      hitHeight,
+      customMob: opts?.customMob,
+      tamed: false,
+      collarMesh: root.userData.collarMesh as THREE.Mesh | undefined,
+      phase2: false,
+      shockwaveTimer: 4.5,
+    };
+    this.specialMobs.push(sm);
+    return sm;
+  }
+
+  public ensureSpawnVillager(x: number, y: number, z: number): void {
+    const existing = this.specialMobs.find((m) => m.kind === 'villager' && !m.dying && m.pos.distanceTo(new THREE.Vector3(x, y, z)) < 16);
+    if (existing) return;
+    const cx = Math.floor(x / CHUNK_SIZE);
+    const cz = Math.floor(z / CHUNK_SIZE);
+    this.buildSpecialMob('villager', new THREE.Vector3(x, y, z), chunkKey(cx, cz));
+  }
+
+  public interactEntityAtRay(
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    heldItemId: ItemId | null,
+    maxDist = 4.6
+  ): { hit: boolean; kind?: 'villager' | 'wolf' | 'cat'; tamed?: boolean; alreadyTamed?: boolean; name?: string } {
+    let best: SpecialMobEntity | null = null;
+    let bestDist = maxDist;
+    for (const sm of this.specialMobs) {
+      if (sm.dying) continue;
+      if (sm.kind !== 'villager' && sm.kind !== 'wolf' && sm.kind !== 'cat') continue;
+      _rayDelta.set(sm.pos.x, sm.pos.y + sm.hitHeight * 0.85, sm.pos.z).sub(origin);
+      const proj = _rayDelta.dot(dir);
+      if (proj < 0.2 || proj > bestDist) continue;
+      const perpSq = _rayDelta.lengthSq() - proj * proj;
+      if (perpSq < (sm.hitRadius + 0.2) * (sm.hitRadius + 0.2)) {
+        bestDist = proj;
+        best = sm;
+      }
+    }
+    if (!best) return { hit: false };
+    if (best.kind === 'villager') {
+      return { hit: true, kind: 'villager', name: best.name };
+    }
+    if (best.kind === 'wolf' && heldItemId === 'bone') {
+      if (best.tamed) return { hit: true, kind: 'wolf', alreadyTamed: true, name: 'Wolf' };
+      best.tamed = true;
+      best.aggro = false;
+      best.name = 'Tamed Wolf';
+      if (best.collarMesh) best.collarMesh.visible = true;
+      soundEngine.playMobSound('pig');
+      return { hit: true, kind: 'wolf', tamed: true, name: 'Wolf' };
+    }
+    if (best.kind === 'cat' && heldItemId === 'raw_fish') {
+      if (best.tamed) return { hit: true, kind: 'cat', alreadyTamed: true, name: 'Cat' };
+      best.tamed = true;
+      best.name = 'Tamed Cat';
+      if (best.collarMesh) best.collarMesh.visible = true;
+      soundEngine.playMobSound('sheep');
+      return { hit: true, kind: 'cat', tamed: true, name: 'Cat' };
+    }
+    return { hit: false };
+  }
+
+  public spawnBossAt(x: number, y: number, z: number, name: string, color: string): void {
+    // Only allow one active boss at a time to keep HUD crisp
+    const existing = this.specialMobs.find((m) => m.kind === 'dimension_boss' && !m.dying);
+    if (existing) {
+      existing.pos.set(x, y + 1, z);
+      existing.hp = existing.maxHp;
+      existing.name = name;
+      existing.phase2 = false;
+      existing.speed = 2.45;
+      return;
+    }
+    const cx = Math.floor(x / CHUNK_SIZE);
+    const cz = Math.floor(z / CHUNK_SIZE);
+    this.buildSpecialMob('dimension_boss', new THREE.Vector3(x, y + 1, z), chunkKey(cx, cz), { name, color });
+  }
+
+  public getActiveBossSnapshot(): { name: string; hp: number; maxHp: number; color: string; phase2?: boolean } | null {
+    const boss = this.specialMobs.find((m) => m.kind === 'dimension_boss' && !m.dying);
+    if (!boss) return null;
+    return {
+      name: boss.name,
+      hp: boss.hp,
+      maxHp: boss.maxHp,
+      color: boss.phase2 ? '#EF4444' : boss.bossColor,
+      phase2: Boolean(boss.phase2),
+    };
+  }
+
+  private getDropsForSpecialMob(sm: SpecialMobEntity): MobDropItem[] {
+    if (sm.kind === 'blaze') return [{ itemId: 'blaze_rod', count: 1 + (Math.random() < 0.5 ? 1 : 0) }];
+    if (sm.kind === 'skeleton') {
+      return [
+        { itemId: 'bone', count: 1 + (Math.random() < 0.6 ? 1 : 0) },
+        { itemId: 'arrow', count: 2 + Math.floor(Math.random() * 3) },
+      ];
+    }
+    if (sm.kind === 'creeper') {
+      return [{ itemId: 'coal', count: 1 + (Math.random() < 0.5 ? 1 : 0) }];
+    }
+    if (sm.kind === 'dimension_boss') {
+      return [
+        { itemId: 'totem_of_undying', count: 1 },
+        { itemId: 'netherite_ingot', count: 3 },
+        { itemId: 'enchanted_golden_apple', count: 2 },
+        { itemId: 'diamond', count: 6 },
+      ];
+    }
+    if (sm.kind === 'custom' && sm.customMob) {
+      const drops: MobDropItem[] = [];
+      const table = sm.customMob.lootTable ?? [];
+      for (const entry of table) {
+        if (Math.random() * 100 <= entry.chance) {
+          const itemId = resolveModItemRef(entry.itemRef);
+          if (itemId) {
+            const count = entry.min + Math.floor(Math.random() * Math.max(1, entry.max - entry.min + 1));
+            drops.push({ itemId, count });
+          }
+        }
+      }
+      if (drops.length === 0 && sm.customMob.dropItemRef) {
+        const itemId = resolveModItemRef(sm.customMob.dropItemRef);
+        if (itemId) drops.push({ itemId, count: 1 });
+      }
+      return drops;
+    }
+    return [];
+  }
+
+  public damageMobsInRadius(center: THREE.Vector3, radius: number, damage: number): MobDropItem[] {
+    const drops: MobDropItem[] = [];
+    const rSq = radius * radius;
+    for (const mob of this.entities) {
+      if (mob.dying) continue;
+      if (mob.pos.distanceToSquared(center) <= rSq) {
+        mob.hp = Math.max(0, mob.hp - damage);
+        mob.hurtTimer = 0.28;
+        this.setMobHurtMaterial(mob, true);
+        if (mob.hp <= 0) {
+          mob.dying = true;
+          mob.deathTimer = 0.55;
+          if (mob.kind === 'zombie') drops.push({ itemId: 'rotten_flesh', count: 1 });
+          else if (mob.kind === 'zombified_piglin') drops.push({ itemId: 'gold_nugget', count: 2 });
+          else if (mob.kind === 'cow') drops.push({ itemId: 'raw_beef', count: 1 });
+          else if (mob.kind === 'pig') drops.push({ itemId: 'raw_porkchop', count: 1 });
+          else if (mob.kind === 'sheep') drops.push({ itemId: 'white_wool', count: 1 });
+        }
+      }
+    }
+    for (const sm of this.specialMobs) {
+      if (sm.dying) continue;
+      if (sm.pos.distanceToSquared(center) <= rSq) {
+        sm.hp = Math.max(0, sm.hp - damage);
+        sm.hurtTimer = 0.28;
+        sm.aggro = true;
+        this.setSpecialHurt(sm, true);
+        if (sm.hp <= 0) {
+          sm.dying = true;
+          sm.deathTimer = 0.65;
+          drops.push(...this.getDropsForSpecialMob(sm));
+        }
+      }
+    }
+    return drops;
   }
 
   private findSpawnPositionInChunk(
@@ -1331,13 +1877,17 @@ export class EntityManager {
 
     const centerX = cx * CHUNK_SIZE + 8;
     const centerZ = cz * CHUNK_SIZE + 8;
+    const customDim = world.getBiomeAt(centerX, centerZ);
     const inNether = isInNetherCoords(centerX, centerZ);
-    const biome = world.getBiomeAt(centerX, centerZ);
+    const dimCfg = findCustomDimensionAt(centerX, centerZ);
+    if (dimCfg && dimCfg.mobPool === 'none') return;
+    const useNetherMobs = inNether || dimCfg?.mobPool === 'nether';
+    const biome = customDim;
     const spawnChanceHash = seededHash(world.seed, cx, cz, 101);
     const isNearOrigin = Math.abs(cx) <= 1 && Math.abs(cz) <= 1;
 
-    let spawnProbability = inNether ? 0.68 : 0.24;
-    if (!inNether) {
+    let spawnProbability = useNetherMobs ? 0.68 : 0.24;
+    if (!useNetherMobs) {
       if (biome === 'Azure Plains' || biome === 'Oak Forest' || biome === 'Cherry Blossom' || biome === 'Jungle') {
         spawnProbability = biome === 'Azure Plains' ? 0.42 : 0.36;
       } else if (biome === 'Snowy Tundra') {
@@ -1357,10 +1907,10 @@ export class EntityManager {
     if (spawnChanceHash > spawnProbability) return;
 
     const herdRoll = seededHash(world.seed, cx, cz, 202);
-    const count = inNether ? (herdRoll > 0.35 ? 2 : 1) : herdRoll > 0.58 ? 2 : 1;
+    const count = useNetherMobs ? (herdRoll > 0.35 ? 2 : 1) : herdRoll > 0.58 ? 2 : 1;
     const speciesRoll = seededHash(world.seed, cx, cz, 303);
-    // In the Nether, ONLY Zombies and Zombified Piglins spawn — zero sheep, cows, or pigs!
-    const herdKind: AnimalKind = inNether
+    // In the Nether (or Nether-mob custom dimensions), ONLY Zombies and Zombified Piglins spawn!
+    const herdKind: AnimalKind = useNetherMobs
       ? speciesRoll < 0.46
         ? 'zombie'
         : 'zombified_piglin'
@@ -1416,6 +1966,41 @@ export class EntityManager {
 
       this.entities.push(entity);
     }
+
+    // Spawn special mobs (Blaze, Skeleton, Creeper), Villagers, Wolves, Cats, and user Custom Mod Mobs naturally
+    if (this.specialMobs.length < 24 && !isNearOrigin) {
+      const spRoll = seededHash(world.seed, cx, cz, 777);
+      const spPos = this.findSpawnPositionInChunk(world, cx, cz, 820);
+      if (spPos) {
+        if (useNetherMobs && spRoll < 0.34) {
+          this.buildSpecialMob(spRoll < 0.22 ? 'blaze' : 'skeleton', spPos, key);
+        } else if (!useNetherMobs && !dimCfg) {
+          if (spRoll < 0.20) {
+            this.buildSpecialMob(spRoll < 0.11 ? 'creeper' : 'skeleton', spPos, key);
+          } else if (spRoll > 0.84) {
+            this.buildSpecialMob(spRoll > 0.93 ? 'cat' : 'wolf', spPos, key);
+          } else if (spRoll > 0.78 && spRoll <= 0.84) {
+            this.buildSpecialMob('villager', spPos, key);
+          }
+        }
+      }
+      // Natural Custom Mod Mob spawning using user-created 3D Box Editor models
+      const modMobs = getEnabledModMobs();
+      if (modMobs.length > 0 && seededHash(world.seed, cx, cz, 912) < 0.28) {
+        const candidate = modMobs[Math.floor(seededHash(world.seed, cx, cz, 919) * modMobs.length)];
+        const chance = (candidate.spawnChance ?? 35) / 100;
+        const allowedBiomes = candidate.spawnBiomes ?? [];
+        const biomeMatch =
+          allowedBiomes.length === 0 ||
+          allowedBiomes.some((b) => biome.toLowerCase().includes(b.toLowerCase()));
+        if (biomeMatch && seededHash(world.seed, cx, cz, 925) <= chance) {
+          const cmPos = this.findSpawnPositionInChunk(world, cx, cz, 940);
+          if (cmPos) {
+            this.buildSpecialMob('custom', cmPos, key, { customMob: candidate });
+          }
+        }
+      }
+    }
   }
 
   public onChunkUnloaded(cx: number, cz: number): void {
@@ -1424,6 +2009,13 @@ export class EntityManager {
     for (let i = this.entities.length - 1; i >= 0; i--) {
       if (this.entities[i].chunkKey === key) {
         this.despawnAtIndex(i);
+      }
+    }
+    for (let i = this.specialMobs.length - 1; i >= 0; i--) {
+      const sm = this.specialMobs[i];
+      if (sm.chunkKey === key && sm.kind !== 'dimension_boss') {
+        this.disposeSpecialMob(sm);
+        this.specialMobs.splice(i, 1);
       }
     }
   }
@@ -1441,10 +2033,13 @@ export class EntityManager {
     leatherDropped: number;
     rottenFleshDropped?: number;
     goldNuggetDropped?: number;
-    kind?: AnimalKind;
+    extraDrops?: MobDropItem[];
+    mobName?: string;
+    kind?: AnimalKind | SpecialMobKind;
     pos?: THREE.Vector3;
   } {
     let closest: AnimalMobEntity | null = null;
+    let closestSpecial: SpecialMobEntity | null = null;
     let bestDist = maxDist;
 
     for (const mob of this.entities) {
@@ -1457,7 +2052,51 @@ export class EntityManager {
       if (perpSq < (isHumanoid ? 0.92 : 0.68)) {
         bestDist = proj;
         closest = mob;
+        closestSpecial = null;
       }
+    }
+
+    for (const sm of this.specialMobs) {
+      if (sm.dying) continue;
+      _rayDelta.set(sm.pos.x, sm.pos.y + sm.hitHeight, sm.pos.z).sub(origin);
+      const proj = _rayDelta.dot(dir);
+      if (proj < 0.2 || proj > bestDist) continue;
+      const perpSq = _rayDelta.lengthSq() - proj * proj;
+      if (perpSq < sm.hitRadius * sm.hitRadius) {
+        bestDist = proj;
+        closestSpecial = sm;
+        closest = null;
+      }
+    }
+
+    if (closestSpecial) {
+      closestSpecial.vel.x = dir.x * (closestSpecial.kind === 'dimension_boss' ? 1.6 : 4.8);
+      closestSpecial.vel.z = dir.z * (closestSpecial.kind === 'dimension_boss' ? 1.6 : 4.8);
+      closestSpecial.vel.y = closestSpecial.kind === 'dimension_boss' ? 2.0 : 4.0;
+      closestSpecial.hurtTimer = 0.28;
+      closestSpecial.aggro = closestSpecial.behavior !== 'passive';
+      closestSpecial.hp = Math.max(0, closestSpecial.hp - Math.max(1, damage));
+      this.setSpecialHurt(closestSpecial, true);
+      let killed = false;
+      let extraDrops: MobDropItem[] = [];
+      if (closestSpecial.hp <= 0) {
+        killed = true;
+        closestSpecial.dying = true;
+        closestSpecial.deathTimer = 0.65;
+        extraDrops = this.getDropsForSpecialMob(closestSpecial);
+      }
+      soundEngine.playMobSound('zombie');
+      return {
+        hit: true,
+        killed,
+        woolDropped: 0,
+        meatDropped: 0,
+        leatherDropped: 0,
+        extraDrops,
+        mobName: closestSpecial.name,
+        kind: closestSpecial.kind,
+        pos: closestSpecial.pos.clone(),
+      };
     }
 
     if (!closest) {
@@ -1532,10 +2171,17 @@ export class EntityManager {
     dt: number,
     world: VoxelWorld,
     playerPos: THREE.Vector3
-  ): { playerDamage: number; attackerName: string } {
+  ): MobUpdateEvent {
     const timeSec = performance.now() * 0.002;
     let playerDamage = 0;
     let attackerName = '';
+    const explosions: Array<{ x: number; y: number; z: number; radius: number }> = [];
+    const enemyProjectiles: Array<{
+      kind: 'fireball' | 'arrow';
+      origin: THREE.Vector3;
+      dir: THREE.Vector3;
+      damage: number;
+    }> = [];
 
     for (let i = this.entities.length - 1; i >= 0; i--) {
       const mob = this.entities[i];
@@ -1784,7 +2430,224 @@ export class EntityManager {
         mob.head.rotation.x = Math.sin(timeSec + mob.walkPhase) * 0.09;
       }
     }
-    return { playerDamage, attackerName };
+
+    // Update Blaze, Creeper, Skeleton, Dimension Guardian Boss, and Custom Mod Mobs
+    for (let i = this.specialMobs.length - 1; i >= 0; i--) {
+      const sm = this.specialMobs[i];
+      if (sm.dying) {
+        sm.deathTimer -= dt;
+        const p = THREE.MathUtils.clamp(1 - sm.deathTimer / 0.65, 0, 1);
+        sm.root.rotation.z = p * (Math.PI / 2);
+        if (sm.deathTimer <= 0) {
+          this.disposeSpecialMob(sm);
+          this.specialMobs.splice(i, 1);
+        }
+        continue;
+      }
+
+      if (sm.hurtTimer > 0) {
+        sm.hurtTimer = Math.max(0, sm.hurtTimer - dt);
+        this.setSpecialHurt(sm, true);
+      } else {
+        this.setSpecialHurt(sm, false);
+      }
+      sm.attackCooldown = Math.max(0, sm.attackCooldown - dt);
+
+      const dx = playerPos.x - sm.pos.x;
+      const dz = playerPos.z - sm.pos.z;
+      const dist = Math.hypot(dx, dz);
+
+      // Boss Phase 2 transformation at <= 50% HP
+      if (sm.kind === 'dimension_boss' && !sm.phase2 && sm.hp <= sm.maxHp * 0.5) {
+        sm.phase2 = true;
+        sm.speed = 3.45;
+        sm.attackDamage = 10;
+        sm.shockwaveTimer = 1.6;
+        for (const m of sm.meshes) {
+          const mat = m.material as THREE.MeshStandardMaterial;
+          if (mat && mat.emissive && mat.emissiveIntensity > 0.2) {
+            mat.color.set('#EF4444');
+            mat.emissive.set('#DC2626');
+            mat.emissiveIntensity = 1.15;
+          }
+        }
+        explosions.push({ x: sm.pos.x, y: sm.pos.y + 0.6, z: sm.pos.z, radius: 2.2 });
+      }
+
+      if (sm.orbitGroup) {
+        sm.orbitGroup.rotation.y += dt * (sm.kind === 'dimension_boss' ? (sm.phase2 ? 3.8 : 1.8) : 2.5);
+      }
+
+      // Tamed Wolf & Cat follow AI + Wolf guards player against hostile mobs
+      if (sm.tamed && (sm.kind === 'wolf' || sm.kind === 'cat')) {
+        let targetEnemy: SpecialMobEntity | null = null;
+        if (sm.kind === 'wolf') {
+          let bestEnemyDist = 11;
+          for (const other of this.specialMobs) {
+            if (other.dying || other === sm || other.tamed || other.behavior !== 'hostile') continue;
+            const ed = Math.hypot(other.pos.x - sm.pos.x, other.pos.z - sm.pos.z);
+            if (ed < bestEnemyDist) {
+              bestEnemyDist = ed;
+              targetEnemy = other;
+            }
+          }
+        }
+        const goalX = targetEnemy ? targetEnemy.pos.x : playerPos.x;
+        const goalZ = targetEnemy ? targetEnemy.pos.z : playerPos.z;
+        const gdx = goalX - sm.pos.x;
+        const gdz = goalZ - sm.pos.z;
+        const gdist = Math.hypot(gdx, gdz);
+        const stopAt = targetEnemy ? 1.5 : 3.4;
+        if (gdist > 26 && !targetEnemy) {
+          sm.pos.set(playerPos.x + 1.8, playerPos.y + 0.5, playerPos.z + 1.8);
+        } else if (gdist > stopAt) {
+          sm.targetYaw = Math.atan2(gdx, gdz);
+          sm.yaw += (sm.targetYaw - sm.yaw) * Math.min(1, dt * 7);
+          const nx = sm.pos.x + Math.sin(sm.yaw) * sm.speed * dt;
+          const nz = sm.pos.z + Math.cos(sm.yaw) * sm.speed * dt;
+          const curY = Math.floor(sm.pos.y + 0.2);
+          const feetSolid = Boolean(BLOCK_DEFS[world.getBlock(Math.floor(nx), curY, Math.floor(nz))]?.solid);
+          const headSolid = Boolean(BLOCK_DEFS[world.getBlock(Math.floor(nx), curY + 1, Math.floor(nz))]?.solid);
+          if (!feetSolid && !headSolid) {
+            sm.pos.x = nx;
+            sm.pos.z = nz;
+          } else if (feetSolid && !headSolid && sm.vel.y <= 0.1) {
+            sm.vel.y = 5.4;
+          }
+          sm.walkPhase += dt * 10;
+          const swing = Math.sin(sm.walkPhase) * 0.5;
+          sm.legs.forEach((leg, li) => {
+            leg.rotation.x = li % 2 === 0 ? swing : -swing;
+          });
+        }
+        if (targetEnemy && gdist < 2.2 && sm.attackCooldown <= 0) {
+          sm.attackCooldown = 0.85;
+          targetEnemy.hp = Math.max(0, targetEnemy.hp - 4);
+          targetEnemy.hurtTimer = 0.28;
+          this.setSpecialHurt(targetEnemy, true);
+          if (targetEnemy.hp <= 0) {
+            targetEnemy.dying = true;
+            targetEnemy.deathTimer = 0.65;
+          }
+        }
+        sm.pos.y += sm.vel.y * dt;
+        sm.vel.y -= 20 * dt;
+        const gY = this.getLocalGroundY(world, sm.pos.x, sm.pos.y, sm.pos.z);
+        if (sm.pos.y <= gY) {
+          sm.pos.y = gY;
+          sm.vel.y = 0;
+        }
+        sm.root.position.copy(sm.pos);
+        sm.root.rotation.y = sm.yaw;
+        continue;
+      }
+
+      const aggroRange = sm.kind === 'dimension_boss' ? 42 : 20;
+      const shouldChase = sm.aggro && dist < aggroRange;
+
+      if (sm.kind === 'dimension_boss' && sm.phase2 && shouldChase) {
+        sm.shockwaveTimer = (sm.shockwaveTimer ?? 3.5) - dt;
+        if (sm.shockwaveTimer <= 0) {
+          sm.shockwaveTimer = 4.2;
+          const baseDir = new THREE.Vector3(dx, 0.2, dz).normalize();
+          for (const spread of [-0.28, 0, 0.28]) {
+            const d = baseDir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), spread);
+            enemyProjectiles.push({
+              kind: 'fireball',
+              origin: new THREE.Vector3(sm.pos.x, sm.pos.y + 2.1, sm.pos.z),
+              dir: d,
+              damage: 5,
+            });
+          }
+          explosions.push({ x: sm.pos.x, y: sm.pos.y + 0.5, z: sm.pos.z, radius: 1.8 });
+        }
+      }
+
+      if (shouldChase) {
+        sm.targetYaw = Math.atan2(dx, dz);
+        let diff = sm.targetYaw - sm.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        sm.yaw += diff * Math.min(1, dt * 6.5);
+
+        if (sm.kind === 'creeper') {
+          if (dist < 3.4) {
+            sm.fuseTimer += dt;
+            const pulse = 1 + Math.sin(sm.fuseTimer * 28) * 0.14;
+            sm.root.scale.set(pulse, 1 / Math.sqrt(pulse), pulse);
+            if (sm.fuseTimer > 1.35) {
+              explosions.push({ x: sm.pos.x, y: sm.pos.y + 0.5, z: sm.pos.z, radius: 3.6 });
+              this.disposeSpecialMob(sm);
+              this.specialMobs.splice(i, 1);
+              continue;
+            }
+          } else {
+            sm.fuseTimer = Math.max(0, sm.fuseTimer - dt * 1.4);
+            sm.root.scale.set(1, 1, 1);
+          }
+        } else if (sm.kind === 'blaze' || sm.kind === 'skeleton') {
+          if (dist < 18 && dist > 2.5 && sm.attackCooldown <= 0) {
+            sm.attackCooldown = sm.kind === 'blaze' ? 2.4 : 2.2;
+            const from = new THREE.Vector3(sm.pos.x, sm.pos.y + (sm.kind === 'blaze' ? 1.35 : 1.45), sm.pos.z);
+            const to = new THREE.Vector3(playerPos.x, playerPos.y + 1.1, playerPos.z);
+            enemyProjectiles.push({
+              kind: sm.kind === 'blaze' ? 'fireball' : 'arrow',
+              origin: from,
+              dir: to.sub(from).normalize(),
+              damage: sm.attackDamage,
+            });
+          }
+        } else if (dist < (sm.kind === 'dimension_boss' ? 3.2 : 2.0) && sm.attackCooldown <= 0) {
+          sm.attackCooldown = sm.kind === 'dimension_boss' ? 1.25 : 1.1;
+          playerDamage += sm.attackDamage;
+          attackerName = sm.name;
+        }
+
+        const stopDist = sm.kind === 'blaze' || sm.kind === 'skeleton' ? 6.5 : sm.kind === 'dimension_boss' ? 2.2 : 1.5;
+        if (dist > stopDist) {
+          const nx = sm.pos.x + Math.sin(sm.yaw) * sm.speed * dt;
+          const nz = sm.pos.z + Math.cos(sm.yaw) * sm.speed * dt;
+          const curY = Math.floor(sm.pos.y + 0.2);
+          const feetSolid = Boolean(BLOCK_DEFS[world.getBlock(Math.floor(nx), curY, Math.floor(nz))]?.solid);
+          const headSolid = Boolean(BLOCK_DEFS[world.getBlock(Math.floor(nx), curY + 1, Math.floor(nz))]?.solid);
+          if (!feetSolid && !headSolid) {
+            sm.pos.x = nx;
+            sm.pos.z = nz;
+          } else if (feetSolid && !headSolid && sm.vel.y <= 0.1) {
+            sm.vel.y = 5.6;
+          }
+          sm.walkPhase += dt * 7;
+          const swing = Math.sin(sm.walkPhase) * 0.45;
+          sm.legs.forEach((leg, li) => {
+            leg.rotation.x = li % 2 === 0 ? swing : -swing;
+          });
+        }
+      } else {
+        sm.stateTimer -= dt;
+        if (sm.stateTimer <= 0) {
+          sm.stateTimer = 2.0 + Math.random() * 2.5;
+          sm.targetYaw += (Math.random() - 0.5) * 2.2;
+        }
+        sm.yaw += (sm.targetYaw - sm.yaw) * Math.min(1, dt * 3);
+      }
+
+      sm.pos.x += sm.vel.x * dt;
+      sm.pos.z += sm.vel.z * dt;
+      sm.vel.x *= Math.exp(-6 * dt);
+      sm.vel.z *= Math.exp(-6 * dt);
+      sm.vel.y -= (sm.hoverHeight > 0 ? 4 : 20) * dt;
+      sm.pos.y += sm.vel.y * dt;
+
+      const gY = this.getLocalGroundY(world, sm.pos.x, sm.pos.y, sm.pos.z) + sm.hoverHeight * (0.25 + 0.12 * Math.sin(timeSec * 2 + sm.walkPhase));
+      if (sm.pos.y <= gY) {
+        sm.pos.y = gY;
+        sm.vel.y = 0;
+      }
+      sm.root.position.copy(sm.pos);
+      sm.root.rotation.y = sm.yaw;
+    }
+
+    return { playerDamage, attackerName, explosions, enemyProjectiles };
   }
 
   private getLocalGroundY(

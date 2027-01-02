@@ -36,6 +36,8 @@ import {
   Upload,
   User,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   BBS_BONE_LIST,
@@ -159,6 +161,13 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
   const [currentPose, setCurrentPose] = useState<BbsBonePose>(() => cloneBonePose(DEFAULT_BONE_POSE));
   const [copiedPose, setCopiedPose] = useState<BbsBonePose | null>(null);
   const [durationDraft, setDurationDraft] = useState('2.5');
+  const [timelineZoom, setTimelineZoom] = useState<number>(1);
+  const timelineScrollRef = useRef<HTMLDivElement | null>(null);
+  const pinchStateRef = useRef<{ active: boolean; startDist: number; startZoom: number }>({
+    active: false,
+    startDist: 0,
+    startZoom: 1,
+  });
   // Draggable Free Cam pad position (px offset from top-left of viewport; null = default bottom-right)
   const [padPos, setPadPos] = useState<{ x: number; y: number } | null>(null);
   const padDragRef = useRef<{ active: boolean; sx: number; sy: number; ox: number; oy: number }>({
@@ -885,6 +894,96 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
       else updateTimelineDom(playheadRef.current, parsed);
     }
   };
+
+  const clampZoom = (z: number) => Math.round(Math.max(1, Math.min(12, z)) * 100) / 100;
+
+  const adjustTimelineZoom = (nextZoom: number, focalRatio?: number) => {
+    const scroller = timelineScrollRef.current;
+    const clamped = clampZoom(nextZoom);
+    if (scroller && scroller.clientWidth > 0) {
+      const ratio =
+        focalRatio ??
+        (scroller.scrollWidth > 0
+          ? (scroller.scrollLeft + scroller.clientWidth * 0.5) / scroller.scrollWidth
+          : 0);
+      setTimelineZoom(clamped);
+      window.requestAnimationFrame(() => {
+        if (!timelineScrollRef.current) return;
+        const newW = timelineScrollRef.current.clientWidth * clamped;
+        timelineScrollRef.current.scrollLeft = Math.max(
+          0,
+          ratio * newW - timelineScrollRef.current.clientWidth * 0.5
+        );
+      });
+    } else {
+      setTimelineZoom(clamped);
+    }
+  };
+
+  const handleTimelineTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchStateRef.current = {
+        active: true,
+        startDist: Math.max(12, Math.hypot(dx, dy)),
+        startZoom: timelineZoom,
+      };
+    }
+  };
+
+  const handleTimelineTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2 && pinchStateRef.current.active) {
+      e.preventDefault();
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.max(12, Math.hypot(dx, dy));
+      const scale = dist / pinchStateRef.current.startDist;
+      const scroller = timelineScrollRef.current;
+      let focalRatio = 0.5;
+      if (scroller && scroller.scrollWidth > 0) {
+        const midX = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
+        const rect = scroller.getBoundingClientRect();
+        focalRatio = (scroller.scrollLeft + (midX - rect.left)) / scroller.scrollWidth;
+      }
+      adjustTimelineZoom(pinchStateRef.current.startZoom * scale, focalRatio);
+    }
+  };
+
+  const handleTimelineTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length < 2) {
+      pinchStateRef.current.active = false;
+    }
+  };
+
+  const handleTimelineWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.18 : 0.85;
+      const scroller = timelineScrollRef.current;
+      let focalRatio = 0.5;
+      if (scroller && scroller.scrollWidth > 0) {
+        const rect = scroller.getBoundingClientRect();
+        focalRatio = (scroller.scrollLeft + (e.clientX - rect.left)) / scroller.scrollWidth;
+      }
+      adjustTimelineZoom(timelineZoom * factor, focalRatio);
+    }
+  };
+
+  const timelineTicks = useMemo(() => {
+    const dur = Math.max(0.5, emote.duration);
+    const pxPerSec = (timelineZoom * 720) / dur;
+    const step = pxPerSec >= 180 ? 0.1 : pxPerSec >= 90 ? 0.2 : pxPerSec >= 40 ? 0.5 : 1.0;
+    const ticks: Array<{ t: number; major: boolean }> = [];
+    const maxSteps = Math.min(240, Math.floor(dur / step));
+    for (let i = 0; i <= maxSteps; i++) {
+      const t = Math.round(i * step * 100) / 100;
+      if (t > dur + 0.001) break;
+      const major = Math.abs(t - Math.round(t)) < 0.01 || Math.abs((t * 2) - Math.round(t * 2)) < 0.01 && step >= 0.5;
+      ticks.push({ t, major });
+    }
+    return ticks;
+  }, [emote.duration, timelineZoom]);
 
   const addKeyframeAtPlayhead = () => {
     const t = Number(playheadRef.current.toFixed(2));
@@ -1994,24 +2093,42 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
             </div>
           </div>
 
-          {/* Unlimited Duration Setter */}
-          <div className="flex items-center gap-1.5 text-[11px]">
-            <span ref={timecodeRef} className="font-mono font-black text-amber-300 text-xs tabular-nums min-w-[46px] text-right">
-              {formatSec(playhead)}
-            </span>
+          {/* Unlimited Duration Setter + Fine 0.1s Nudge + Timeline Zoom Slider */}
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <div className="flex items-center gap-0.5 bg-[#141A26] border border-white/10 rounded-lg px-1 py-0.5">
+              <button
+                type="button"
+                onClick={() => handleScrub(Math.round(Math.max(0, playheadRef.current - 0.1) * 100) / 100)}
+                className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                title="Step back 0.1s"
+              >
+                -0.1
+              </button>
+              <span ref={timecodeRef} className="font-mono font-black text-amber-300 text-xs tabular-nums min-w-[44px] text-center">
+                {formatSec(playhead)}
+              </span>
+              <button
+                type="button"
+                onClick={() => handleScrub(Math.round(Math.min(emote.duration, playheadRef.current + 0.1) * 100) / 100)}
+                className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                title="Step forward 0.1s"
+              >
+                +0.1
+              </button>
+            </div>
             <span className="text-slate-500">/</span>
             <input
               type="number"
               min={0.5}
-              step={0.5}
+              step={0.1}
               value={durationDraft}
               onChange={(e) => handleApplyDuration(e.target.value)}
-              className="w-16 px-1.5 py-1 rounded-lg bg-[#090C12] border border-white/15 font-mono text-right text-[11px] text-white focus:border-amber-400 outline-none"
+              className="w-14 px-1.5 py-1 rounded-lg bg-[#090C12] border border-white/15 font-mono text-right text-[11px] text-white focus:border-amber-400 outline-none select-text"
               title="Unlimited timeline duration in seconds"
             />
             <span className="text-slate-400 font-bold">s</span>
-            <div className="hidden lg:flex items-center gap-1">
-              {[2, 5, 15, 60, 300].map((sec) => (
+            <div className="hidden xl:flex items-center gap-1">
+              {[1, 2, 5, 15, 60].map((sec) => (
                 <button
                   key={sec}
                   type="button"
@@ -2022,81 +2139,164 @@ export const EmoteCreatorModal: React.FC<EmoteCreatorModalProps> = ({
                 </button>
               ))}
             </div>
+
+            {/* Pinch / Slider Zoom Controls */}
+            <div className="flex items-center gap-1 bg-[#141A26] border border-white/10 rounded-lg px-1.5 py-0.5">
+              <button
+                type="button"
+                onClick={() => adjustTimelineZoom(timelineZoom - 0.5)}
+                className="p-0.5 rounded text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                title="Zoom out timeline"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <input
+                type="range"
+                min={1}
+                max={12}
+                step={0.1}
+                value={timelineZoom}
+                onChange={(e) => adjustTimelineZoom(parseFloat(e.target.value))}
+                className="w-16 sm:w-20 h-1.5 accent-sky-400 cursor-pointer"
+                title="Zoom timeline to place keyframes between 0.1s and 0.9s (or pinch with two fingers)"
+              />
+              <button
+                type="button"
+                onClick={() => adjustTimelineZoom(timelineZoom + 0.5)}
+                className="p-0.5 rounded text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                title="Zoom in timeline"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => adjustTimelineZoom(1, 0)}
+                className="text-[10px] font-mono font-bold text-sky-300 hover:text-white min-w-[28px] text-right cursor-pointer"
+                title="Reset timeline zoom to 1x"
+              >
+                {timelineZoom.toFixed(1)}×
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Multi-Track Keyframe Lanes */}
-        <div className="relative rounded-lg bg-[#111621] border border-white/10 px-2.5 py-1.5 space-y-1 overflow-hidden">
-          <div className="relative">
-            <input
-              ref={scrubberInputRef}
-              type="range"
-              min={0}
-              max={Math.max(0.5, emote.duration)}
-              step={0.01}
-              defaultValue={playhead}
-              onChange={(e) => handleScrub(parseFloat(e.target.value))}
-              className="w-full h-1.5 accent-amber-400 cursor-pointer relative z-20"
-            />
-            <div
-              ref={playheadNeedleRef}
-              style={{ left: `${Math.max(0, Math.min(100, (playhead / Math.max(0.5, emote.duration)) * 100))}%` }}
-              className="pointer-events-none absolute top-0 bottom-[-22px] w-0.5 bg-amber-400/90 z-10 shadow-[0_0_8px_rgba(251,191,36,0.9)]"
-            />
-          </div>
+        {/* Scrollable Zoomed Multi-Track Keyframe Lanes (Pinch with 2 fingers or Ctrl+Scroll) */}
+        <div
+          ref={timelineScrollRef}
+          onTouchStart={handleTimelineTouchStart}
+          onTouchMove={handleTimelineTouchMove}
+          onTouchEnd={handleTimelineTouchEnd}
+          onTouchCancel={handleTimelineTouchEnd}
+          onWheel={handleTimelineWheel}
+          className="relative rounded-lg bg-[#111621] border border-white/10 px-2.5 py-1.5 overflow-x-auto touch-pan-x"
+        >
+          <div
+            style={{ width: `${timelineZoom * 100}%`, minWidth: '100%' }}
+            className="space-y-1 relative"
+          >
+            {/* Adaptive 0.1s–1.0s Sub-Second Time Ruler */}
+            <div className="relative h-4 select-none">
+              {timelineTicks.map((tk) => {
+                const pct = Math.max(0, Math.min(100, (tk.t / Math.max(0.5, emote.duration)) * 100));
+                return (
+                  <button
+                    key={tk.t}
+                    type="button"
+                    onClick={() => handleScrub(tk.t)}
+                    style={{ left: `${pct}%` }}
+                    className={`absolute top-0 bottom-0 -translate-x-1/2 flex flex-col items-center cursor-pointer group ${
+                      tk.major ? 'z-10' : 'z-0'
+                    }`}
+                    title={`Jump to ${tk.t.toFixed(1)}s`}
+                  >
+                    <span
+                      className={`font-mono text-[8px] leading-none group-hover:text-amber-300 ${
+                        tk.major ? 'text-slate-300 font-bold' : 'text-slate-500'
+                      }`}
+                    >
+                      {tk.t.toFixed(tk.t % 1 === 0 ? 0 : 1)}s
+                    </span>
+                    <span
+                      className={`w-px mt-0.5 ${
+                        tk.major ? 'h-1.5 bg-slate-400/80' : 'h-1 bg-slate-600/70'
+                      }`}
+                    />
+                  </button>
+                );
+              })}
+            </div>
 
-          <div className="relative h-5 flex items-center rounded-md bg-[#0B0F17] border border-white/5 px-2">
-            <span className="pointer-events-none text-[9px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1 z-10">
-              <Layers className="w-3 h-3 text-amber-400" />
-              Body ({emote.boneKeyframes.length})
-            </span>
-            {emote.boneKeyframes.map((kf) => {
-              const pct = Math.max(0, Math.min(100, (kf.time / Math.max(0.5, emote.duration)) * 100));
-              return (
-                <button
-                  key={kf.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedPropId(null);
-                    handleScrub(kf.time);
-                  }}
-                  style={{ left: `${pct}%` }}
-                  title={`Pose @ ${kf.time.toFixed(2)}s`}
-                  className="absolute -translate-x-1/2 w-3 h-3 rotate-45 bg-amber-400 border border-[#0B0F17] hover:scale-125 transition-transform cursor-pointer z-20"
-                />
-              );
-            })}
-          </div>
+            <div className="relative">
+              <input
+                ref={scrubberInputRef}
+                type="range"
+                min={0}
+                max={Math.max(0.5, emote.duration)}
+                step={0.01}
+                defaultValue={playhead}
+                onChange={(e) => handleScrub(parseFloat(e.target.value))}
+                className="w-full h-1.5 accent-amber-400 cursor-pointer relative z-20"
+              />
+              <div
+                ref={playheadNeedleRef}
+                style={{ left: `${Math.max(0, Math.min(100, (playhead / Math.max(0.5, emote.duration)) * 100))}%` }}
+                className="pointer-events-none absolute top-[-16px] bottom-[-26px] w-0.5 bg-amber-400/90 z-10 shadow-[0_0_8px_rgba(251,191,36,0.9)]"
+              />
+            </div>
 
-          {selectedProp && (
-            <div className="relative h-5 flex items-center justify-between rounded-md bg-[#0B0F17] border border-sky-500/20 px-2">
-              <span className="pointer-events-none text-[9px] font-bold text-sky-300 uppercase tracking-wider truncate z-10">
-                {selectedProp.name} ({selectedProp.keyframes.length})
+            <div className="relative h-5 flex items-center rounded-md bg-[#0B0F17] border border-white/5 px-2">
+              <span className="pointer-events-none text-[9px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1 z-10 sticky left-1">
+                <Layers className="w-3 h-3 text-amber-400" />
+                Body ({emote.boneKeyframes.length})
               </span>
-              <button
-                type="button"
-                onClick={() => deletePropById(selectedProp.id)}
-                className="relative z-30 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-600/85 hover:bg-rose-500 text-white text-[9px] font-bold cursor-pointer"
-                title={`Delete prop ${selectedProp.name}`}
-              >
-                <Trash2 className="w-2.5 h-2.5" />
-                <span>Delete Prop</span>
-              </button>
-              {selectedProp.keyframes.map((kf) => {
+              {emote.boneKeyframes.map((kf) => {
                 const pct = Math.max(0, Math.min(100, (kf.time / Math.max(0.5, emote.duration)) * 100));
                 return (
                   <button
                     key={kf.id}
                     type="button"
-                    onClick={() => handleScrub(kf.time)}
+                    onClick={() => {
+                      setSelectedPropId(null);
+                      handleScrub(kf.time);
+                    }}
                     style={{ left: `${pct}%` }}
-                    title={`${selectedProp.name} @ ${kf.time.toFixed(2)}s`}
-                    className="absolute -translate-x-1/2 w-3 h-3 rotate-45 bg-sky-400 border border-[#0B0F17] hover:scale-125 transition-transform cursor-pointer z-20"
+                    title={`Pose @ ${kf.time.toFixed(2)}s`}
+                    className="absolute -translate-x-1/2 w-3 h-3 rotate-45 bg-amber-400 border border-[#0B0F17] hover:scale-125 transition-transform cursor-pointer z-20"
                   />
                 );
               })}
             </div>
-          )}
+
+            {selectedProp && (
+              <div className="relative h-5 flex items-center justify-between rounded-md bg-[#0B0F17] border border-sky-500/20 px-2">
+                <span className="pointer-events-none text-[9px] font-bold text-sky-300 uppercase tracking-wider truncate z-10 sticky left-1">
+                  {selectedProp.name} ({selectedProp.keyframes.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => deletePropById(selectedProp.id)}
+                  className="relative z-30 sticky right-1 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-600/85 hover:bg-rose-500 text-white text-[9px] font-bold cursor-pointer"
+                  title={`Delete prop ${selectedProp.name}`}
+                >
+                  <Trash2 className="w-2.5 h-2.5" />
+                  <span>Delete Prop</span>
+                </button>
+                {selectedProp.keyframes.map((kf) => {
+                  const pct = Math.max(0, Math.min(100, (kf.time / Math.max(0.5, emote.duration)) * 100));
+                  return (
+                    <button
+                      key={kf.id}
+                      type="button"
+                      onClick={() => handleScrub(kf.time)}
+                      style={{ left: `${pct}%` }}
+                      title={`${selectedProp.name} @ ${kf.time.toFixed(2)}s`}
+                      className="absolute -translate-x-1/2 w-3 h-3 rotate-45 bg-sky-400 border border-[#0B0F17] hover:scale-125 transition-transform cursor-pointer z-20"
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Direct Per-Keyframe Chips with One-Click Delete Buttons */}

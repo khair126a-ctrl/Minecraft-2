@@ -1,6 +1,7 @@
 import {
   clearModIconDataUrls,
   notifyTextureSubscribers,
+  setModBlockFaces,
   setModIconDataUrl,
 } from './textures';
 import {
@@ -38,10 +39,22 @@ export type ModStepSound = 'stone' | 'wood' | 'grass' | 'glass' | 'metal';
 
 export type ModMobBehavior = 'passive' | 'neutral' | 'hostile';
 
+export type BlockFaceKey = 'top' | 'bottom' | 'north' | 'south' | 'east' | 'west';
+
+export interface CustomBlockFaces {
+  top?: string;
+  bottom?: string;
+  north?: string;
+  south?: string;
+  east?: string;
+  west?: string;
+}
+
 export interface CustomModBlock {
   id: string;
   name: string;
   textureDataUrl?: string;
+  faceTextures?: CustomBlockFaces;
   color: string;
   solid: boolean;
   glowing: boolean;
@@ -124,6 +137,39 @@ export interface CustomModRecipe {
   outputCount: number;
 }
 
+export type DimensionTerrainStyle = 'hills' | 'islands' | 'flat' | 'cavern';
+export type DimensionSurfaceDecor = 'none' | 'pillars' | 'crystals' | 'pools' | 'trees' | 'shrines';
+export type DimensionTimeLock = 'cycle' | 'day' | 'sunset' | 'night';
+export type DimensionMobPool = 'none' | 'passive' | 'nether';
+
+export interface CustomModDimension {
+  id: string;
+  name: string;
+  slotIndex: number; // 0..15 maps to dedicated region in world coords
+  topBlock: string; // vanilla block itemId or "mod:<blockId>"
+  midBlock: string; // middle layer block
+  bottomBlock: string; // lowest layer block
+  accentBlock: string; // decor / pillars / crystal patch block
+  liquidBlock: string; // 'air' | 'water' | 'magma_block' | etc.
+  portalFrameRef: string; // vanilla block itemId or "mod:<blockId>"
+  portalColor: string;
+  skyColor: string;
+  fogColor: string;
+  terrainStyle: DimensionTerrainStyle;
+  surfaceDecor: DimensionSurfaceDecor;
+  baseHeight: number; // 8..28
+  gravityScale: number; // 0.3..1.8
+  timeLock: DimensionTimeLock;
+  mobPool: DimensionMobPool;
+  description?: string;
+}
+
+export interface M2dimFile {
+  format: 'm2dim';
+  version: 1;
+  dimension: CustomModDimension;
+}
+
 export interface UserMod {
   id: string;
   name: string;
@@ -138,6 +184,7 @@ export interface UserMod {
   items: CustomModItem[];
   mobs?: CustomModMob[];
   recipes?: CustomModRecipe[];
+  dimensions?: CustomModDimension[];
 }
 
 export interface M2modPackFile {
@@ -194,6 +241,7 @@ function normalizeMod(raw: unknown): UserMod | null {
     items: Array.isArray(m.items) ? m.items : [],
     mobs: Array.isArray(m.mobs) ? m.mobs : [],
     recipes: Array.isArray(m.recipes) ? m.recipes : [],
+    dimensions: Array.isArray(m.dimensions) ? m.dimensions : [],
   };
 }
 
@@ -440,10 +488,21 @@ export function syncEnabledModsIntoGame(modsInput?: UserMod[]): ItemId[] {
       };
       (ITEM_DEFS as Record<string, ItemDefinition>)[runtimeId] = def;
       registeredModIds.add(runtimeId);
-      setModIconDataUrl(
-        runtimeId,
-        block.textureDataUrl || buildFallbackModIcon('block', block.color)
-      );
+      const fallbackIcon = block.textureDataUrl || buildFallbackModIcon('block', block.color);
+      const primaryIcon =
+        block.faceTextures?.north ||
+        block.faceTextures?.top ||
+        block.faceTextures?.south ||
+        fallbackIcon;
+      setModIconDataUrl(runtimeId, primaryIcon);
+      setModBlockFaces(runtimeId, {
+        top: block.faceTextures?.top || primaryIcon,
+        bottom: block.faceTextures?.bottom || primaryIcon,
+        north: block.faceTextures?.north || primaryIcon,
+        south: block.faceTextures?.south || primaryIcon,
+        east: block.faceTextures?.east || primaryIcon,
+        west: block.faceTextures?.west || primaryIcon,
+      });
       addedIds.push(runtimeId);
     }
 
@@ -892,3 +951,285 @@ export const MOD_MOB_TEMPLATES: Array<Omit<CustomModMob, 'id'>> = [
     modelParts: MOB_MODEL_PRESETS.dragon.parts,
   },
 ];
+
+export const DIMENSION_PORTAL_BLOCK_REFS: Array<{ ref: string; label: string }> = [
+  { ref: 'obsidian', label: 'Obsidian' },
+  { ref: 'crying_obsidian', label: 'Crying Obsidian' },
+  { ref: 'prismarine', label: 'Prismarine' },
+  { ref: 'prismarine_bricks', label: 'Prismarine Bricks' },
+  { ref: 'dark_prismarine', label: 'Dark Prismarine' },
+  { ref: 'ruby_block', label: 'Ruby Block' },
+  { ref: 'sapphire_block', label: 'Sapphire Block' },
+  { ref: 'emerald_bricks', label: 'Emerald Bricks' },
+  { ref: 'netherite_block', label: 'Netherite Block' },
+  { ref: 'gilded_blackstone', label: 'Gilded Blackstone' },
+  { ref: 'basalt_bricks', label: 'Basalt Bricks' },
+  { ref: 'chiseled_quartz', label: 'Chiseled Quartz' },
+  { ref: 'amethyst_block', label: 'Amethyst Block' },
+  { ref: 'gold_block', label: 'Gold Block' },
+  { ref: 'diamond_block', label: 'Diamond Block' },
+  { ref: 'glowstone', label: 'Glowstone' },
+];
+
+export const MOD_DIMENSION_PRESETS: Array<Omit<CustomModDimension, 'id' | 'slotIndex'>> = [
+  {
+    name: 'Prismarine Realm',
+    topBlock: 'prismarine_bricks',
+    midBlock: 'prismarine',
+    bottomBlock: 'dark_prismarine',
+    accentBlock: 'glowstone',
+    liquidBlock: 'water',
+    portalFrameRef: 'prismarine',
+    portalColor: '#2DD4BF',
+    skyColor: '#0D4F63',
+    fogColor: '#083344',
+    terrainStyle: 'hills',
+    surfaceDecor: 'pillars',
+    baseHeight: 14,
+    gravityScale: 0.75,
+    timeLock: 'day',
+    mobPool: 'none',
+    description: 'Oceanic prismarine temple highlands.',
+  },
+  {
+    name: 'Crystal Sky Islands',
+    topBlock: 'amethyst_block',
+    midBlock: 'chiseled_quartz',
+    bottomBlock: 'crying_obsidian',
+    accentBlock: 'glowstone',
+    liquidBlock: 'air',
+    portalFrameRef: 'crying_obsidian',
+    portalColor: '#C084FC',
+    skyColor: '#2E1065',
+    fogColor: '#4C1D95',
+    terrainStyle: 'islands',
+    surfaceDecor: 'crystals',
+    baseHeight: 18,
+    gravityScale: 0.45,
+    timeLock: 'sunset',
+    mobPool: 'none',
+    description: 'Low-gravity floating amethyst islands.',
+  },
+  {
+    name: 'Obsidian Wastes',
+    topBlock: 'gilded_blackstone',
+    midBlock: 'basalt_bricks',
+    bottomBlock: 'obsidian',
+    accentBlock: 'magma_block',
+    liquidBlock: 'magma_block',
+    portalFrameRef: 'gilded_blackstone',
+    portalColor: '#F59E0B',
+    skyColor: '#27120A',
+    fogColor: '#3B180B',
+    terrainStyle: 'hills',
+    surfaceDecor: 'pillars',
+    baseHeight: 13,
+    gravityScale: 1.0,
+    timeLock: 'night',
+    mobPool: 'nether',
+    description: 'Volcanic gold-veined fortress plains.',
+  },
+  {
+    name: 'Emerald Highlands',
+    topBlock: 'emerald_bricks',
+    midBlock: 'mossy_cobblestone',
+    bottomBlock: 'deepslate',
+    accentBlock: 'gold_block',
+    liquidBlock: 'water',
+    portalFrameRef: 'emerald_bricks',
+    portalColor: '#4ADE80',
+    skyColor: '#134E4A',
+    fogColor: '#0F766E',
+    terrainStyle: 'hills',
+    surfaceDecor: 'crystals',
+    baseHeight: 16,
+    gravityScale: 0.9,
+    timeLock: 'day',
+    mobPool: 'passive',
+    description: 'Lush jewel-built sky gardens with peaceful wildlife.',
+  },
+  {
+    name: 'Ruby Cavern',
+    topBlock: 'ruby_block',
+    midBlock: 'nether_bricks',
+    bottomBlock: 'netherite_block',
+    accentBlock: 'glowstone',
+    liquidBlock: 'air',
+    portalFrameRef: 'ruby_block',
+    portalColor: '#FB7185',
+    skyColor: '#4C0519',
+    fogColor: '#3B0712',
+    terrainStyle: 'cavern',
+    surfaceDecor: 'crystals',
+    baseHeight: 12,
+    gravityScale: 1.0,
+    timeLock: 'night',
+    mobPool: 'nether',
+    description: 'Enclosed crimson crystal cave dimension.',
+  },
+  {
+    name: 'Golden Citadel',
+    topBlock: 'chiseled_quartz',
+    midBlock: 'gold_block',
+    bottomBlock: 'sapphire_block',
+    accentBlock: 'diamond_block',
+    liquidBlock: 'air',
+    portalFrameRef: 'sapphire_block',
+    portalColor: '#38BDF8',
+    skyColor: '#1E3A8A',
+    fogColor: '#3B82F6',
+    terrainStyle: 'flat',
+    surfaceDecor: 'pillars',
+    baseHeight: 12,
+    gravityScale: 0.85,
+    timeLock: 'day',
+    mobPool: 'passive',
+    description: 'Clean flat quartz builder realm framed in gold.',
+  },
+];
+
+export function resolveDimensionBlockId(ref: string): BlockId {
+  if (!ref || ref === 'air') return BlockId.AIR;
+  if (ref === 'water') return BlockId.WATER;
+  if (ref.startsWith('mod:')) {
+    const modBlockId = ref.slice(4);
+    const runtimeDef = ITEM_DEFS[getModBlockRuntimeId(modBlockId)];
+    if (runtimeDef?.placeBlock !== undefined) return runtimeDef.placeBlock;
+    // Search all mods if not yet synced
+    const mods = loadUserMods();
+    for (const m of mods) {
+      const found = m.blocks.find((b) => b.id === modBlockId);
+      if (found) return found.baseBlockId;
+    }
+    return BlockId.AMETHYST_BLOCK;
+  }
+  const def = ITEM_DEFS[ref as ItemId];
+  if (def?.placeBlock !== undefined) return def.placeBlock;
+  return BlockId.STONE;
+}
+
+export function getEnabledModMobs(): CustomModMob[] {
+  const mods = loadUserMods().filter((m) => m.enabled);
+  const out: CustomModMob[] = [];
+  for (const mod of mods) {
+    for (const mob of mod.mobs ?? []) out.push(mob);
+  }
+  return out;
+}
+
+export function getEnabledModRecipes(): CustomModRecipe[] {
+  const mods = loadUserMods().filter((m) => m.enabled);
+  const out: CustomModRecipe[] = [];
+  for (const mod of mods) {
+    for (const rec of mod.recipes ?? []) out.push(rec);
+  }
+  return out;
+}
+
+export function resolveModItemRef(ref: string): ItemId | null {
+  if (!ref) return null;
+  if (ref.startsWith('mod:')) {
+    const rawId = ref.slice(4);
+    const itemKey = getModItemRuntimeId(rawId);
+    if (ITEM_DEFS[itemKey]) return itemKey;
+    const blockKey = getModBlockRuntimeId(rawId);
+    if (ITEM_DEFS[blockKey]) return blockKey;
+    return null;
+  }
+  return ITEM_DEFS[ref as ItemId] ? (ref as ItemId) : null;
+}
+
+export function getEnabledModDimensions(): CustomModDimension[] {
+  const mods = loadUserMods().filter((m) => m.enabled);
+  const out: CustomModDimension[] = [];
+  for (const mod of mods) {
+    for (const dim of mod.dimensions ?? []) {
+      out.push(dim);
+    }
+  }
+  return out;
+}
+
+export function getNextDimensionSlotIndex(modsInput?: UserMod[]): number {
+  const mods = modsInput ?? loadUserMods();
+  const used = new Set<number>();
+  for (const m of mods) {
+    for (const d of m.dimensions ?? []) {
+      if (typeof d.slotIndex === 'number') used.add(d.slotIndex);
+    }
+  }
+  for (let i = 0; i < 16; i++) {
+    if (!used.has(i)) return i;
+  }
+  return used.size % 16;
+}
+
+export function serializeDimensionFile(dimension: CustomModDimension): string {
+  const payload: M2dimFile = { format: 'm2dim', version: 1, dimension };
+  return JSON.stringify(payload, null, 2);
+}
+
+export function parseDimensionFileJson(
+  text: string
+): { ok: true; dimension: CustomModDimension } | { ok: false; error: string } {
+  try {
+    const parsed = JSON.parse(text);
+    const raw = parsed?.format === 'm2dim' && parsed?.dimension ? parsed.dimension : parsed;
+    if (!raw || typeof raw.name !== 'string' || !raw.name.trim()) {
+      return { ok: false, error: 'Invalid .m2dim file: dimension name missing.' };
+    }
+    const dim: CustomModDimension = {
+      id: makeModId('dim'),
+      name: raw.name.slice(0, 32),
+      slotIndex: getNextDimensionSlotIndex(),
+      topBlock: typeof raw.topBlock === 'string' && raw.topBlock ? raw.topBlock : 'prismarine_bricks',
+      midBlock: typeof raw.midBlock === 'string' && raw.midBlock ? raw.midBlock : 'prismarine',
+      bottomBlock: typeof raw.bottomBlock === 'string' && raw.bottomBlock ? raw.bottomBlock : 'dark_prismarine',
+      accentBlock: typeof raw.accentBlock === 'string' && raw.accentBlock ? raw.accentBlock : 'glowstone',
+      liquidBlock: typeof raw.liquidBlock === 'string' ? raw.liquidBlock : 'air',
+      portalFrameRef: typeof raw.portalFrameRef === 'string' && raw.portalFrameRef ? raw.portalFrameRef : 'obsidian',
+      portalColor: typeof raw.portalColor === 'string' ? raw.portalColor : '#A855F7',
+      skyColor: typeof raw.skyColor === 'string' ? raw.skyColor : '#1E1B4B',
+      fogColor: typeof raw.fogColor === 'string' ? raw.fogColor : '#312E81',
+      terrainStyle:
+        raw.terrainStyle === 'islands' || raw.terrainStyle === 'flat' || raw.terrainStyle === 'cavern'
+          ? raw.terrainStyle
+          : 'hills',
+      surfaceDecor:
+        raw.surfaceDecor === 'pillars' ||
+        raw.surfaceDecor === 'crystals' ||
+        raw.surfaceDecor === 'pools' ||
+        raw.surfaceDecor === 'trees' ||
+        raw.surfaceDecor === 'shrines'
+          ? raw.surfaceDecor
+          : 'none',
+      baseHeight: Math.max(8, Math.min(28, Number(raw.baseHeight) || 14)),
+      gravityScale: Math.max(0.3, Math.min(1.8, Number(raw.gravityScale) || 1.0)),
+      timeLock:
+        raw.timeLock === 'day' || raw.timeLock === 'sunset' || raw.timeLock === 'night'
+          ? raw.timeLock
+          : 'cycle',
+      mobPool:
+        raw.mobPool === 'passive' || raw.mobPool === 'nether' ? raw.mobPool : 'none',
+      description: typeof raw.description === 'string' ? raw.description.slice(0, 140) : '',
+    };
+    return { ok: true, dimension: dim };
+  } catch {
+    return { ok: false, error: 'Could not read .m2dim file. Invalid JSON.' };
+  }
+}
+
+export function downloadDimensionFile(dimension: CustomModDimension): void {
+  const safeName =
+    dimension.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') ||
+    'custom-dimension';
+  const blob = new Blob([serializeDimensionFile(dimension)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${safeName}.m2dim`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

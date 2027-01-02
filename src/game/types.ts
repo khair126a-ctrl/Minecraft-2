@@ -125,6 +125,21 @@ export enum BlockId {
   CHISELED_QUARTZ = 116,
   PRISMARINE_BRICKS = 117,
   DARK_PRISMARINE = 118,
+  // Interactive Stations, Building Variants & Boss Altar
+  FURNACE = 119,
+  OAK_DOOR = 120,
+  OAK_SLAB = 121,
+  OAK_STAIRS = 122,
+  OAK_FENCE = 123,
+  OAK_TRAPDOOR = 124,
+  BOSS_ALTAR = 125,
+  // Brewing, Rails & Redstone Update
+  BREWING_STAND = 126,
+  RAIL = 127,
+  LEVER = 128,
+  REDSTONE_LAMP = 129,
+  REDSTONE_LAMP_ON = 130,
+  PISTON = 131,
 }
 
 export type BiomeType =
@@ -503,6 +518,62 @@ export type ItemId =
   | 'chainmail_chestplate'
   | 'chainmail_leggings'
   | 'chainmail_boots'
+  // Iconic Weapons, Tools, Relics & Gear (with 3D models & pixel icons)
+  | 'bow'
+  | 'crossbow'
+  | 'arrow'
+  | 'shield'
+  | 'spyglass'
+  | 'fishing_rod'
+  | 'mace'
+  | 'spear'
+  | 'amethyst_staff'
+  | 'totem_of_undying'
+  | 'elytra'
+  | 'ender_pearl'
+  | 'fire_charge'
+  | 'compass'
+  | 'clock'
+  | 'blaze_rod'
+  | 'blaze_powder'
+  | 'enchanted_golden_apple'
+  | 'netherite_sword'
+  | 'netherite_pickaxe'
+  | 'netherite_axe'
+  | 'netherite_shovel'
+  | 'emerald_sword'
+  | 'emerald_pickaxe'
+  | 'amethyst_sword'
+  // Interactive Stations, Building Variants, Boss Altar & Mob Drops
+  | 'furnace'
+  | 'oak_door'
+  | 'oak_slab'
+  | 'oak_stairs'
+  | 'oak_fence'
+  | 'oak_trapdoor'
+  | 'boss_altar'
+  | 'charcoal'
+  | 'raw_beef'
+  | 'raw_porkchop'
+  | 'cooked_porkchop'
+  // Brewing, Rails, Redstone, Vehicles, Farming & Fishing
+  | 'brewing_stand'
+  | 'rail'
+  | 'lever'
+  | 'redstone_lamp'
+  | 'piston'
+  | 'boat'
+  | 'minecart'
+  | 'wooden_hoe'
+  | 'wheat_seeds'
+  | 'raw_fish'
+  | 'cooked_fish'
+  | 'glass_bottle'
+  | 'potion_speed'
+  | 'potion_healing'
+  | 'potion_fire_res'
+  | 'potion_jump'
+  | 'potion_regen'
   | (string & {});
 
 export type ToolKind = 'axe' | 'pickaxe' | 'shovel' | 'sword' | 'none';
@@ -547,6 +618,8 @@ export interface ItemDefinition {
 export interface InventorySlot {
   itemId: ItemId;
   count: number;
+  customName?: string;
+  enchantments?: string[];
 }
 
 export type NullableSlot = InventorySlot | null;
@@ -628,6 +701,17 @@ export interface HudSnapshot {
   inNether: boolean;
   statusToast: string | null;
   textureRevision: number;
+  activeStation?: 'anvil' | 'furnace' | 'brewing' | null;
+  spyglassActive?: boolean;
+  shieldBlocking?: boolean;
+  activeBoss?: { name: string; hp: number; maxHp: number; color: string; phase2?: boolean } | null;
+  xpLevel?: number;
+  xpProgress?: number;
+  activeEffects?: Array<{ id: string; label: string; seconds: number; color: string }>;
+  tradingVillager?: boolean;
+  ridingVehicle?: 'boat' | 'minecart' | null;
+  fishingActive?: boolean;
+  fishingBite?: boolean;
 }
 
 export const DAY_DURATION_SECONDS = 480; // 8-minute continuous full day-night cycle
@@ -1283,6 +1367,19 @@ export const BLOCK_DEFS: Record<BlockId, BlockDefinition> = {
   [BlockId.CHISELED_QUARTZ]: { id: BlockId.CHISELED_QUARTZ, name: 'Chiseled Quartz', solid: true, transparent: false, liquid: false, hardness: 1.4, preferredTool: 'pickaxe', dropItem: 'chiseled_quartz', dropCount: 1, particleColor: '#ECE6DC' },
   [BlockId.PRISMARINE_BRICKS]: { id: BlockId.PRISMARINE_BRICKS, name: 'Prismarine Bricks', solid: true, transparent: false, liquid: false, hardness: 1.9, preferredTool: 'pickaxe', dropItem: 'prismarine_bricks', dropCount: 1, particleColor: '#4BA49B' },
   [BlockId.DARK_PRISMARINE]: { id: BlockId.DARK_PRISMARINE, name: 'Dark Prismarine', solid: true, transparent: false, liquid: false, hardness: 2.1, preferredTool: 'pickaxe', dropItem: 'dark_prismarine', dropCount: 1, particleColor: '#2E5953' },
+  [BlockId.FURNACE]: { id: BlockId.FURNACE, name: 'Furnace', solid: true, transparent: false, liquid: false, hardness: 2.4, preferredTool: 'pickaxe', dropItem: 'furnace', dropCount: 1, particleColor: '#6B7280' },
+  [BlockId.OAK_DOOR]: { id: BlockId.OAK_DOOR, name: 'Oak Door', solid: true, transparent: true, liquid: false, hardness: 1.5, preferredTool: 'axe', dropItem: 'oak_door', dropCount: 1, particleColor: '#A97843' },
+  [BlockId.OAK_SLAB]: { id: BlockId.OAK_SLAB, name: 'Oak Slab', solid: true, transparent: true, liquid: false, hardness: 1.3, preferredTool: 'axe', dropItem: 'oak_slab', dropCount: 1, particleColor: '#B98A52' },
+  [BlockId.OAK_STAIRS]: { id: BlockId.OAK_STAIRS, name: 'Oak Stairs', solid: true, transparent: true, liquid: false, hardness: 1.4, preferredTool: 'axe', dropItem: 'oak_stairs', dropCount: 1, particleColor: '#B98A52' },
+  [BlockId.OAK_FENCE]: { id: BlockId.OAK_FENCE, name: 'Oak Fence', solid: true, transparent: true, liquid: false, hardness: 1.3, preferredTool: 'axe', dropItem: 'oak_fence', dropCount: 1, particleColor: '#B98A52' },
+  [BlockId.OAK_TRAPDOOR]: { id: BlockId.OAK_TRAPDOOR, name: 'Oak Trapdoor', solid: true, transparent: true, liquid: false, hardness: 1.4, preferredTool: 'axe', dropItem: 'oak_trapdoor', dropCount: 1, particleColor: '#A97843' },
+  [BlockId.BOSS_ALTAR]: { id: BlockId.BOSS_ALTAR, name: 'Boss Altar', solid: true, transparent: false, liquid: false, hardness: 4.5, preferredTool: 'pickaxe', dropItem: 'boss_altar', dropCount: 1, particleColor: '#A855F7', emissive: true },
+  [BlockId.BREWING_STAND]: { id: BlockId.BREWING_STAND, name: 'Brewing Stand', solid: true, transparent: true, liquid: false, hardness: 1.6, preferredTool: 'pickaxe', dropItem: 'brewing_stand', dropCount: 1, particleColor: '#F59E0B', emissive: true },
+  [BlockId.RAIL]: { id: BlockId.RAIL, name: 'Iron Rail', solid: false, transparent: true, liquid: false, hardness: 0.7, preferredTool: 'pickaxe', dropItem: 'rail', dropCount: 1, particleColor: '#94A3B8' },
+  [BlockId.LEVER]: { id: BlockId.LEVER, name: 'Redstone Lever', solid: false, transparent: true, liquid: false, hardness: 0.5, preferredTool: 'none', dropItem: 'lever', dropCount: 1, particleColor: '#A16207' },
+  [BlockId.REDSTONE_LAMP]: { id: BlockId.REDSTONE_LAMP, name: 'Redstone Lamp', solid: true, transparent: false, liquid: false, hardness: 0.9, preferredTool: 'none', dropItem: 'redstone_lamp', dropCount: 1, particleColor: '#92400E' },
+  [BlockId.REDSTONE_LAMP_ON]: { id: BlockId.REDSTONE_LAMP_ON, name: 'Lit Redstone Lamp', solid: true, transparent: false, liquid: false, hardness: 0.9, preferredTool: 'none', dropItem: 'redstone_lamp', dropCount: 1, particleColor: '#FDE047', emissive: true },
+  [BlockId.PISTON]: { id: BlockId.PISTON, name: 'Piston', solid: true, transparent: false, liquid: false, hardness: 1.8, preferredTool: 'pickaxe', dropItem: 'piston', dropCount: 1, particleColor: '#9CA3AF' },
 };
 
 export const ITEM_DEFS: Record<ItemId, ItemDefinition> = {
@@ -2002,6 +2099,62 @@ export const ITEM_DEFS: Record<ItemId, ItemDefinition> = {
   chainmail_chestplate: { id: 'chainmail_chestplate', name: 'Chainmail Chestplate', category: 'armor', maxStack: 1, armorSlot: 'chestplate', armorPoints: 5, accentColor: '#9CA3AF', description: 'Flexible iron mail shirt (+5 Defense).' },
   chainmail_leggings: { id: 'chainmail_leggings', name: 'Chainmail Leggings', category: 'armor', maxStack: 1, armorSlot: 'leggings', armorPoints: 4, accentColor: '#9CA3AF', description: 'Woven chainmail leggings (+4 Defense).' },
   chainmail_boots: { id: 'chainmail_boots', name: 'Chainmail Boots', category: 'armor', maxStack: 1, armorSlot: 'boots', armorPoints: 1, accentColor: '#9CA3AF', description: 'Light riveted mail boots (+1 Defense).' },
+  // Iconic Weapons, Tools, Relics & Gear (with custom 3D models & crisp pixel icons)
+  bow: { id: 'bow', name: 'Longbow', category: 'tool', maxStack: 1, toolKind: 'sword', toolTier: 2, speedMultiplier: 5.0, modAttackDamage: 6, accentColor: '#9C6B3B', description: 'Curved wooden bow with taut silk string.' },
+  crossbow: { id: 'crossbow', name: 'Crossbow', category: 'tool', maxStack: 1, toolKind: 'sword', toolTier: 3, speedMultiplier: 6.0, modAttackDamage: 9, accentColor: '#7C5836', description: 'Heavy steel-armed repeating launcher (+9 DMG).' },
+  arrow: { id: 'arrow', name: 'Arrow', category: 'material', maxStack: 64, accentColor: '#CBD5E1', description: 'Flint-tipped fletched arrow.' },
+  shield: { id: 'shield', name: 'Iron Shield', category: 'tool', maxStack: 1, toolKind: 'none', toolTier: 3, modAttackDamage: 3, accentColor: '#94A3B8', description: 'Oak tower shield bound in iron plates.' },
+  spyglass: { id: 'spyglass', name: 'Spyglass', category: 'tool', maxStack: 1, toolKind: 'none', toolTier: 1, accentColor: '#F59E0B', description: 'Brass telescope with an amethyst lens.' },
+  fishing_rod: { id: 'fishing_rod', name: 'Fishing Rod', category: 'tool', maxStack: 1, toolKind: 'none', toolTier: 1, accentColor: '#A16207', description: 'Flexible rod rigged with string and hook.' },
+  mace: { id: 'mace', name: 'Heavy Mace', category: 'tool', maxStack: 1, toolKind: 'sword', toolTier: 5, speedMultiplier: 6.0, modAttackDamage: 14, accentColor: '#64748B', description: 'Crushing spiked steel war mace (+14 DMG).' },
+  spear: { id: 'spear', name: 'Iron Spear', category: 'tool', maxStack: 1, toolKind: 'sword', toolTier: 3, speedMultiplier: 8.5, modAttackDamage: 8, accentColor: '#CBD5E1', description: 'Long thrusting polearm (+8 DMG).' },
+  amethyst_staff: { id: 'amethyst_staff', name: 'Amethyst Staff', category: 'tool', maxStack: 1, toolKind: 'sword', toolTier: 5, speedMultiplier: 9.0, modAttackDamage: 11, modGlowing: true, accentColor: '#C084FC', description: 'Luminous crystal staff channeling resonance (+11 DMG).' },
+  totem_of_undying: { id: 'totem_of_undying', name: 'Totem of Undying', category: 'material', maxStack: 1, modGlowing: true, accentColor: '#FACC15', description: 'Sacred golden effigy with emerald eyes.' },
+  elytra: { id: 'elytra', name: 'Elytra Wings', category: 'armor', maxStack: 1, armorSlot: 'chestplate', armorPoints: 2, accentColor: '#64748B', description: 'Membranous gliding wings for sky travel.' },
+  ender_pearl: { id: 'ender_pearl', name: 'Ender Pearl', category: 'material', maxStack: 16, modGlowing: true, accentColor: '#14B8A6', description: 'Dark emerald orb humming with warp energy.' },
+  fire_charge: { id: 'fire_charge', name: 'Fire Charge', category: 'material', maxStack: 64, modGlowing: true, accentColor: '#F97316', description: 'Volatile blaze sphere glowing with magma.' },
+  compass: { id: 'compass', name: 'Compass', category: 'tool', maxStack: 1, toolKind: 'none', toolTier: 1, accentColor: '#EF4444', description: 'Iron dial pointing faithfully toward spawn.' },
+  clock: { id: 'clock', name: 'Gold Clock', category: 'tool', maxStack: 1, toolKind: 'none', toolTier: 1, accentColor: '#FACC15', description: 'Ornate sundial tracking day and night.' },
+  blaze_rod: { id: 'blaze_rod', name: 'Blaze Rod', category: 'material', maxStack: 64, modGlowing: true, accentColor: '#F59E0B', description: 'Molten golden rod dropped deep in the Nether.' },
+  blaze_powder: { id: 'blaze_powder', name: 'Blaze Powder', category: 'material', maxStack: 64, modGlowing: true, accentColor: '#FB923C', description: 'Fiery shimmering dust ground from a Blaze Rod.' },
+  enchanted_golden_apple: { id: 'enchanted_golden_apple', name: 'Enchanted Apple', category: 'food', maxStack: 64, modHunger: 10, modHealth: 20, modGlowing: true, accentColor: '#FDE047', description: 'Legendary gilded apple (+10 Hunger, Full HP).' },
+  netherite_sword: { id: 'netherite_sword', name: 'Netherite Sword', category: 'tool', maxStack: 1, toolKind: 'sword', toolTier: 6, speedMultiplier: 11.0, modAttackDamage: 13, accentColor: '#52484D', description: 'Supreme dark-alloy blade (+13 DMG).' },
+  netherite_pickaxe: { id: 'netherite_pickaxe', name: 'Netherite Pickaxe', category: 'tool', maxStack: 1, toolKind: 'pickaxe', toolTier: 6, speedMultiplier: 13.0, accentColor: '#52484D', description: 'Unmatched Netherite mining pickaxe.' },
+  netherite_axe: { id: 'netherite_axe', name: 'Netherite Axe', category: 'tool', maxStack: 1, toolKind: 'axe', toolTier: 6, speedMultiplier: 12.0, modAttackDamage: 12, accentColor: '#52484D', description: 'Devastating dark-alloy cleaver (+12 DMG).' },
+  netherite_shovel: { id: 'netherite_shovel', name: 'Netherite Shovel', category: 'tool', maxStack: 1, toolKind: 'shovel', toolTier: 6, speedMultiplier: 12.5, accentColor: '#52484D', description: 'Blazingly fast Netherite spade.' },
+  emerald_sword: { id: 'emerald_sword', name: 'Emerald Sword', category: 'tool', maxStack: 1, toolKind: 'sword', toolTier: 5, speedMultiplier: 9.5, modAttackDamage: 10, accentColor: '#22C55E', description: 'Gleaming cut-emerald blade (+10 DMG).' },
+  emerald_pickaxe: { id: 'emerald_pickaxe', name: 'Emerald Pickaxe', category: 'tool', maxStack: 1, toolKind: 'pickaxe', toolTier: 5, speedMultiplier: 10.5, accentColor: '#22C55E', description: 'Resilient royal emerald pickaxe.' },
+  amethyst_sword: { id: 'amethyst_sword', name: 'Amethyst Sword', category: 'tool', maxStack: 1, toolKind: 'sword', toolTier: 4, speedMultiplier: 10.0, modAttackDamage: 9, modGlowing: true, accentColor: '#A855F7', description: 'Crystal-ringing violet blade (+9 DMG).' },
+  // Interactive Stations, Building Variants, Boss Altar & Mob Drops
+  furnace: { id: 'furnace', name: 'Furnace', category: 'block', maxStack: 64, placeBlock: BlockId.FURNACE, accentColor: '#6B7280', description: 'Right-click to smelt ores, sand, logs, and meat with fuel.' },
+  oak_door: { id: 'oak_door', name: 'Oak Door', category: 'block', maxStack: 64, placeBlock: BlockId.OAK_DOOR, accentColor: '#A97843', description: 'Classic panelled wooden doorway block.' },
+  oak_slab: { id: 'oak_slab', name: 'Oak Slab', category: 'block', maxStack: 64, placeBlock: BlockId.OAK_SLAB, accentColor: '#B98A52', description: 'Half-height timber step and roof trim.' },
+  oak_stairs: { id: 'oak_stairs', name: 'Oak Stairs', category: 'block', maxStack: 64, placeBlock: BlockId.OAK_STAIRS, accentColor: '#B98A52', description: 'Stepped wooden stair block.' },
+  oak_fence: { id: 'oak_fence', name: 'Oak Fence', category: 'block', maxStack: 64, placeBlock: BlockId.OAK_FENCE, accentColor: '#B98A52', description: 'Timber fence post barrier.' },
+  oak_trapdoor: { id: 'oak_trapdoor', name: 'Oak Trapdoor', category: 'block', maxStack: 64, placeBlock: BlockId.OAK_TRAPDOOR, accentColor: '#A97843', description: 'Hinged wooden hatch block.' },
+  boss_altar: { id: 'boss_altar', name: 'Boss Altar', category: 'block', maxStack: 16, placeBlock: BlockId.BOSS_ALTAR, modGlowing: true, accentColor: '#A855F7', description: 'Right-click to summon the Dimension Guardian Boss!' },
+  charcoal: { id: 'charcoal', name: 'Charcoal', category: 'material', maxStack: 64, accentColor: '#374151', description: 'Smelted wood fuel for torches and furnaces.' },
+  raw_beef: { id: 'raw_beef', name: 'Raw Beef', category: 'food', maxStack: 64, modHunger: 2, modHealth: 1, accentColor: '#C84B4B', description: 'Smelt in a Furnace for Steak.' },
+  raw_porkchop: { id: 'raw_porkchop', name: 'Raw Porkchop', category: 'food', maxStack: 64, modHunger: 2, modHealth: 1, accentColor: '#E59292', description: 'Smelt in a Furnace for Cooked Porkchop.' },
+  cooked_porkchop: { id: 'cooked_porkchop', name: 'Cooked Porkchop', category: 'food', maxStack: 64, modHunger: 8, modHealth: 4, accentColor: '#C68A63', description: 'Savory cooked chop (+8 Hunger, +4 HP).' },
+  // Brewing, Rails, Redstone, Vehicles, Farming & Fishing
+  brewing_stand: { id: 'brewing_stand', name: 'Brewing Stand', category: 'block', maxStack: 16, placeBlock: BlockId.BREWING_STAND, accentColor: '#F59E0B', description: 'Right-click to brew Speed, Healing, Jump, Regen & Fire Resistance potions.' },
+  rail: { id: 'rail', name: 'Iron Rail', category: 'block', maxStack: 64, placeBlock: BlockId.RAIL, accentColor: '#94A3B8', description: 'Track for riding Minecarts smoothly across the world.' },
+  lever: { id: 'lever', name: 'Redstone Lever', category: 'block', maxStack: 64, placeBlock: BlockId.LEVER, accentColor: '#D97706', description: 'Right-click to toggle adjacent Redstone Lamps, Doors & Trapdoors!' },
+  redstone_lamp: { id: 'redstone_lamp', name: 'Redstone Lamp', category: 'block', maxStack: 64, placeBlock: BlockId.REDSTONE_LAMP, accentColor: '#FBBF24', description: 'Bright lantern powered by adjacent Levers.' },
+  piston: { id: 'piston', name: 'Piston', category: 'block', maxStack: 64, placeBlock: BlockId.PISTON, accentColor: '#9CA3AF', description: 'Mechanical redstone pusher block.' },
+  boat: { id: 'boat', name: 'Oak Boat', category: 'tool', maxStack: 1, accentColor: '#A97843', description: 'Right-click to launch & sail fast across oceans!' },
+  minecart: { id: 'minecart', name: 'Minecart', category: 'tool', maxStack: 1, accentColor: '#64748B', description: 'Right-click on Rails to ride at high speed!' },
+  wooden_hoe: { id: 'wooden_hoe', name: 'Wooden Hoe', category: 'tool', maxStack: 1, toolKind: 'shovel', toolTier: 1, speedMultiplier: 3.0, accentColor: '#B98A52', description: 'Right-click grass or dirt to till Farmland for crops.' },
+  wheat_seeds: { id: 'wheat_seeds', name: 'Wheat Seeds', category: 'material', maxStack: 64, accentColor: '#84CC16', description: 'Right-click Farmland to plant growing Wheat.' },
+  raw_fish: { id: 'raw_fish', name: 'Raw Fish', category: 'food', maxStack: 64, modHunger: 2, modHealth: 1, accentColor: '#38BDF8', description: 'Caught with a Fishing Rod. Right-click a Cat to tame it!' },
+  cooked_fish: { id: 'cooked_fish', name: 'Cooked Fish', category: 'food', maxStack: 64, modHunger: 6, modHealth: 4, accentColor: '#F59E0B', description: 'Crispy grilled fish (+6 Hunger, +4 HP).' },
+  glass_bottle: { id: 'glass_bottle', name: 'Glass Bottle', category: 'material', maxStack: 64, accentColor: '#BAE6FD', description: 'Empty bottle used for brewing potions.' },
+  potion_speed: { id: 'potion_speed', name: 'Potion of Speed', category: 'food', maxStack: 4, modGlowing: true, accentColor: '#38BDF8', description: 'Grants Swiftness (+55% speed) for 45s.' },
+  potion_healing: { id: 'potion_healing', name: 'Potion of Healing', category: 'food', maxStack: 4, modGlowing: true, accentColor: '#F43F5E', description: 'Instantly restores +10 Hearts & Hunger!' },
+  potion_fire_res: { id: 'potion_fire_res', name: 'Fire Resistance', category: 'food', maxStack: 4, modGlowing: true, accentColor: '#FB923C', description: 'Protects from fire & blaze attacks for 60s.' },
+  potion_jump: { id: 'potion_jump', name: 'Potion of Leaping', category: 'food', maxStack: 4, modGlowing: true, accentColor: '#4ADE80', description: 'Boosts jump height significantly for 45s.' },
+  potion_regen: { id: 'potion_regen', name: 'Regeneration', category: 'food', maxStack: 4, modGlowing: true, accentColor: '#EC4899', description: 'Steadily regenerates health for 30s.' },
 };
 
 export const ALL_ITEM_IDS = Object.keys(ITEM_DEFS) as ItemId[];
@@ -2442,6 +2595,47 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'chainmail_helmet_craft', name: 'Chainmail Helmet', output: { itemId: 'chainmail_helmet', count: 1 }, shapeless: false, requiresTable: true, pattern: ['iron_bars','iron_bars','iron_bars','iron_bars',null,'iron_bars',null,null,null], hint: 'Table: 5 Iron Bars' },
   { id: 'chainmail_leggings_craft', name: 'Chainmail Leggings', output: { itemId: 'chainmail_leggings', count: 1 }, shapeless: false, requiresTable: true, pattern: ['iron_bars','iron_bars','iron_bars','iron_bars',null,'iron_bars','iron_bars',null,'iron_bars'], hint: 'Table: 7 Iron Bars' },
   { id: 'chainmail_boots_craft', name: 'Chainmail Boots', output: { itemId: 'chainmail_boots', count: 1 }, shapeless: false, requiresTable: true, pattern: ['iron_bars',null,'iron_bars','iron_bars',null,'iron_bars',null,null,null], hint: 'Table: 4 Iron Bars' },
+  // Iconic Weapons, Tools, Relics & Gear Recipes
+  { id: 'bow_craft', name: 'Longbow', output: { itemId: 'bow', count: 1 }, shapeless: false, requiresTable: true, pattern: [null,'stick','string','stick',null,'string',null,'stick','string'], hint: 'Table: 3 Sticks + 3 String' },
+  { id: 'crossbow_craft', name: 'Crossbow', output: { itemId: 'crossbow', count: 1 }, shapeless: false, requiresTable: true, pattern: ['stick','iron_ingot','stick','string','stick','string',null,'stick',null], hint: 'Table: 4 Sticks + 2 String + 1 Iron' },
+  { id: 'arrow_craft', name: 'Arrow (x4)', output: { itemId: 'arrow', count: 4 }, shapeless: false, requiresTable: true, pattern: [null,'flint',null,null,'stick',null,null,'white_wool',null], hint: 'Table: Flint + Stick + Wool' },
+  { id: 'shield_craft', name: 'Iron Shield', output: { itemId: 'shield', count: 1 }, shapeless: false, requiresTable: true, pattern: ['oak_planks','iron_ingot','oak_planks','oak_planks','oak_planks','oak_planks',null,'oak_planks',null], hint: 'Table: 6 Planks + 1 Iron Ingot' },
+  { id: 'spyglass_craft', name: 'Spyglass', output: { itemId: 'spyglass', count: 1 }, shapeless: false, requiresTable: true, pattern: [null,'amethyst_shard',null,null,'gold_ingot',null,null,'gold_ingot',null], hint: 'Table: Amethyst + 2 Gold' },
+  { id: 'fishing_rod_craft', name: 'Fishing Rod', output: { itemId: 'fishing_rod', count: 1 }, shapeless: false, requiresTable: true, pattern: [null,null,'stick',null,'stick','string','stick',null,'string'], hint: 'Table: 3 Sticks + 2 String' },
+  { id: 'mace_craft', name: 'Heavy Mace', output: { itemId: 'mace', count: 1 }, shapeless: false, requiresTable: true, pattern: [null,'iron_block',null,null,'blaze_rod',null,null,'iron_ingot',null], hint: 'Table: Iron Block + Blaze Rod + Iron' },
+  { id: 'spear_craft', name: 'Iron Spear', output: { itemId: 'spear', count: 1 }, shapeless: false, requiresTable: true, pattern: [null,null,'iron_ingot',null,'stick',null,'stick',null,null], hint: 'Table: 2 Sticks + 1 Iron Ingot' },
+  { id: 'amethyst_staff_craft', name: 'Amethyst Staff', output: { itemId: 'amethyst_staff', count: 1 }, shapeless: false, requiresTable: true, pattern: [null,'amethyst_shard',null,null,'gold_ingot',null,null,'stick',null], hint: 'Table: Amethyst + Gold + Stick' },
+  { id: 'compass_craft', name: 'Compass', output: { itemId: 'compass', count: 1 }, shapeless: false, requiresTable: true, pattern: [null,'iron_ingot',null,'iron_ingot','gold_ingot','iron_ingot',null,'iron_ingot',null], hint: 'Table: 4 Iron + 1 Gold' },
+  { id: 'clock_craft', name: 'Gold Clock', output: { itemId: 'clock', count: 1 }, shapeless: false, requiresTable: true, pattern: [null,'gold_ingot',null,'gold_ingot','diamond','gold_ingot',null,'gold_ingot',null], hint: 'Table: 4 Gold + 1 Diamond' },
+  { id: 'blaze_powder_craft', name: 'Blaze Powder (x2)', output: { itemId: 'blaze_powder', count: 2 }, shapeless: true, requiresTable: false, pattern: ['blaze_rod'], hint: '1 Blaze Rod' },
+  { id: 'fire_charge_craft', name: 'Fire Charge (x3)', output: { itemId: 'fire_charge', count: 3 }, shapeless: true, requiresTable: false, pattern: ['blaze_powder','coal','flint'], hint: 'Blaze Powder + Coal + Flint' },
+  { id: 'enchanted_golden_apple_craft', name: 'Enchanted Apple', output: { itemId: 'enchanted_golden_apple', count: 1 }, shapeless: false, requiresTable: true, pattern: ['gold_block','gold_block','gold_block','gold_block','apple','gold_block','gold_block','gold_block','gold_block'], hint: 'Table: 8 Gold Blocks + 1 Apple' },
+  { id: 'netherite_sword_craft', name: 'Netherite Sword', output: { itemId: 'netherite_sword', count: 1 }, shapeless: true, requiresTable: true, pattern: ['diamond_sword','netherite_ingot'], hint: 'Diamond Sword + Netherite Ingot' },
+  { id: 'netherite_pickaxe_craft', name: 'Netherite Pickaxe', output: { itemId: 'netherite_pickaxe', count: 1 }, shapeless: true, requiresTable: true, pattern: ['diamond_pickaxe','netherite_ingot'], hint: 'Diamond Pickaxe + Netherite Ingot' },
+  { id: 'netherite_axe_craft', name: 'Netherite Axe', output: { itemId: 'netherite_axe', count: 1 }, shapeless: true, requiresTable: true, pattern: ['diamond_axe','netherite_ingot'], hint: 'Diamond Axe + Netherite Ingot' },
+  { id: 'netherite_shovel_craft', name: 'Netherite Shovel', output: { itemId: 'netherite_shovel', count: 1 }, shapeless: true, requiresTable: true, pattern: ['diamond_shovel','netherite_ingot'], hint: 'Diamond Shovel + Netherite Ingot' },
+  { id: 'emerald_sword_craft', name: 'Emerald Sword', output: { itemId: 'emerald_sword', count: 1 }, shapeless: false, requiresTable: true, pattern: [null,'emerald',null,null,'emerald',null,null,'stick',null], hint: 'Table: 2 Emeralds + 1 Stick' },
+  { id: 'emerald_pickaxe_craft', name: 'Emerald Pickaxe', output: { itemId: 'emerald_pickaxe', count: 1 }, shapeless: false, requiresTable: true, pattern: ['emerald','emerald','emerald',null,'stick',null,null,'stick',null], hint: 'Table: 3 Emeralds + 2 Sticks' },
+  { id: 'amethyst_sword_craft', name: 'Amethyst Sword', output: { itemId: 'amethyst_sword', count: 1 }, shapeless: false, requiresTable: true, pattern: [null,'amethyst_shard',null,null,'amethyst_shard',null,null,'stick',null], hint: 'Table: 2 Amethyst Shards + 1 Stick' },
+  // Interactive Stations, Building Variants & Boss Altar Recipes
+  { id: 'furnace_craft', name: 'Furnace', output: { itemId: 'furnace', count: 1 }, shapeless: false, requiresTable: true, pattern: ['cobblestone','cobblestone','cobblestone','cobblestone',null,'cobblestone','cobblestone','cobblestone','cobblestone'], hint: 'Table: 8 Cobblestone ring' },
+  { id: 'oak_door_craft', name: 'Oak Door (x3)', output: { itemId: 'oak_door', count: 3 }, shapeless: false, requiresTable: true, pattern: ['oak_planks','oak_planks',null,'oak_planks','oak_planks',null,'oak_planks','oak_planks',null], hint: 'Table: 6 Oak Planks' },
+  { id: 'oak_slab_craft', name: 'Oak Slab (x6)', output: { itemId: 'oak_slab', count: 6 }, shapeless: false, requiresTable: true, pattern: ['oak_planks','oak_planks','oak_planks',null,null,null,null,null,null], hint: 'Table: 3 Oak Planks' },
+  { id: 'oak_stairs_craft', name: 'Oak Stairs (x4)', output: { itemId: 'oak_stairs', count: 4 }, shapeless: false, requiresTable: true, pattern: ['oak_planks',null,null,'oak_planks','oak_planks',null,'oak_planks','oak_planks','oak_planks'], hint: 'Table: 6 Oak Planks in L' },
+  { id: 'oak_fence_craft', name: 'Oak Fence (x3)', output: { itemId: 'oak_fence', count: 3 }, shapeless: false, requiresTable: true, pattern: [null,null,null,'oak_planks','stick','oak_planks','oak_planks','stick','oak_planks'], hint: 'Table: 4 Planks + 2 Sticks' },
+  { id: 'oak_trapdoor_craft', name: 'Oak Trapdoor (x2)', output: { itemId: 'oak_trapdoor', count: 2 }, shapeless: false, requiresTable: true, pattern: [null,null,null,'oak_planks','oak_planks','oak_planks','oak_planks','oak_planks','oak_planks'], hint: 'Table: 6 Oak Planks' },
+  { id: 'boss_altar_craft', name: 'Boss Altar', output: { itemId: 'boss_altar', count: 1 }, shapeless: false, requiresTable: true, pattern: ['obsidian','netherite_ingot','obsidian','diamond','amethyst_block','diamond','obsidian','gold_block','obsidian'], hint: 'Table: Obsidian, Diamond, Amethyst & Netherite' },
+  // Brewing, Rails, Redstone, Vehicles & Farming Recipes
+  { id: 'brewing_stand_craft', name: 'Brewing Stand', output: { itemId: 'brewing_stand', count: 1 }, shapeless: false, requiresTable: true, pattern: [null,'blaze_rod',null,'cobblestone','cobblestone','cobblestone',null,null,null], hint: 'Table: Blaze Rod + 3 Cobblestone' },
+  { id: 'rail_craft', name: 'Iron Rail (x8)', output: { itemId: 'rail', count: 8 }, shapeless: false, requiresTable: true, pattern: ['iron_ingot',null,'iron_ingot','iron_ingot','stick','iron_ingot','iron_ingot',null,'iron_ingot'], hint: 'Table: 6 Iron + 1 Stick' },
+  { id: 'lever_craft', name: 'Redstone Lever', output: { itemId: 'lever', count: 1 }, shapeless: true, requiresTable: false, pattern: ['stick', 'cobblestone'], hint: 'Stick + Cobblestone' },
+  { id: 'redstone_lamp_craft', name: 'Redstone Lamp', output: { itemId: 'redstone_lamp', count: 1 }, shapeless: true, requiresTable: false, pattern: ['glowstone', 'redstone'], hint: 'Glowstone + Redstone' },
+  { id: 'piston_craft', name: 'Piston', output: { itemId: 'piston', count: 1 }, shapeless: false, requiresTable: true, pattern: ['oak_planks','oak_planks','oak_planks','cobblestone','iron_ingot','cobblestone','cobblestone','redstone','cobblestone'], hint: 'Table: Planks, Cobble, Iron & Redstone' },
+  { id: 'boat_craft', name: 'Oak Boat', output: { itemId: 'boat', count: 1 }, shapeless: false, requiresTable: true, pattern: ['oak_planks',null,'oak_planks','oak_planks','oak_planks','oak_planks',null,null,null], hint: 'Table: 5 Oak Planks' },
+  { id: 'minecart_craft', name: 'Minecart', output: { itemId: 'minecart', count: 1 }, shapeless: false, requiresTable: true, pattern: ['iron_ingot',null,'iron_ingot','iron_ingot','iron_ingot','iron_ingot',null,null,null], hint: 'Table: 5 Iron Ingots' },
+  { id: 'wooden_hoe_craft', name: 'Wooden Hoe', output: { itemId: 'wooden_hoe', count: 1 }, shapeless: false, requiresTable: true, pattern: ['oak_planks','oak_planks',null,null,'stick',null,null,'stick',null], hint: 'Table: 2 Planks + 2 Sticks' },
+  { id: 'glass_bottle_craft', name: 'Glass Bottle (x3)', output: { itemId: 'glass_bottle', count: 3 }, shapeless: false, requiresTable: true, pattern: ['glass',null,'glass',null,'glass',null,null,null,null], hint: 'Table: 3 Glass' },
+  { id: 'wheat_seeds_craft', name: 'Wheat Seeds (x2)', output: { itemId: 'wheat_seeds', count: 2 }, shapeless: true, requiresTable: false, pattern: ['wheat'], hint: '1 Wheat' },
 ];
 
 export const SHELTER_BLOCK_IDS = new Set<BlockId>([
@@ -2506,4 +2700,15 @@ export const SHELTER_BLOCK_IDS = new Set<BlockId>([
   BlockId.CHISELED_QUARTZ,
   BlockId.PRISMARINE_BRICKS,
   BlockId.DARK_PRISMARINE,
+  BlockId.FURNACE,
+  BlockId.OAK_DOOR,
+  BlockId.OAK_SLAB,
+  BlockId.OAK_STAIRS,
+  BlockId.OAK_FENCE,
+  BlockId.OAK_TRAPDOOR,
+  BlockId.BOSS_ALTAR,
+  BlockId.BREWING_STAND,
+  BlockId.REDSTONE_LAMP,
+  BlockId.REDSTONE_LAMP_ON,
+  BlockId.PISTON,
 ]);

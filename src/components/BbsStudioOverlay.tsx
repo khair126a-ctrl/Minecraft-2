@@ -39,6 +39,8 @@ import {
   Users,
   Video,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   BBS_BONE_LIST,
@@ -240,6 +242,287 @@ function AspectGuideOverlay({ guide }: { guide: BbsAspectGuide }) {
     </div>
   );
 }
+
+interface ZoomableKfMarker {
+  id: string;
+  time: number;
+  title: string;
+  active: boolean;
+  onClick: () => void;
+}
+
+const ZoomableKfTrack: React.FC<{
+  duration: number;
+  playhead: number;
+  accentHex: string;
+  markers: ZoomableKfMarker[];
+  onSeek: (t: number) => void;
+}> = ({ duration, playhead, accentHex, markers, onSeek }) => {
+  const safeDur = Math.max(0.5, duration);
+  const [zoom, setZoom] = useState(1);
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const pinchRef = useRef<{ active: boolean; startDist: number; startZoom: number }>({
+    active: false,
+    startDist: 1,
+    startZoom: 1,
+  });
+
+  const maxZoom = Math.min(32, Math.max(12, Math.ceil(safeDur * 2)));
+
+  const clampZ = (z: number) =>
+    Math.round(Math.max(1, Math.min(maxZoom, z)) * 100) / 100;
+
+  const setZoomWithFocal = (nextZ: number, focalRatio?: number) => {
+    const scroller = scrollerRef.current;
+    const clamped = clampZ(nextZ);
+    if (scroller && scroller.clientWidth > 0) {
+      const ratio =
+        focalRatio ??
+        (scroller.scrollWidth > 0
+          ? (scroller.scrollLeft + scroller.clientWidth * 0.5) / scroller.scrollWidth
+          : 0);
+      setZoom(clamped);
+      window.requestAnimationFrame(() => {
+        if (!scrollerRef.current) return;
+        const newW = scrollerRef.current.clientWidth * clamped;
+        scrollerRef.current.scrollLeft = Math.max(
+          0,
+          ratio * newW - scrollerRef.current.clientWidth * 0.5
+        );
+      });
+    } else {
+      setZoom(clamped);
+    }
+  };
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchRef.current = {
+        active: true,
+        startDist: Math.max(12, Math.hypot(dx, dy)),
+        startZoom: zoom,
+      };
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2 && pinchRef.current.active) {
+      e.preventDefault();
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.max(12, Math.hypot(dx, dy));
+      const scale = dist / pinchRef.current.startDist;
+      const scroller = scrollerRef.current;
+      let focalRatio = 0.5;
+      if (scroller && scroller.scrollWidth > 0) {
+        const midX = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
+        const rect = scroller.getBoundingClientRect();
+        focalRatio = (scroller.scrollLeft + (midX - rect.left)) / scroller.scrollWidth;
+      }
+      setZoomWithFocal(pinchRef.current.startZoom * scale, focalRatio);
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length < 2) {
+      pinchRef.current.active = false;
+    }
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.22 : 0.82;
+      const scroller = scrollerRef.current;
+      let focalRatio = 0.5;
+      if (scroller && scroller.scrollWidth > 0) {
+        const rect = scroller.getBoundingClientRect();
+        focalRatio = (scroller.scrollLeft + (e.clientX - rect.left)) / scroller.scrollWidth;
+      }
+      setZoomWithFocal(zoom * factor, focalRatio);
+    }
+  };
+
+  const pxPerSec = (zoom * 360) / safeDur;
+  const tickStep =
+    pxPerSec >= 180 ? 0.1 : pxPerSec >= 90 ? 0.2 : pxPerSec >= 40 ? 0.5 : pxPerSec >= 18 ? 1.0 : 2.0;
+  const ticks: Array<{ t: number; major: boolean }> = [];
+  const count = Math.min(260, Math.floor(safeDur / tickStep));
+  for (let i = 0; i <= count; i++) {
+    const t = Math.round(i * tickStep * 100) / 100;
+    if (t > safeDur + 0.001) break;
+    const major =
+      Math.abs(t - Math.round(t)) < 0.01 ||
+      (tickStep >= 0.5 && Math.abs(t * 2 - Math.round(t * 2)) < 0.01);
+    ticks.push({ t, major });
+  }
+
+  const nudge = (delta: number) => {
+    const next = Math.max(0, Math.min(safeDur, Math.round((playhead + delta) * 100) / 100));
+    onSeek(next);
+  };
+
+  return (
+    <div className="space-y-1">
+      {/* Compact zoom + 0.1s precision bar */}
+      <div className="flex flex-wrap items-center justify-between gap-1.5 text-[9px] font-mono text-[#8B95A5]">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => nudge(-0.1)}
+            className="px-1.5 py-0.5 rounded bg-[#1A1F29] border border-[#343A46] text-[#D7DDE6] hover:text-white cursor-pointer"
+            title="Step -0.1s"
+          >
+            -0.1
+          </button>
+          <button
+            type="button"
+            onClick={() => nudge(0.1)}
+            className="px-1.5 py-0.5 rounded bg-[#1A1F29] border border-[#343A46] text-[#D7DDE6] hover:text-white cursor-pointer"
+            title="Step +0.1s"
+          >
+            +0.1
+          </button>
+          <span style={{ color: accentHex }} className="font-bold ml-1">
+            {playhead.toFixed(2)}s
+          </span>
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setZoomWithFocal(zoom / 1.4)}
+            className="p-0.5 rounded bg-[#1A1F29] border border-[#343A46] text-[#B8C0CC] hover:text-white cursor-pointer"
+            title="Zoom out timeline"
+          >
+            <ZoomOut className="w-3 h-3" />
+          </button>
+          <input
+            type="range"
+            min={1}
+            max={maxZoom}
+            step={0.1}
+            value={zoom}
+            onChange={(e) => setZoomWithFocal(Number(e.target.value))}
+            className="w-16 sm:w-20 cursor-pointer accent-[#56D8FF]"
+            aria-label="Timeline zoom"
+          />
+          <button
+            type="button"
+            onClick={() => setZoomWithFocal(zoom * 1.4)}
+            className="p-0.5 rounded bg-[#1A1F29] border border-[#343A46] text-[#B8C0CC] hover:text-white cursor-pointer"
+            title="Zoom in timeline"
+          >
+            <ZoomIn className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoomWithFocal(1, 0)}
+            className="px-1 py-0.5 rounded bg-[#1A1F29] border border-[#343A46] text-[#B8C0CC] hover:text-white cursor-pointer"
+            title="Reset zoom (or pinch with 2 fingers)"
+          >
+            {zoom.toFixed(1)}×
+          </button>
+        </div>
+      </div>
+
+      {/* Scrollable, pinch-zoomable sub-second ruler + scrubber track */}
+      <div
+        ref={scrollerRef}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
+        onWheel={handleWheel}
+        className="overflow-x-auto touch-pan-x pb-0.5"
+      >
+        <div style={{ width: `${zoom * 100}%`, minWidth: '100%' }} className="relative px-1">
+          {/* Sub-second ruler ticks (0.1s when zoomed in) */}
+          <div className="relative h-4 select-none border-b border-[#252D3B]">
+            {ticks.map(({ t, major }) => {
+              const pct = (t / safeDur) * 100;
+              return (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => onSeek(t)}
+                  style={{ left: `${pct}%` }}
+                  className="absolute bottom-0 -translate-x-1/2 flex flex-col items-center cursor-pointer group"
+                  title={`Jump to ${t.toFixed(1)}s`}
+                >
+                  <span
+                    className={`text-[8px] font-mono leading-none mb-0.5 whitespace-nowrap ${
+                      major
+                        ? 'text-[#B8C0CC] group-hover:text-white'
+                        : 'text-[#687488] group-hover:text-[#D7DDE6]'
+                    }`}
+                  >
+                    {t.toFixed(tickStep < 1 ? 1 : 0)}
+                  </span>
+                  <span
+                    className={`w-px ${major ? 'h-1.5 bg-[#55637A]' : 'h-1 bg-[#2F394B]'}`}
+                  />
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Scrubber Track & Keyframe Diamonds */}
+          <div className="relative h-7 flex items-center">
+            <div className="absolute inset-x-0 h-2 bg-[#0E1116] rounded-full border border-[#343E50]" />
+            <div
+              className="absolute left-0 h-2 rounded-full pointer-events-none"
+              style={{
+                width: `${Math.min(100, Math.max(0, (playhead / safeDur) * 100))}%`,
+                backgroundColor: `${accentHex}40`,
+              }}
+            />
+            {ticks.map(({ t, major }) => (
+              <div
+                key={`g-${t}`}
+                style={{ left: `${(t / safeDur) * 100}%` }}
+                className={`absolute top-1 bottom-1 w-px pointer-events-none ${
+                  major ? 'bg-[#354155]' : 'bg-[#202735]'
+                }`}
+              />
+            ))}
+            {markers.map((m) => {
+              const pct = (m.time / safeDur) * 100;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={m.onClick}
+                  style={{
+                    left: `${Math.min(100, Math.max(0, pct))}%`,
+                    backgroundColor: m.active ? '#F2B138' : accentHex,
+                  }}
+                  className={`absolute -translate-x-1/2 w-3 h-3 rotate-45 cursor-pointer border transition-transform z-10 ${
+                    m.active
+                      ? 'border-white scale-115 shadow'
+                      : 'border-[#121418] hover:scale-110'
+                  }`}
+                  title={m.title}
+                />
+              );
+            })}
+            <input
+              type="range"
+              min={0}
+              max={safeDur}
+              step={0.01}
+              value={playhead}
+              onChange={(e) => onSeek(Number(e.target.value))}
+              className="relative w-full cursor-pointer z-20 opacity-85"
+              style={{ accentColor: accentHex }}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
   bbs,
@@ -2158,43 +2441,19 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                           </div>
                         </div>
 
-                        <div className="relative h-6 flex items-center px-0.5">
-                          <div className="absolute inset-x-0 h-2 bg-[#232A36] rounded-full border border-[#343E50]" />
-                          {[0.25, 0.5, 0.75].map((mark) => (
-                            <div
-                              key={mark}
-                              style={{ left: `${mark * 100}%` }}
-                              className="absolute top-1 bottom-1 w-px bg-[#3C4658] pointer-events-none"
-                            />
-                          ))}
-                          {selectedProp.keyframes.map((kf, idx) => {
-                            const pct = (kf.time / Math.max(0.1, project.duration)) * 100;
-                            const near = Math.abs(kf.time - bbs.playhead) < 0.08;
-                            return (
-                              <button
-                                key={kf.id}
-                                type="button"
-                                onClick={() => actions.onSetPlayhead(kf.time)}
-                                style={{ left: `${Math.min(100, Math.max(0, pct))}%` }}
-                                className={`absolute -translate-x-1/2 w-3 h-3 rotate-45 cursor-pointer border transition-transform z-10 ${
-                                  near
-                                    ? 'bg-[#F2B138] border-white scale-115'
-                                    : 'bg-[#56D8FF] border-[#121418] hover:scale-110'
-                                }`}
-                                title={`KF #${idx + 1} · ${kf.time.toFixed(2)}s`}
-                              />
-                            );
-                          })}
-                          <input
-                            type="range"
-                            min={0}
-                            max={project.duration}
-                            step={0.05}
-                            value={bbs.playhead}
-                            onChange={(e) => actions.onSetPlayhead(Number(e.target.value))}
-                            className="relative w-full accent-[#56D8FF] cursor-pointer z-20 opacity-85"
-                          />
-                        </div>
+                        <ZoomableKfTrack
+                          duration={project.duration}
+                          playhead={bbs.playhead}
+                          accentHex="#56D8FF"
+                          onSeek={(t) => actions.onSetPlayhead(t)}
+                          markers={selectedProp.keyframes.map((kf, idx) => ({
+                            id: kf.id,
+                            time: kf.time,
+                            title: `KF #${idx + 1} · ${kf.time.toFixed(2)}s`,
+                            active: Math.abs(kf.time - bbs.playhead) < 0.08,
+                            onClick: () => actions.onSetPlayhead(kf.time),
+                          }))}
+                        />
 
                         {selectedProp.keyframes.length > 0 && (
                           <div className="flex flex-wrap gap-1 pt-0.5 max-h-14 overflow-y-auto">
@@ -2678,36 +2937,19 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                           </div>
                         </div>
 
-                        <div className="relative h-6 flex items-center">
-                          <div className="absolute inset-x-0 h-1.5 bg-[#2A3240] rounded-full" />
-                          {selectedActor.poseKeyframes.map((pkf) => {
-                            const pct = (pkf.time / Math.max(0.1, project.duration)) * 100;
-                            const isAt = Math.abs(pkf.time - bbs.playhead) < 0.09;
-                            return (
-                              <button
-                                key={pkf.id}
-                                type="button"
-                                onClick={() => actions.onSetPlayhead(pkf.time)}
-                                style={{ left: `${Math.min(100, Math.max(0, pct))}%` }}
-                                className={`absolute -translate-x-1/2 w-3 h-3 rotate-45 cursor-pointer border z-10 ${
-                                  isAt
-                                    ? 'bg-[#56D8FF] border-white scale-110'
-                                    : 'bg-[#F2B138] border-[#121418]'
-                                }`}
-                                title={`Pose KF at ${pkf.time.toFixed(2)}s`}
-                              />
-                            );
-                          })}
-                          <input
-                            type="range"
-                            min={0}
-                            max={project.duration}
-                            step={0.05}
-                            value={bbs.playhead}
-                            onChange={(e) => actions.onSetPlayhead(Number(e.target.value))}
-                            className="relative w-full accent-[#F2B138] cursor-pointer z-20 opacity-85"
-                          />
-                        </div>
+                        <ZoomableKfTrack
+                          duration={project.duration}
+                          playhead={bbs.playhead}
+                          accentHex="#F2B138"
+                          onSeek={(t) => actions.onSetPlayhead(t)}
+                          markers={selectedActor.poseKeyframes.map((pkf) => ({
+                            id: pkf.id,
+                            time: pkf.time,
+                            title: `Pose KF at ${pkf.time.toFixed(2)}s`,
+                            active: Math.abs(pkf.time - bbs.playhead) < 0.09,
+                            onClick: () => actions.onSetPlayhead(pkf.time),
+                          }))}
+                        />
 
                         {selectedActor.poseKeyframes.length > 0 && (
                           <div className="flex flex-wrap gap-1.5 max-h-14 overflow-y-auto">
@@ -2813,57 +3055,19 @@ export const BbsStudioOverlay: React.FC<BbsStudioOverlayProps> = ({
                     </div>
                   </div>
 
-                  {/* Ruler Ticks */}
-                  <div className="relative h-3 flex justify-between px-0.5 text-[9px] font-mono text-[#768296]">
-                    {[0, 0.25, 0.5, 0.75, 1].map((mark) => (
-                      <span key={mark}>{(project.duration * mark).toFixed(1)}s</span>
-                    ))}
-                  </div>
-
-                  {/* Scrubber Track with Diamond Pins */}
-                  <div className="relative h-7 flex items-center px-0.5">
-                    <div className="absolute inset-x-0 h-2.5 bg-[#0E1116] rounded-full border border-[#343E50]" />
-                    <div
-                      className="absolute left-0 h-2.5 rounded-full bg-[#56D8FF]/25 pointer-events-none"
-                      style={{
-                        width: `${Math.min(100, Math.max(0, (bbs.playhead / Math.max(0.1, project.duration)) * 100))}%`,
-                      }}
-                    />
-                    {[0.25, 0.5, 0.75].map((mark) => (
-                      <div
-                        key={mark}
-                        style={{ left: `${mark * 100}%` }}
-                        className="absolute top-1 bottom-1 w-px bg-[#2F394B] pointer-events-none"
-                      />
-                    ))}
-                    {project.cameraKeyframes.map((kf, idx) => {
-                      const pct = (kf.time / Math.max(0.1, project.duration)) * 100;
-                      const sel = kf.id === bbs.selectedKeyframeId;
-                      return (
-                        <button
-                          key={kf.id}
-                          type="button"
-                          onClick={() => actions.onSelectKeyframe(kf.id)}
-                          style={{ left: `${Math.min(100, Math.max(0, pct))}%` }}
-                          className={`absolute -translate-x-1/2 w-3.5 h-3.5 rotate-45 cursor-pointer border-2 transition-transform z-10 ${
-                            sel
-                              ? 'bg-[#56D8FF] border-white scale-115 shadow'
-                              : 'bg-[#F2B138] border-[#121418] hover:scale-110'
-                          }`}
-                          title={`KF #${idx + 1} · ${kf.time.toFixed(1)}s`}
-                        />
-                      );
-                    })}
-                    <input
-                      type="range"
-                      min={0}
-                      max={project.duration}
-                      step={0.05}
-                      value={bbs.playhead}
-                      onChange={(e) => actions.onSetPlayhead(Number(e.target.value))}
-                      className="relative w-full accent-[#56D8FF] cursor-pointer z-20 opacity-85"
-                    />
-                  </div>
+                  <ZoomableKfTrack
+                    duration={project.duration}
+                    playhead={bbs.playhead}
+                    accentHex="#56D8FF"
+                    onSeek={(t) => actions.onSetPlayhead(t)}
+                    markers={project.cameraKeyframes.map((kf, idx) => ({
+                      id: kf.id,
+                      time: kf.time,
+                      title: `KF #${idx + 1} · ${kf.time.toFixed(2)}s`,
+                      active: kf.id === bbs.selectedKeyframeId,
+                      onClick: () => actions.onSelectKeyframe(kf.id),
+                    }))}
+                  />
                 </div>
 
                 {/* Compact 3-Column Inspector Grid */}

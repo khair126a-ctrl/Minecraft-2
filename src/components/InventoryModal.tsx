@@ -1,6 +1,12 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { BookOpen, Sparkles, X } from 'lucide-react';
-import { getRegisteredModItemIds, MOD_RARITY_META, syncEnabledModsIntoGame } from '../game/modStorage';
+import {
+  getEnabledModRecipes,
+  getRegisteredModItemIds,
+  MOD_RARITY_META,
+  resolveModItemRef,
+  syncEnabledModsIntoGame,
+} from '../game/modStorage';
 import {
   getItemIconDataUrl,
   getTextureRevision,
@@ -62,6 +68,7 @@ interface InventoryModalProps {
   ) => void;
   onTakeCraftOutput: () => void;
   onQuickCraft: (recipeIndex: number) => void;
+  onCraftModRecipe?: (inputIds: ItemId[], outputId: ItemId, outputCount: number) => void;
   onGiveItem?: (itemId: ItemId, count?: number) => void;
   onClose: () => void;
 }
@@ -76,6 +83,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   onSlotClick,
   onTakeCraftOutput,
   onQuickCraft,
+  onCraftModRecipe,
   onGiveItem,
   onClose,
 }) => {
@@ -185,6 +193,37 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                       </div>
                       <div className="font-mono text-[9px] text-[#333] truncate">
                         {recipe.hint}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+              {getEnabledModRecipes().map((mr) => {
+                const outId = resolveModItemRef(mr.outputRef);
+                if (!outId) return null;
+                const inputs = (mr.grid ?? [])
+                  .map((r) => resolveModItemRef(r))
+                  .filter((id): id is ItemId => Boolean(id));
+                const icon = getItemIconDataUrl(outId);
+                return (
+                  <button
+                    key={mr.id}
+                    type="button"
+                    data-no-ui-sound="true"
+                    onClick={() => onCraftModRecipe?.(inputs, outId, Math.max(1, mr.outputCount || 1))}
+                    className="w-full flex items-center gap-2 p-1.5 border-t-2 border-l-2 border-b-2 border-r-2 text-left transition-colors bg-[#B7A6D4] hover:bg-[#C7B7E2] border-t-[#E6DCF5] border-l-[#E6DCF5] border-b-[#54407A] border-r-[#54407A] cursor-pointer"
+                  >
+                    <img
+                      src={icon}
+                      alt={mr.name}
+                      className="w-6 h-6 pixelated shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="font-mono text-[11px] font-bold text-[#141414] truncate">
+                        {mr.name} (Mod)
+                      </div>
+                      <div className="font-mono text-[9px] text-[#2A1B47] truncate">
+                        {inputs.length > 0 ? `${inputs.length} ingredient(s)` : 'Free mod recipe'} → ×{mr.outputCount || 1}
                       </div>
                     </div>
                   </button>

@@ -5,9 +5,12 @@ import {
   Copy,
   Download,
   Egg,
+  Globe,
   Hammer,
+  Layers,
   PackagePlus,
   Pencil,
+  Play,
   Plus,
   Search,
   Settings2,
@@ -19,18 +22,29 @@ import {
   X,
 } from 'lucide-react';
 import {
+  BlockFaceKey,
+  CustomBlockFaces,
   CustomModBlock,
+  CustomModDimension,
   CustomModItem,
   CustomModItemKind,
   CustomModMob,
   CustomModRecipe,
+  DIMENSION_PORTAL_BLOCK_REFS,
+  DimensionMobPool,
+  DimensionSurfaceDecor,
+  DimensionTerrainStyle,
+  DimensionTimeLock,
+  downloadDimensionFile,
   downloadMobFile,
   downloadModPackFile,
+  getNextDimensionSlotIndex,
   getProxyBlockForModBlock,
   getProxyItemForModKind,
   loadUserMods,
   makeModId,
   MOD_BLOCK_TEMPLATES,
+  MOD_DIMENSION_PRESETS,
   MOD_EFFECT_META,
   MOD_ITEM_TEMPLATES,
   MOD_MOB_TEMPLATES,
@@ -40,6 +54,7 @@ import {
   ModMobBehavior,
   ModRarity,
   ModStepSound,
+  parseDimensionFileJson,
   parseMobFileJson,
   parseModPackJson,
   saveUserMods,
@@ -54,7 +69,93 @@ interface ModCreatorModalProps {
   onClose: () => void;
 }
 
-type StudioTab = 'items' | 'blocks' | 'mobs' | 'recipes' | 'settings';
+type StudioTab = 'items' | 'blocks' | 'dimensions' | 'mobs' | 'recipes' | 'settings';
+
+const BLOCK_FACE_META: Array<{ key: BlockFaceKey; short: string; label: string }> = [
+  { key: 'top', short: 'Top', label: 'Top (+Y)' },
+  { key: 'bottom', short: 'Bot', label: 'Bottom (-Y)' },
+  { key: 'north', short: 'N', label: 'North (-Z)' },
+  { key: 'south', short: 'S', label: 'South (+Z)' },
+  { key: 'east', short: 'E', label: 'East (+X)' },
+  { key: 'west', short: 'W', label: 'West (-X)' },
+];
+
+const Cube6FacePreview: React.FC<{
+  faces: CustomBlockFaces;
+  fallback: string;
+  color: string;
+  glowing?: boolean;
+}> = ({ faces, fallback, color, glowing }) => {
+  const [rot, setRot] = useState({ x: -24, y: 36 });
+  const dragRef = useRef<{ active: boolean; lx: number; ly: number }>({ active: false, lx: 0, ly: 0 });
+  const size = 68;
+  const half = size / 2;
+
+  const faceStyle = (url: string | undefined, transform: string): React.CSSProperties => ({
+    position: 'absolute',
+    width: size,
+    height: size,
+    transform,
+    backgroundColor: color || '#8B5CF6',
+    backgroundImage: url ? `url(${url})` : undefined,
+    backgroundSize: '100% 100%',
+    imageRendering: 'pixelated',
+    border: '1px solid rgba(255,255,255,0.22)',
+    boxShadow: glowing ? `0 0 12px ${color}66 inset` : undefined,
+    backfaceVisibility: 'hidden',
+  });
+
+  return (
+    <div
+      className="flex flex-col items-center gap-1.5 select-none"
+      onPointerDown={(e) => {
+        dragRef.current = { active: true, lx: e.clientX, ly: e.clientY };
+        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      }}
+      onPointerMove={(e) => {
+        if (!dragRef.current.active) return;
+        const dx = e.clientX - dragRef.current.lx;
+        const dy = e.clientY - dragRef.current.ly;
+        dragRef.current.lx = e.clientX;
+        dragRef.current.ly = e.clientY;
+        setRot((r) => ({
+          x: Math.max(-85, Math.min(85, r.x - dy * 0.8)),
+          y: r.y + dx * 0.9,
+        }));
+      }}
+      onPointerUp={(e) => {
+        dragRef.current.active = false;
+        try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+      }}
+      onPointerCancel={() => { dragRef.current.active = false; }}
+      style={{ touchAction: 'none' }}
+    >
+      <div
+        className="w-[108px] h-[108px] rounded-lg border border-white/15 bg-[#090D16] flex items-center justify-center cursor-grab active:cursor-grabbing"
+        style={{ perspective: '420px' }}
+        title="Drag to spin 3D block"
+      >
+        <div
+          style={{
+            width: size,
+            height: size,
+            position: 'relative',
+            transformStyle: 'preserve-3d',
+            transform: `rotateX(${rot.x}deg) rotateY(${rot.y}deg)`,
+          }}
+        >
+          <div style={faceStyle(faces.south || fallback, `translateZ(${half}px)`)} />
+          <div style={faceStyle(faces.north || fallback, `rotateY(180deg) translateZ(${half}px)`)} />
+          <div style={faceStyle(faces.east || fallback, `rotateY(90deg) translateZ(${half}px)`)} />
+          <div style={faceStyle(faces.west || fallback, `rotateY(-90deg) translateZ(${half}px)`)} />
+          <div style={faceStyle(faces.top || fallback, `rotateX(90deg) translateZ(${half}px)`)} />
+          <div style={faceStyle(faces.bottom || fallback, `rotateX(-90deg) translateZ(${half}px)`)} />
+        </div>
+      </div>
+      <span className="text-[10px] text-slate-400">Drag to spin 3D block</span>
+    </div>
+  );
+};
 
 const ITEM_KINDS: Array<{ id: CustomModItemKind; label: string }> = [
   { id: 'sword', label: 'Sword' },
@@ -115,11 +216,13 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
   const [itemStackSize, setItemStackSize] = useState(1);
   const [itemDesc, setItemDesc] = useState('');
 
-  // Block form (create or edit)
+  // Block form (create or edit) with 6-side individual textures
   const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
   const [blockName, setBlockName] = useState('');
   const [blockColor, setBlockColor] = useState('#8B5CF6');
   const [blockTex, setBlockTex] = useState('');
+  const [blockFaces, setBlockFaces] = useState<CustomBlockFaces>({});
+  const [activeBlockFace, setActiveBlockFace] = useState<BlockFaceKey>('north');
   const [blockSolid, setBlockSolid] = useState(true);
   const [blockGlowing, setBlockGlowing] = useState(false);
   const [blockHardness, setBlockHardness] = useState(2.5);
@@ -127,6 +230,27 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
   const [blockStepSound, setBlockStepSound] = useState<ModStepSound>('stone');
   const [blockFlammable, setBlockFlammable] = useState(false);
   const [blockStackSize, setBlockStackSize] = useState(64);
+
+  // Dimension Creator form
+  const [editingDimId, setEditingDimId] = useState<string | null>(null);
+  const [dimName, setDimName] = useState('');
+  const [dimDesc, setDimDesc] = useState('');
+  const [dimTopBlock, setDimTopBlock] = useState('prismarine_bricks');
+  const [dimMidBlock, setDimMidBlock] = useState('prismarine');
+  const [dimBottomBlock, setDimBottomBlock] = useState('dark_prismarine');
+  const [dimAccentBlock, setDimAccentBlock] = useState('glowstone');
+  const [dimLiquidBlock, setDimLiquidBlock] = useState('water');
+  const [dimPortalFrame, setDimPortalFrame] = useState('prismarine');
+  const [dimPortalColor, setDimPortalColor] = useState('#2DD4BF');
+  const [dimSkyColor, setDimSkyColor] = useState('#0D4F63');
+  const [dimFogColor, setDimFogColor] = useState('#083344');
+  const [dimTerrainStyle, setDimTerrainStyle] = useState<DimensionTerrainStyle>('hills');
+  const [dimSurfaceDecor, setDimSurfaceDecor] = useState<DimensionSurfaceDecor>('pillars');
+  const [dimBaseHeight, setDimBaseHeight] = useState(14);
+  const [dimGravity, setDimGravity] = useState(0.85);
+  const [dimTimeLock, setDimTimeLock] = useState<DimensionTimeLock>('day');
+  const [dimMobPool, setDimMobPool] = useState<DimensionMobPool>('none');
+  const dimImportRef = useRef<HTMLInputElement>(null);
 
   // Mob form (create or edit)
   const [editingMobId, setEditingMobId] = useState<string | null>(null);
@@ -267,6 +391,8 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
     setBlockName('');
     setBlockColor('#8B5CF6');
     setBlockTex('');
+    setBlockFaces({});
+    setActiveBlockFace('north');
     setBlockSolid(true);
     setBlockGlowing(false);
     setBlockHardness(2.5);
@@ -274,6 +400,27 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
     setBlockStepSound('stone');
     setBlockFlammable(false);
     setBlockStackSize(64);
+  };
+
+  const resetDimForm = () => {
+    setEditingDimId(null);
+    setDimName('');
+    setDimDesc('');
+    setDimTopBlock('prismarine_bricks');
+    setDimMidBlock('prismarine');
+    setDimBottomBlock('dark_prismarine');
+    setDimAccentBlock('glowstone');
+    setDimLiquidBlock('water');
+    setDimPortalFrame('prismarine');
+    setDimPortalColor('#2DD4BF');
+    setDimSkyColor('#0D4F63');
+    setDimFogColor('#083344');
+    setDimTerrainStyle('hills');
+    setDimSurfaceDecor('pillars');
+    setDimBaseHeight(14);
+    setDimGravity(0.85);
+    setDimTimeLock('day');
+    setDimMobPool('none');
   };
 
   const resetMobForm = () => {
@@ -471,10 +618,22 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
       flash('Enter a block name first.', 'err');
       return;
     }
+    const cleanFaces: CustomBlockFaces = {
+      top: blockFaces.top || undefined,
+      bottom: blockFaces.bottom || undefined,
+      north: blockFaces.north || undefined,
+      south: blockFaces.south || undefined,
+      east: blockFaces.east || undefined,
+      west: blockFaces.west || undefined,
+    };
+    const hasAnyFace = Object.values(cleanFaces).some(Boolean);
+    const primaryTex =
+      cleanFaces.north || cleanFaces.top || cleanFaces.south || cleanFaces.east || cleanFaces.west || cleanFaces.bottom || blockTex || undefined;
     const blockData: CustomModBlock = {
       id: editingBlockId ?? makeModId('block'),
       name: trimmed.slice(0, 36),
-      textureDataUrl: blockTex || undefined,
+      textureDataUrl: primaryTex,
+      faceTextures: hasAnyFace ? cleanFaces : undefined,
       color: blockColor,
       solid: blockSolid,
       glowing: blockGlowing,
@@ -500,6 +659,8 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
     setBlockName(bl.name);
     setBlockColor(bl.color);
     setBlockTex(bl.textureDataUrl ?? '');
+    setBlockFaces(bl.faceTextures ?? (bl.textureDataUrl ? { north: bl.textureDataUrl, south: bl.textureDataUrl, east: bl.textureDataUrl, west: bl.textureDataUrl, top: bl.textureDataUrl, bottom: bl.textureDataUrl } : {}));
+    setActiveBlockFace('north');
     setBlockSolid(bl.solid);
     setBlockGlowing(bl.glowing);
     setBlockHardness(bl.hardness);
@@ -507,6 +668,107 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
     setBlockStepSound(bl.stepSound ?? 'stone');
     setBlockFlammable(Boolean(bl.flammable));
     setBlockStackSize(bl.stackSize ?? 64);
+  };
+
+  const handleSaveDimension = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedMod) return;
+    const trimmed = dimName.trim();
+    if (!trimmed) {
+      flash('Enter a dimension name first.', 'err');
+      return;
+    }
+    const existing = editingDimId
+      ? (selectedMod.dimensions ?? []).find((d) => d.id === editingDimId)
+      : undefined;
+    const dimData: CustomModDimension = {
+      id: editingDimId ?? makeModId('dim'),
+      name: trimmed.slice(0, 32),
+      slotIndex: existing?.slotIndex ?? getNextDimensionSlotIndex(mods),
+      topBlock: dimTopBlock,
+      midBlock: dimMidBlock,
+      bottomBlock: dimBottomBlock,
+      accentBlock: dimAccentBlock,
+      liquidBlock: dimLiquidBlock,
+      portalFrameRef: dimPortalFrame,
+      portalColor: dimPortalColor,
+      skyColor: dimSkyColor,
+      fogColor: dimFogColor,
+      terrainStyle: dimTerrainStyle,
+      surfaceDecor: dimSurfaceDecor,
+      baseHeight: Math.max(8, Math.min(28, Number(dimBaseHeight) || 14)),
+      gravityScale: Math.max(0.3, Math.min(1.8, Number(dimGravity) || 1.0)),
+      timeLock: dimTimeLock,
+      mobPool: dimMobPool,
+      description: dimDesc.trim().slice(0, 140),
+    };
+    updateSelectedMod((m) => {
+      const list = m.dimensions ?? [];
+      return {
+        ...m,
+        dimensions: editingDimId
+          ? list.map((d) => (d.id === editingDimId ? dimData : d))
+          : [dimData, ...list],
+      };
+    });
+    flash(editingDimId ? `Updated "${dimData.name}"` : `Created dimension "${dimData.name}"`);
+    resetDimForm();
+  };
+
+  const startEditDimension = (d: CustomModDimension) => {
+    setEditingDimId(d.id);
+    setDimName(d.name);
+    setDimDesc(d.description ?? '');
+    setDimTopBlock(d.topBlock);
+    setDimMidBlock(d.midBlock);
+    setDimBottomBlock(d.bottomBlock);
+    setDimAccentBlock(d.accentBlock);
+    setDimLiquidBlock(d.liquidBlock);
+    setDimPortalFrame(d.portalFrameRef);
+    setDimPortalColor(d.portalColor);
+    setDimSkyColor(d.skyColor);
+    setDimFogColor(d.fogColor);
+    setDimTerrainStyle(d.terrainStyle);
+    setDimSurfaceDecor(d.surfaceDecor);
+    setDimBaseHeight(d.baseHeight);
+    setDimGravity(d.gravityScale);
+    setDimTimeLock(d.timeLock);
+    setDimMobPool(d.mobPool);
+  };
+
+  const deleteDimension = (id: string) => {
+    updateSelectedMod((m) => ({
+      ...m,
+      dimensions: (m.dimensions ?? []).filter((d) => d.id !== id),
+    }));
+    if (editingDimId === id) resetDimForm();
+    flash('Dimension deleted');
+  };
+
+  const handleImportDimension = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selectedMod) return;
+    try {
+      const text = await file.text();
+      const parsed = parseDimensionFileJson(text);
+      if (!parsed.ok) {
+        flash(parsed.error, 'err');
+        return;
+      }
+      updateSelectedMod((m) => ({ ...m, dimensions: [parsed.dimension, ...(m.dimensions ?? [])] }));
+      flash(`Imported dimension "${parsed.dimension.name}"`);
+    } catch {
+      flash('Could not read .m2dim file.', 'err');
+    }
+  };
+
+  const enterDimensionNow = (dim: CustomModDimension) => {
+    if (!selectedMod?.enabled) {
+      updateSelectedMod((m) => ({ ...m, enabled: true }));
+    }
+    window.dispatchEvent(new CustomEvent('minecraft2-enter-dimension', { detail: dim }));
+    onClose();
   };
 
   const handleSaveMob = (e: React.FormEvent) => {
@@ -939,6 +1201,7 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
                   {([
                     { id: 'items', label: `Items (${selectedMod.items.length})`, Icon: Swords },
                     { id: 'blocks', label: `Blocks (${selectedMod.blocks.length})`, Icon: Box },
+                    { id: 'dimensions', label: `Dimensions (${selectedMod.dimensions?.length ?? 0})`, Icon: Globe },
                     { id: 'mobs', label: `Entities (${selectedMod.mobs?.length ?? 0})`, Icon: Egg },
                     { id: 'recipes', label: `Recipes (${selectedMod.recipes?.length ?? 0})`, Icon: Hammer },
                     { id: 'settings', label: 'Pack Settings', Icon: Settings2 },
@@ -1420,13 +1683,108 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
                         </div>
                       </div>
 
-                      <ModPixelPainter
-                        value={blockTex}
-                        baseColor={blockColor}
-                        onChange={setBlockTex}
-                        onColorPick={setBlockColor}
-                        label="Block Face Texture (16×16)"
-                      />
+                      {/* Six-Side Block Texture Studio + Live 3D Rotatable Cube */}
+                      <div className="rounded-lg border border-white/10 bg-[#0B0F17] p-3 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-300">
+                            6-Side Block Textures
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const src = blockFaces[activeBlockFace] || blockTex;
+                                if (!src) { flash('Paint this face first.', 'err'); return; }
+                                setBlockFaces({ top: src, bottom: src, north: src, south: src, east: src, west: src });
+                                setBlockTex(src);
+                                flash('Copied to all 6 sides');
+                              }}
+                              className="px-2 py-0.5 rounded text-[10px] font-medium bg-[#182030] hover:bg-[#232E44] text-amber-200 border border-white/10 cursor-pointer"
+                            >
+                              Copy → All 6
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const src = blockFaces[activeBlockFace] || blockTex;
+                                if (!src) { flash('Paint this face first.', 'err'); return; }
+                                setBlockFaces((p) => ({ ...p, north: src, south: src, east: src, west: src }));
+                                flash('Copied to 4 side faces');
+                              }}
+                              className="px-2 py-0.5 rounded text-[10px] font-medium bg-[#182030] hover:bg-[#232E44] text-sky-200 border border-white/10 cursor-pointer"
+                            >
+                              Copy → 4 Sides
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const src = blockFaces.top || blockTex;
+                                if (!src) { flash('Paint Top face first.', 'err'); return; }
+                                setBlockFaces((p) => ({ ...p, bottom: src }));
+                                flash('Copied Top → Bottom');
+                              }}
+                              className="px-2 py-0.5 rounded text-[10px] font-medium bg-[#182030] hover:bg-[#232E44] text-slate-200 border border-white/10 cursor-pointer"
+                            >
+                              Top → Bot
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col sm:flex-row gap-3 items-center sm:items-start">
+                          <Cube6FacePreview
+                            faces={blockFaces}
+                            fallback={blockTex}
+                            color={blockColor}
+                            glowing={blockGlowing}
+                          />
+                          <div className="flex-1 grid grid-cols-3 gap-1.5 w-full">
+                            {BLOCK_FACE_META.map(({ key, short, label }) => {
+                              const url = blockFaces[key] || blockTex;
+                              const active = activeBlockFace === key;
+                              return (
+                                <button
+                                  key={key}
+                                  type="button"
+                                  onClick={() => setActiveBlockFace(key)}
+                                  className={`flex items-center gap-1.5 px-2 py-1.5 rounded border text-left cursor-pointer transition-colors ${
+                                    active
+                                      ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                                      : 'bg-[#121826] border-white/10 text-slate-300 hover:bg-[#1A2233]'
+                                  }`}
+                                  title={`Paint ${label}`}
+                                >
+                                  {url ? (
+                                    <img
+                                      src={url}
+                                      alt={label}
+                                      className="w-6 h-6 rounded-sm border border-white/15 pixelated shrink-0"
+                                    />
+                                  ) : (
+                                    <span
+                                      className="w-6 h-6 rounded-sm border border-white/15 shrink-0"
+                                      style={{ backgroundColor: blockColor }}
+                                    />
+                                  )}
+                                  <span className="text-[10px] font-semibold truncate">{short}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <ModPixelPainter
+                          value={blockFaces[activeBlockFace] ?? blockTex}
+                          baseColor={blockColor}
+                          onChange={(url) => {
+                            setBlockFaces((prev) => ({ ...prev, [activeBlockFace]: url }));
+                            if (!blockTex || activeBlockFace === 'north' || activeBlockFace === 'top') {
+                              setBlockTex(url);
+                            }
+                          }}
+                          onColorPick={setBlockColor}
+                          label={`Editing Face: ${BLOCK_FACE_META.find((f) => f.key === activeBlockFace)?.label ?? activeBlockFace} (16×16)`}
+                        />
+                      </div>
 
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                         <div>
@@ -1577,6 +1935,511 @@ export const ModCreatorModal: React.FC<ModCreatorModalProps> = ({ onClose }) => 
                     </div>
                   </div>
                 )}
+
+                {activeTab === 'dimensions' && (() => {
+                  const blockOptions = recipeCatalog.filter((entry) => {
+                    if (entry.custom) {
+                      return selectedMod.blocks.some((b) => `mod:${b.id}` === entry.ref);
+                    }
+                    const def = ITEM_DEFS[entry.ref];
+                    return def?.placeBlock !== undefined || entry.ref === 'water';
+                  });
+                  const getSwatch = (ref: string) => {
+                    if (ref === 'air') return { name: 'Air (Empty)', color: '#0F172A', icon: '' };
+                    if (ref === 'water') return { name: 'Water', color: '#0EA5E9', icon: '' };
+                    const hit = recipeLookup.get(ref);
+                    return {
+                      name: hit?.name ?? ref,
+                      color: hit?.color ?? '#64748B',
+                      icon: hit?.icon ?? '',
+                    };
+                  };
+                  const topS = getSwatch(dimTopBlock);
+                  const midS = getSwatch(dimMidBlock);
+                  const botS = getSwatch(dimBottomBlock);
+                  const frameS = getSwatch(dimPortalFrame);
+                  const portalCustomBlocks = selectedMod.blocks.map((b) => ({
+                    ref: `mod:${b.id}`,
+                    label: `${b.name} (Custom)`,
+                  }));
+
+                  return (
+                    <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+                      <form
+                        onSubmit={handleSaveDimension}
+                        className="xl:col-span-7 bg-[#111622] border border-white/10 rounded-lg p-5 space-y-4"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
+                          <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                            <Globe className="w-4 h-4 text-sky-400" />
+                            <span>{editingDimId ? 'Edit Dimension' : 'Dimension Creator'}</span>
+                          </h2>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => dimImportRef.current?.click()}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-medium bg-[#182030] hover:bg-[#232E44] text-slate-200 border border-white/10 cursor-pointer"
+                            >
+                              <Upload className="w-3 h-3" />
+                              <span>Import .m2dim</span>
+                            </button>
+                            <input
+                              ref={dimImportRef}
+                              type="file"
+                              accept=".m2dim,.json"
+                              className="hidden"
+                              onChange={handleImportDimension}
+                            />
+                            {editingDimId && (
+                              <button
+                                type="button"
+                                onClick={resetDimForm}
+                                className="text-xs text-slate-400 hover:text-white cursor-pointer"
+                              >
+                                Cancel Edit
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Presets */}
+                        {!editingDimId && (
+                          <div className="space-y-1">
+                            <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                              Quick Dimension Presets
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {MOD_DIMENSION_PRESETS.map((p) => (
+                                <button
+                                  key={p.name}
+                                  type="button"
+                                  onClick={() => {
+                                    setDimName(p.name);
+                                    setDimDesc(p.description ?? '');
+                                    setDimTopBlock(p.topBlock);
+                                    setDimMidBlock(p.midBlock);
+                                    setDimBottomBlock(p.bottomBlock);
+                                    setDimAccentBlock(p.accentBlock);
+                                    setDimLiquidBlock(p.liquidBlock);
+                                    setDimPortalFrame(p.portalFrameRef);
+                                    setDimPortalColor(p.portalColor);
+                                    setDimSkyColor(p.skyColor);
+                                    setDimFogColor(p.fogColor);
+                                    setDimTerrainStyle(p.terrainStyle);
+                                    setDimSurfaceDecor(p.surfaceDecor);
+                                    setDimBaseHeight(p.baseHeight);
+                                    setDimGravity(p.gravityScale);
+                                    setDimTimeLock(p.timeLock);
+                                    setDimMobPool(p.mobPool);
+                                  }}
+                                  className="px-2 py-1 rounded text-[10px] font-medium bg-[#182030] hover:bg-[#243048] text-slate-200 border border-white/10 cursor-pointer flex items-center gap-1.5"
+                                >
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full border border-white/30"
+                                    style={{ backgroundColor: p.portalColor }}
+                                  />
+                                  {p.name}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Live Cross-Section + Portal Frame Preview */}
+                        <div
+                          className="rounded-lg border border-white/15 p-3 flex items-end justify-between gap-4 relative overflow-hidden h-32"
+                          style={{
+                            background: `linear-gradient(180deg, ${dimSkyColor} 0%, ${dimFogColor} 100%)`,
+                          }}
+                        >
+                          <div className="flex flex-col gap-0.5 w-44 rounded overflow-hidden border border-black/40 shadow-lg shrink-0 z-10">
+                            {[
+                              { label: 'Upper', s: topS, h: 'h-6' },
+                              { label: 'Middle', s: midS, h: 'h-7' },
+                              { label: 'Lowest', s: botS, h: 'h-7' },
+                            ].map(({ label, s, h }) => (
+                              <div
+                                key={label}
+                                className={`${h} flex items-center gap-1.5 px-2 text-[10px] font-semibold text-white/95 drop-shadow`}
+                                style={{
+                                  backgroundColor: s.color,
+                                  backgroundImage: s.icon ? `url(${s.icon})` : undefined,
+                                  backgroundSize: '24px 24px',
+                                  imageRendering: 'pixelated',
+                                }}
+                              >
+                                <span className="bg-black/55 px-1 rounded text-[9px]">{label}</span>
+                                <span className="truncate bg-black/45 px-1 rounded text-[9px]">{s.name}</span>
+                              </div>
+                            ))}
+                          </div>
+                          {/* Mini Portal Frame Preview */}
+                          <div className="flex flex-col items-center gap-1 z-10">
+                            <div
+                              className="w-16 h-20 rounded-sm p-1.5 border border-black/50 shadow-lg flex"
+                              style={{
+                                backgroundColor: frameS.color,
+                                backgroundImage: frameS.icon ? `url(${frameS.icon})` : undefined,
+                                backgroundSize: '16px 16px',
+                                imageRendering: 'pixelated',
+                              }}
+                            >
+                              <div
+                                className="flex-1 rounded-[1px] animate-pulse"
+                                style={{
+                                  backgroundColor: `${dimPortalColor}CC`,
+                                  boxShadow: `0 0 14px ${dimPortalColor}`,
+                                }}
+                              />
+                            </div>
+                            <span className="text-[9px] font-medium text-white/90 bg-black/55 px-1.5 py-0.5 rounded">
+                              Frame: {frameS.name}
+                            </span>
+                          </div>
+                          <div className="text-right z-10 hidden sm:block">
+                            <div className="text-xs font-bold text-white drop-shadow">
+                              {dimName.trim() || 'Untitled Dimension'}
+                            </div>
+                            <div className="text-[10px] text-white/85 capitalize">
+                              {dimTerrainStyle} · {dimGravity.toFixed(2)}× Grav
+                            </div>
+                            <div className="text-[10px] text-white/75 capitalize">
+                              Time: {dimTimeLock} · Mobs: {dimMobPool}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className={labelCls}>Dimension Name *</label>
+                            <input
+                              type="text"
+                              value={dimName}
+                              onChange={(e) => setDimName(e.target.value)}
+                              onKeyDown={stopKey}
+                              placeholder="e.g. Prismarine Sky"
+                              className={inputCls}
+                            />
+                          </div>
+                          <div>
+                            <label className={labelCls}>Description</label>
+                            <input
+                              type="text"
+                              value={dimDesc}
+                              onChange={(e) => setDimDesc(e.target.value)}
+                              onKeyDown={stopKey}
+                              placeholder="Optional realm tagline"
+                              className={inputCls}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Terrain Layer Block Pickers */}
+                        <div className="rounded-md border border-white/10 bg-[#0B0F17] p-3 space-y-2.5">
+                          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-200">
+                            <Layers className="w-3.5 h-3.5 text-amber-400" />
+                            <span>Layer Blocks & Portal Frame (Supports Custom Mod Blocks!)</span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            <div>
+                              <label className={labelCls}>Upper Layer (Top)</label>
+                              <select
+                                value={dimTopBlock}
+                                onChange={(e) => setDimTopBlock(e.target.value)}
+                                className={inputCls}
+                              >
+                                {blockOptions.map((o) => (
+                                  <option key={`t-${o.ref}`} value={o.ref}>
+                                    {o.custom ? `★ ${o.name}` : o.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className={labelCls}>Middle Layer</label>
+                              <select
+                                value={dimMidBlock}
+                                onChange={(e) => setDimMidBlock(e.target.value)}
+                                className={inputCls}
+                              >
+                                {blockOptions.map((o) => (
+                                  <option key={`m-${o.ref}`} value={o.ref}>
+                                    {o.custom ? `★ ${o.name}` : o.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className={labelCls}>Lowest Layer (Deep)</label>
+                              <select
+                                value={dimBottomBlock}
+                                onChange={(e) => setDimBottomBlock(e.target.value)}
+                                className={inputCls}
+                              >
+                                {blockOptions.map((o) => (
+                                  <option key={`b-${o.ref}`} value={o.ref}>
+                                    {o.custom ? `★ ${o.name}` : o.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className={labelCls}>Accent / Pillar Block</label>
+                              <select
+                                value={dimAccentBlock}
+                                onChange={(e) => setDimAccentBlock(e.target.value)}
+                                className={inputCls}
+                              >
+                                {blockOptions.map((o) => (
+                                  <option key={`a-${o.ref}`} value={o.ref}>
+                                    {o.custom ? `★ ${o.name}` : o.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className={labelCls}>Basin Fill</label>
+                              <select
+                                value={dimLiquidBlock}
+                                onChange={(e) => setDimLiquidBlock(e.target.value)}
+                                className={inputCls}
+                              >
+                                <option value="air">Air (Empty)</option>
+                                <option value="water">Water</option>
+                                <option value="magma_block">Magma Block</option>
+                                {blockOptions.map((o) => (
+                                  <option key={`l-${o.ref}`} value={o.ref}>
+                                    {o.custom ? `★ ${o.name}` : o.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className={labelCls}>Portal Frame Block</label>
+                              <select
+                                value={dimPortalFrame}
+                                onChange={(e) => setDimPortalFrame(e.target.value)}
+                                className={inputCls}
+                              >
+                                <optgroup label="Custom Mod Blocks">
+                                  {portalCustomBlocks.length === 0 ? (
+                                    <option disabled value="__none__">No custom blocks yet</option>
+                                  ) : (
+                                    portalCustomBlocks.map((pb) => (
+                                      <option key={pb.ref} value={pb.ref}>★ {pb.label}</option>
+                                    ))
+                                  )}
+                                </optgroup>
+                                <optgroup label="Classic Portal Blocks">
+                                  {DIMENSION_PORTAL_BLOCK_REFS.map((pb) => (
+                                    <option key={pb.ref} value={pb.ref}>{pb.label}</option>
+                                  ))}
+                                </optgroup>
+                              </select>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* World Rules, Colors & Spawns */}
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                          <div>
+                            <label className={labelCls}>Terrain Shape</label>
+                            <select
+                              value={dimTerrainStyle}
+                              onChange={(e) => setDimTerrainStyle(e.target.value as DimensionTerrainStyle)}
+                              className={inputCls}
+                            >
+                              <option value="hills">Rolling Hills</option>
+                              <option value="islands">Sky Islands</option>
+                              <option value="flat">Superflat</option>
+                              <option value="cavern">Cavern Vault</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className={labelCls}>Decor</label>
+                            <select
+                              value={dimSurfaceDecor}
+                              onChange={(e) => setDimSurfaceDecor(e.target.value as DimensionSurfaceDecor)}
+                              className={inputCls}
+                            >
+                              <option value="none">None</option>
+                              <option value="pillars">Pillars</option>
+                              <option value="crystals">Crystals</option>
+                              <option value="pools">Surface Pools</option>
+                              <option value="trees">Custom Trees</option>
+                              <option value="shrines">Boss Shrines</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className={labelCls}>Time Lock</label>
+                            <select
+                              value={dimTimeLock}
+                              onChange={(e) => setDimTimeLock(e.target.value as DimensionTimeLock)}
+                              className={inputCls}
+                            >
+                              <option value="day">Eternal Day</option>
+                              <option value="sunset">Golden Sunset</option>
+                              <option value="night">Eternal Night</option>
+                              <option value="cycle">Day/Night Cycle</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className={labelCls}>Mob Spawns</label>
+                            <select
+                              value={dimMobPool}
+                              onChange={(e) => setDimMobPool(e.target.value as DimensionMobPool)}
+                              className={inputCls}
+                            >
+                              <option value="none">Peaceful (None)</option>
+                              <option value="passive">Passive Animals</option>
+                              <option value="nether">Zombies & Piglins</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 items-end">
+                          <div>
+                            <label className={labelCls}>Sky Color</label>
+                            <input
+                              type="color"
+                              value={dimSkyColor}
+                              onChange={(e) => setDimSkyColor(e.target.value)}
+                              className="w-full h-8 rounded border border-white/15 bg-transparent cursor-pointer"
+                            />
+                          </div>
+                          <div>
+                            <label className={labelCls}>Fog Color</label>
+                            <input
+                              type="color"
+                              value={dimFogColor}
+                              onChange={(e) => setDimFogColor(e.target.value)}
+                              className="w-full h-8 rounded border border-white/15 bg-transparent cursor-pointer"
+                            />
+                          </div>
+                          <div>
+                            <label className={labelCls}>Portal Glow</label>
+                            <input
+                              type="color"
+                              value={dimPortalColor}
+                              onChange={(e) => setDimPortalColor(e.target.value)}
+                              className="w-full h-8 rounded border border-white/15 bg-transparent cursor-pointer"
+                            />
+                          </div>
+                          <div>
+                            <label className={labelCls}>Height ({dimBaseHeight})</label>
+                            <input
+                              type="range"
+                              min={8}
+                              max={28}
+                              step={1}
+                              value={dimBaseHeight}
+                              onChange={(e) => setDimBaseHeight(Number(e.target.value))}
+                              className="w-full accent-sky-400 cursor-pointer"
+                            />
+                          </div>
+                          <div>
+                            <label className={labelCls}>Gravity ({dimGravity.toFixed(2)}×)</label>
+                            <input
+                              type="range"
+                              min={0.3}
+                              max={1.8}
+                              step={0.05}
+                              value={dimGravity}
+                              onChange={(e) => setDimGravity(Number(e.target.value))}
+                              className="w-full accent-amber-400 cursor-pointer"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-white/10">
+                          <button
+                            type="submit"
+                            className="px-4 py-2 rounded-md text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer"
+                          >
+                            {editingDimId ? 'Save Dimension' : 'Create Dimension'}
+                          </button>
+                        </div>
+                      </form>
+
+                      {/* Saved Dimensions List */}
+                      <div className="xl:col-span-5 bg-[#111622] border border-white/10 rounded-lg divide-y divide-white/5">
+                        {(selectedMod.dimensions ?? []).length === 0 ? (
+                          <div className="p-8 text-center text-xs text-slate-500 space-y-1">
+                            <div>No custom dimensions yet.</div>
+                            <div className="text-[11px] text-slate-600">
+                              Pick a preset or choose Upper/Middle/Lowest blocks + a Portal Frame block, then step inside!
+                            </div>
+                          </div>
+                        ) : (
+                          (selectedMod.dimensions ?? []).map((dim) => {
+                            const pf = getSwatch(dim.portalFrameRef);
+                            return (
+                              <div key={dim.id} className="p-3.5 space-y-2.5 hover:bg-white/[0.02]">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <div
+                                      className="w-10 h-10 rounded-md border border-white/20 shrink-0 flex items-center justify-center"
+                                      style={{
+                                        background: `linear-gradient(135deg, ${dim.skyColor}, ${dim.fogColor})`,
+                                        boxShadow: `0 0 10px ${dim.portalColor}44 inset`,
+                                      }}
+                                    >
+                                      <Globe className="w-5 h-5" style={{ color: dim.portalColor }} />
+                                    </div>
+                                    <div className="min-w-0">
+                                      <div className="text-xs font-semibold text-white truncate">{dim.name}</div>
+                                      <div className="text-[10px] text-slate-400 capitalize">
+                                        {dim.terrainStyle} · {dim.gravityScale.toFixed(2)}× Grav · {dim.timeLock}
+                                      </div>
+                                      <div className="text-[10px] text-amber-300/90 truncate">
+                                        Portal Frame: {pf.name} (light w/ Flint & Steel)
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => enterDimensionNow(dim)}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-bold bg-sky-500 hover:bg-sky-400 text-slate-950 cursor-pointer"
+                                      title="Teleport straight into this dimension"
+                                    >
+                                      <Play className="w-3 h-3" />
+                                      <span>Enter</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => downloadDimensionFile(dim)}
+                                      className="p-1.5 rounded text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                                      title="Export .m2dim file"
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => startEditDimension(dim)}
+                                      className="p-1.5 rounded text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                                      title="Edit dimension"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => deleteDimension(dim.id)}
+                                      className="p-1.5 rounded text-rose-400 hover:text-rose-200 hover:bg-rose-500/20 cursor-pointer"
+                                      title="Delete dimension"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {activeTab === 'mobs' && (
                   <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">

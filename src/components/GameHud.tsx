@@ -111,8 +111,95 @@ export const GameHud: React.FC<GameHudProps> = ({
       }}
       className="absolute inset-0 z-10 pointer-events-none flex flex-col justify-between"
     >
+      {/* Spyglass Telescope Vignette Overlay */}
+      {hud.spyglassActive && (
+        <div
+          className="fixed inset-0 z-0 pointer-events-none"
+          style={{
+            background:
+              'radial-gradient(circle at center, transparent 28%, rgba(12, 10, 6, 0.92) 48%, rgba(0, 0, 0, 0.98) 70%)',
+          }}
+        >
+          <div className="absolute left-1/2 top-1/2 h-[58vmin] w-[58vmin] -translate-x-1/2 -translate-y-1/2 rounded-full border-4 border-amber-500/70 shadow-[0_0_40px_rgba(0,0,0,0.9)]" />
+        </div>
+      )}
+
+      {/* Boss Health Bar */}
+      {hud.activeBoss && (
+        <div className="pointer-events-none fixed left-1/2 top-3 z-20 w-[min(420px,82vw)] -translate-x-1/2">
+          <div className="mb-1 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-white drop-shadow">
+            <span className="flex items-center gap-1.5">
+              <span
+                className="inline-block h-2 w-2 rounded-full"
+                style={{ backgroundColor: hud.activeBoss.color }}
+              />
+              {hud.activeBoss.name}
+              {hud.activeBoss.phase2 && (
+                <span className="rounded bg-red-600/80 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                  PHASE 2
+                </span>
+              )}
+            </span>
+            <span className="font-mono text-[10px] text-slate-200">
+              {Math.max(0, Math.round(hud.activeBoss.hp))}/{hud.activeBoss.maxHp}
+            </span>
+          </div>
+          <div className="h-3 w-full overflow-hidden rounded-full border border-white/30 bg-black/70 shadow-lg">
+            <div
+              className="h-full transition-all duration-150"
+              style={{
+                width: `${Math.max(0, Math.min(100, (hud.activeBoss.hp / hud.activeBoss.maxHp) * 100))}%`,
+                background: hud.activeBoss.phase2
+                  ? 'linear-gradient(90deg, #DC2626, #F97316, #FACC15)'
+                  : `linear-gradient(90deg, ${hud.activeBoss.color}, #facc15)`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Active Potion Effect Timers */}
+      {hud.activeEffects && hud.activeEffects.length > 0 && (
+        <div className="pointer-events-none fixed right-3 top-16 z-20 flex flex-col gap-1.5">
+          {hud.activeEffects.map((ef) => (
+            <div
+              key={ef.id}
+              className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#121418]/88 px-2.5 py-1 text-[11px] font-semibold text-white shadow"
+            >
+              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: ef.color }} />
+              <span>{ef.label}</span>
+              <span className="font-mono text-[10px] text-slate-300">{ef.seconds}s</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Fishing Bite & Vehicle Dismount Prompts */}
+      {(hud.fishingBite || hud.ridingVehicle) && (
+        <div className="pointer-events-none fixed bottom-28 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2">
+          {hud.fishingBite && (
+            <div className="rounded-full border border-amber-300/70 bg-slate-900/90 px-3 py-1 text-xs font-bold text-amber-200 shadow-lg">
+              Fish bite! Right-click to reel in!
+            </div>
+          )}
+          {hud.ridingVehicle && (
+            <div className="rounded-full border border-emerald-300/60 bg-slate-900/88 px-3 py-1 text-xs font-bold text-emerald-200 shadow-lg">
+              Riding {hud.ridingVehicle === 'boat' ? 'Boat' : 'Minecart'} · Right-click to dismount
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Shield Blocking Indicator */}
+      {hud.shieldBlocking && (
+        <div className="pointer-events-none fixed bottom-24 left-1/2 z-20 -translate-x-1/2 flex items-center gap-1.5 rounded-full border border-sky-300/60 bg-slate-900/85 px-3 py-1 text-xs font-bold text-sky-200 shadow-lg">
+          <Shield className="h-3.5 w-3.5 text-sky-300" />
+          Shield Raised
+        </div>
+      )}
+
       {/* Top row: Challenge Status & Coords (Top-Left) & Minimal Action Buttons (Top-Right) */}
-      <div className="flex items-start justify-between gap-2">
+      <div className="relative z-10 flex items-start justify-between gap-2">
         <div className="pointer-events-auto bg-[#121418]/86 border border-[#303642] rounded-lg px-2.5 py-1.5 @3xl:px-3.5 @3xl:py-2 min-w-[156px] @3xl:min-w-[205px]">
           <button
             type="button"
@@ -487,6 +574,23 @@ export const GameHud: React.FC<GameHudProps> = ({
                 );
               })}
             </div>
+          </div>
+        )}
+
+        {/* Classic Minecraft Green XP Level Bar */}
+        {!hud.isCreative && (
+          <div className="relative flex w-full max-w-[330px] items-center px-1">
+            <div className="h-1.5 w-full overflow-hidden rounded-sm border border-[#1E1E1E] bg-[#16191D]">
+              <div
+                className="h-full bg-[#7CD168] transition-all duration-150"
+                style={{ width: `${Math.max(0, Math.min(100, Math.round((hud.xpProgress ?? 0) * 100)))}%` }}
+              />
+            </div>
+            {(hud.xpLevel ?? 0) > 0 && (
+              <span className="absolute left-1/2 -top-2.5 -translate-x-1/2 font-mono text-[11px] font-extrabold text-[#9AF082] drop-shadow-[0_1px_1px_rgba(0,0,0,0.95)]">
+                {hud.xpLevel}
+              </span>
+            )}
           </div>
         )}
 
